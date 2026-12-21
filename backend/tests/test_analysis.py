@@ -150,7 +150,17 @@ def test_unclear_amount_is_never_guessed(line):
     [
         ("Amounts in AED", "250"),
         ("Amounts in AED '000", "250000"),
+        ("AED ‘000", "250000"),  # The other curly quote.
+        ("AED 000", "250000"),
+        ("AED (000)", "250000"),
+        ("AED ('000)", "250000"),
         ("AED thousands", "250000"),
+        ("AED k", None),
+        ("AED (k)", None),
+        ("AEDm", None),
+        ("USD mn", None),
+        ("AED billion", None),
+        ("AED, minimum order 1,000", "250"),  # 1,000 is a number, not a scale.
         ("USD millions", "250000000"),
         ("In thousands of AED", None),
         ("AED and USD", None),

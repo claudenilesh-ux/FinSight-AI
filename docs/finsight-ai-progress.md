@@ -145,6 +145,16 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Results did not change | Verified | One-off run: old and new code gave identical results for 6,000 made-up cases and 38 input checks |
 | Test totals | Verified | 79 API tests and 26 web tests passed, with no test changed |
 
+## Units in thousands, and the agent workflow
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| `AED 000`, `AED (000)` and a curly quote are read as thousands | Verified | API tests, and an eval: coverage with the new loan is 1.40, as in the full-amount sample |
+| Short forms such as `AED k` or `USD mn` are not guessed | Verified | API tests and an eval: the figures are unclear |
+| Evals: correctness, edge cases, end to end | Verified | 3 of 3, 13 of 13 and 3 of 3; three planted bugs were caught |
+| Agent workflow (`docs/workflow.md`) | Implemented | Claude Code finds the agents and `/feature`; not used on a feature yet |
+| Test totals | Verified | 89 API tests and 26 web tests passed |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes

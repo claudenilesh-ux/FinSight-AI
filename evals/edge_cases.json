@@ -29,6 +29,18 @@
     "ratios": {"net_profit_margin": null}
   },
   {
+    "name": "AED 000 means thousands: the new loan is compared in the same unit",
+    "upload": [{"text": "AED 000\nNet cash from operating activities 480\nInterest paid (90)\nMaintenance capital expenditure (60)\nPrincipal due 180\nInterest due 90"}],
+    "ratios": {"debt_service_coverage": "1.89", "debt_service_coverage_with_new_loan": "1.40"},
+    "needs_review": []
+  },
+  {
+    "name": "an unknown scale is not guessed",
+    "upload": [{"text": "AED k\nRevenue 300\nNet profit 30"}],
+    "ratios": {"net_profit_margin": null},
+    "figures": {"revenue": null}
+  },
+  {
     "name": "dividing by zero gives no ratio",
     "upload": [{"text": "AED\nTotal current assets 500\nTotal current liabilities 0"}],
     "ratios": {"current_ratio": null}

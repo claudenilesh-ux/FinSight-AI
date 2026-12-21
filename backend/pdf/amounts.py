@@ -13,13 +13,20 @@ AMOUNT = re.compile(r"(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")
 # A dash alone also counts, because accountants write it for "nothing".
 LOOKS_LIKE_AMOUNT = re.compile(r"[(\-–—]*\d[\d.,]*\)?|[-–—]")
 
-# A currency, and sometimes a scale after it: "AED", "AED '000" or "USD millions".
+# A currency, and sometimes a scale after it: "AED", "AED '000", "AED (000)" or "USD millions".
 CURRENCY_AND_SCALE = re.compile(
-    r"\b(AED|USD)\b\s*(['’]000|thousands?|millions?)?", re.IGNORECASE
+    r"\b(AED|USD)\b\s*(\(?['’‘]?000\b|thousands?|millions?)?", re.IGNORECASE
 )
 
 # A scale anywhere on the page, with or without a currency beside it.
-SCALE = re.compile(r"['’]000|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
+# "000" counts only when it stands alone. In 1,000 it is part of a number.
+SCALE = re.compile(r"(?<![\d,.])000\b|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
+
+# Short forms of a scale beside the currency, such as "AED k" or "USD mn".
+# We do not guess what they mean, so the amounts on that page are unclear.
+SHORT_SCALE = re.compile(
+    r"\b(AED|USD)[ \t]*\(?(k|th|m|mm|mn|mln|mio|b|bn|billions?)\b", re.IGNORECASE
+)
 
 
 # "1,400,000" becomes 1400000. "(90,000)" becomes -90000.
@@ -66,6 +73,9 @@ def find_currency(page_text: str) -> tuple[str, int] | None:
 
     # No answer, or two different answers? Then we cannot be sure.
     if len(answers) != 1:
+        return None
+
+    if SHORT_SCALE.search(page_text):
         return None
 
     currency, multiplier = answers[0]
