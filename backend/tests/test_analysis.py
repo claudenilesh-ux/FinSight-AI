@@ -4,7 +4,7 @@
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -12,7 +12,16 @@ from calculations.loan import loan_payments
 from calculations.ratios import analyse
 from pdf.figures import PageText
 from pdf.reader import extract_pages
-from test_documents import SAMPLE, SAMPLES, client, make_pdf, new_case, upload
+from test_documents import (
+    SAMPLE,
+    SAMPLES,
+    client,
+    make_pdf,
+    new_case,
+    set_status,
+    upload,
+    upload_ready,
+)
 
 # The same three pages as the main sample, but as three files.
 SEPARATE_FILES = [
@@ -296,11 +305,11 @@ def analysis_of(case_id: str) -> dict:
 
 
 # One PDF or three PDFs: the ratios must be the same.
-def test_separate_files_give_the_same_ratios_as_one_file():
+def test_separate_files_give_the_same_ratios_as_one_file(process_now):
     one_file, separate = new_case(), new_case()
-    upload(one_file, SAMPLE)
+    upload_ready(process_now, one_file, SAMPLE)
     documents = {
-        path.name: upload(separate, path.read_bytes(), path.name).json()["id"]
+        path.name: upload_ready(process_now, separate, path.read_bytes(), path.name)["id"]
         for path in SEPARATE_FILES
     }
     assert len(documents) == 3
@@ -311,6 +320,7 @@ def test_separate_files_give_the_same_ratios_as_one_file():
         "1.89", "1.40", "2.33", "7.50", "0.88", "13.33"
     ]  # fmt: skip
     assert result["warnings"] == []
+    assert result["documents_processing"] == 0
     # Each figure names its own file. These two are used in the same ratio.
     figures = {figure["name"]: figure for figure in result["figures"]}
     for name, file in {
@@ -321,7 +331,7 @@ def test_separate_files_give_the_same_ratios_as_one_file():
         assert source == (file, documents[file], 1)
 
 
-def test_weaker_sample_step_by_step():
+def test_weaker_sample_step_by_step(process_now):
     """The values a person should see after each upload of the Al Noor Foods files."""
     case_id = new_case("Al Noor Foods LLC")
     expected = [
@@ -332,7 +342,7 @@ def test_weaker_sample_step_by_step():
     ]
     files = sorted(SAMPLES.glob("[1-4]-*.pdf"))
     for path, values in zip(files, expected, strict=True):
-        assert upload(case_id, path.read_bytes(), path.name).status_code == 201
+        upload_ready(process_now, case_id, path.read_bytes(), path.name)
         result = analysis_of(case_id)
         assert [ratio["value"] for ratio in result["ratios"]] == values
     review = [ratio["needs_review"] for ratio in result["ratios"]]
@@ -342,10 +352,11 @@ def test_weaker_sample_step_by_step():
     )
 
 
-def test_files_that_disagree_are_named_and_no_amount_is_chosen():
+def test_files_that_disagree_are_named_and_no_amount_is_chosen(process_now):
     case_id = new_case()
-    upload(case_id, make_pdf(STATEMENT + "AED\nRevenue 100\nNet profit 10"), "audited.pdf")
-    upload(case_id, make_pdf(STATEMENT + "AED\nRevenue 200"), "draft.pdf")
+    audited = make_pdf(STATEMENT + "AED\nRevenue 100\nNet profit 10")
+    upload_ready(process_now, case_id, audited, "audited.pdf")
+    upload_ready(process_now, case_id, make_pdf(STATEMENT + "AED\nRevenue 200"), "draft.pdf")
     result = analysis_of(case_id)
     revenue = result["figures"][0]
     assert (revenue["status"], revenue["amount"]) == ("unclear", None)
@@ -353,14 +364,14 @@ def test_files_that_disagree_are_named_and_no_amount_is_chosen():
     assert result["ratios"][-1]["value"] is None
 
 
-def test_newer_file_replaces_older_figures_and_mixed_years_give_a_warning():
+def test_newer_file_replaces_older_figures_and_mixed_years_give_a_warning(process_now):
     case_id = new_case()
     heading = "Dubai Star Trading LLC\nStatement of profit or loss\n"
     older = heading + "Year ended 31 December 2024\nAED\nRevenue 100\nTotal equity 50"
-    upload(case_id, make_pdf(older), "2024.pdf")
+    upload_ready(process_now, case_id, make_pdf(older), "2024.pdf")
     assert analysis_of(case_id)["warnings"] == []
     newer = heading + "Year ended 31 December 2025\nAED\nRevenue 200"
-    upload(case_id, make_pdf(newer), "2025.pdf")
+    upload_ready(process_now, case_id, make_pdf(newer), "2025.pdf")
     result = analysis_of(case_id)
     assert (result["figures"][0]["amount"], result["figures"][0]["year"]) == ("200", 2025)
     assert result["warnings"] == [
@@ -375,9 +386,94 @@ def test_balance_check_is_skipped_for_different_years():
 
 
 # A PDF in one case must not change the results of another case.
-def test_analysis_only_uses_the_documents_of_its_own_case():
-    upload(new_case(), SAMPLE)
+def test_analysis_only_uses_the_documents_of_its_own_case(process_now):
+    upload_ready(process_now, new_case(), SAMPLE)
     figures = analysis_of(new_case())["figures"]
     # The last figure is the new loan. It comes from the case and not from a document.
     assert {figure["status"] for figure in figures[:-1]} == {"missing"}
     assert client.get(f"/cases/{uuid4()}/analysis").status_code == 404
+
+
+# ---- Only ready documents count (spec 04, R10) ----
+
+
+# The ratio values of an analysis, in order.
+def ratio_values(result: dict) -> list:
+    values = []
+    for ratio in result["ratios"]:
+        values.append(ratio["value"])
+    return values
+
+
+# The document ids that the analysis checked.
+def checked_ids(result: dict) -> list[str]:
+    ids = []
+    for check in result["documents"]:
+        ids.append(check["document_id"])
+    return ids
+
+
+# A queued document is counted as processing, and none of its figures are used.
+def test_a_queued_document_is_counted_and_not_used(fake_queue):
+    case_id = new_case()
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert fake_queue.enqueued == [UUID(document_id)]
+    result = analysis_of(case_id)
+    assert result["documents_processing"] == 1
+    assert result["documents"] == []
+    assert set(ratio_values(result)) == {None}
+
+
+# Once the job has run, the figures appear and nothing is processing any more.
+def test_a_document_counts_once_it_is_ready(process_now):
+    case_id = new_case()
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert analysis_of(case_id)["documents_processing"] == 1
+    assert process_now(document_id) == "ready"
+    result = analysis_of(case_id)
+    assert result["documents_processing"] == 0
+    assert ratio_values(result) == ["1.89", "1.40", "2.33", "7.50", "0.88", "13.33"]
+
+
+# Queued and processing documents are counted; ready and failed ones are not.
+# Only the ready document's figures are used, even if the others have old pages saved.
+def test_only_ready_documents_are_used_and_unfinished_ones_are_counted(process_now):
+    case_id = new_case()
+    balance_sheet, profit_and_loss, cash_flow = SEPARATE_FILES
+    ready = upload_ready(process_now, case_id, balance_sheet.read_bytes(), "ready.pdf")
+    # Three more files, all read, then put back into another status.
+    others = [
+        ("queued", profit_and_loss.read_bytes()),
+        ("processing", cash_flow.read_bytes()),
+        ("failed", SAMPLE),
+    ]
+    for status, content in others:
+        document = upload_ready(process_now, case_id, content, f"{status}.pdf")
+        set_status(document["id"], status)
+
+    result = analysis_of(case_id)
+    assert result["documents_processing"] == 2
+    assert checked_ids(result) == [ready["id"]]
+    for figure in result["figures"]:
+        assert figure["document_id"] in (None, ready["id"])
+    # The balance sheet alone gives the current ratio and debt to equity, nothing more.
+    assert ratio_values(result) == [None, None, "2.33", None, "0.88", None]
+
+
+# Case isolation: one case's unfinished and ready documents never reach another case.
+def test_two_cases_each_count_and_use_only_their_own_documents(process_now):
+    first, second = new_case(), new_case()
+    upload_ready(process_now, first, SAMPLE)
+    upload(first, SEPARATE_FILES[0].read_bytes(), "waiting-1.pdf")
+    upload(first, SEPARATE_FILES[1].read_bytes(), "waiting-2.pdf")
+    second_ready = upload_ready(process_now, second, SEPARATE_FILES[0].read_bytes(), "bs.pdf")
+    upload(second, SEPARATE_FILES[2].read_bytes(), "waiting-3.pdf")
+
+    first_result = analysis_of(first)
+    second_result = analysis_of(second)
+    assert first_result["documents_processing"] == 2
+    assert second_result["documents_processing"] == 1
+    # The second case sees only its own balance sheet, not the first case's statement.
+    assert checked_ids(second_result) == [second_ready["id"]]
+    assert ratio_values(second_result) == [None, None, "2.33", None, "0.88", None]
+    assert ratio_values(first_result) == ["1.89", "1.40", "2.33", "7.50", "0.88", "13.33"]

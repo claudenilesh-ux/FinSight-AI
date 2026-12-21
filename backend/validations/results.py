@@ -82,3 +82,6 @@ class Analysis(BaseModel):
     figures: list[Figure]
     ratios: list[Ratio]
     warnings: list[str]
+    # Documents still "queued" or "processing". Their figures are not included yet.
+    # The default 0 lets code that builds an Analysis without it keep working.
+    documents_processing: int = 0

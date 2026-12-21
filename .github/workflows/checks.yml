@@ -28,8 +28,15 @@ jobs:
         ports: ["5433:5432"]
         options: >-
           --health-cmd "pg_isready -U finsight" --health-interval 2s --health-retries 15
+      # The job queue (spec 04). The tests use database 3, the evals 1 and 2.
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 15
     env:
       DATABASE_URL: postgresql+psycopg://finsight:throwaway@127.0.0.1:5433/finsight
+      REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@v7
         with:

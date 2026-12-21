@@ -5,10 +5,10 @@ Evals check the finished app from the outside, through the real API, with answer
 ```bash
 .venv/bin/python evals/run.py               # all suites
 .venv/bin/python evals/run.py edge_cases    # one suite
-.venv/bin/python evals/run.py serve         # API on port 8100, for browser checks
+.venv/bin/python evals/run.py serve         # API on port 8100 and a worker, for browser checks
 ```
 
-Run them from the project folder with the database started. They use their own database, `finsight_eval`, so your cases are not touched. `serve` uses `finsight_serve`. Both are deleted and rebuilt at every start, so run only one eval run at a time.
+Run them from the project folder with the database started. They use their own database, `finsight_eval`, so your cases are not touched. `serve` uses `finsight_serve`. The job queue is kept apart the same way: the evals use Redis database 1 and `serve` uses 2, so start Redis first (`docker compose up -d --wait`). Both are deleted and rebuilt at every start, so run only one eval run at a time.
 
 | Suite | Question it answers | Where the cases are |
 |---|---|---|

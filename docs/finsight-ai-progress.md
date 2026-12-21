@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** LLM gateway and ratio explanations built (spec 03, roadmap Phase 4). Implemented and checked with the mock model; Verified only after the Ollama run on Nilesh's Mac
-- **Next step:** run `evals/run.py --provider ollama` on the Mac, then background jobs (roadmap Phase 5)
+- **Position:** background jobs built (spec 04, roadmap Phase 5). Spec 03 (LLM gateway) is merged; it becomes Verified after the Ollama run on Nilesh's Mac
+- **Next step:** RAG with citations (roadmap Phase 6). On the Mac, when convenient: `evals/run.py --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -29,7 +29,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Authentication | 🔴 Pending |
 | Role-based access control | 🔴 Pending |
 | Tenant isolation | 🔴 Pending |
-| Background processing | 🔴 Pending |
+| Background processing | ✅ Implemented: Redis + arq worker, parallel page reading, no lost jobs |
 | Embeddings | 🔴 Pending |
 | Vector database | 🔴 Pending |
 | RAG pipeline | 🔴 Pending |
@@ -245,6 +245,23 @@ Spec `specs/03-llm-gateway-ratio-explanations.md`. Full agent workflow: two work
 | Web: Explain button per ratio, "AI draft" label, sources, model and prompt version | Implemented | 51 web tests; browser by verifier and judge at 375 px, light and dark |
 | Real local model (Ollama, `llama3.2:3b`): at least 10 of 12 explanations `ok` | Planned | Run `.venv/bin/python evals/run.py --provider ollama` on the Mac |
 
+## Background jobs
+
+Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier, judge.
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Dubai Star as three separate files, read by a real worker: same 6 ratios, `documents_processing` 0 | Verified | Correctness eval 4 of 4 |
+| Upload answers 202 at once with `status: "queued"`; quick checks (size, PDF, password, damage, page count, duplicate) stay in the request | Verified | API tests; evals |
+| Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 412 API tests; job tests in both delete orders |
+| Pages read in a process pool (spawn, 4 processes, parent watch) | Verified | Benchmark, 50 pages: 0.58 s one by one, 0.23 s in the pool (2.5x); earlier runs 2.6x to 3.5x |
+| No lost job: worker stopped, killed (SIGKILL) or stopped (SIGTERM) mid-job, and Redis down at upload | Verified | Jobs eval suite 7 of 7, with a real worker and real signals; no pool process left after SIGKILL |
+| Sweep at start and every minute re-queues waiting documents | Verified | Job tests just under and over each limit; eval with Redis down at upload |
+| Analysis uses only ready documents and reports `documents_processing` | Verified | API tests with mixed statuses and two cases |
+| `/health` reports `"queue"`; stays 200 when only the queue is down | Verified | API tests with a closed Redis port |
+| One `jobs` log line per job, never page text | Verified | Real worker output read by the evals |
+| Web: "Processing…", polling every 2 s, analysis reloads only on ready or failed, page viewer waits for ready, keeps polling after a failed refresh | Verified | 69 web tests; browser by the verifier at 375 px, light and dark |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -256,7 +273,8 @@ Spec `specs/03-llm-gateway-ratio-explanations.md`. Full agent workflow: two work
 - `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
 - `backend/migrations/`, `backend/alembic.ini`: schema history
-- `compose.yaml`: local PostgreSQL
+- `compose.yaml`: local PostgreSQL and Redis (the job queue)
+- `backend/jobs/`: the queue (`queue.py`), the job that reads an upload (`documents.py`) and its settings; `backend/worker.py` starts the worker; `backend/pdf/parallel.py` reads pages in a process pool
 - `.claude/`: the agents, the `/feature` command, the mistakes log, and in `loop/` the round log and the guard against repeated actions
 - `evals/`: checks of the finished app with hand-calculated answers
 - `specs/`: one approved spec for each feature
@@ -277,7 +295,8 @@ Spec `specs/03-llm-gateway-ratio-explanations.md`. Full agent workflow: two work
 - The Angular dev server forwards `/api` to FastAPI, so the API needs no CORS settings. Deployment will need the same routing.
 - The form checks input for quick feedback, but the API stays the authority.
 - The original PDF is kept in PostgreSQL next to its text, so extracted text can be checked against the source.
-- PyMuPDF is not thread-safe, so PDFs are read one at a time behind a lock.
+- PyMuPDF is not thread-safe, so the API checks PDFs one at a time behind a lock, and the worker reads pages in separate processes.
+- Uploads are read by a background worker (Redis + arq). The document row is the source of truth: its `status` and `tries` decide, and a sweep re-queues from the database, so Redis can lose its data without losing work.
 - Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
 - Ratio formulas are illustrative. Debt service coverage uses cash flow after maintenance spending.
 - Screenshots in `docs/screenshots/` are shown in the README. Update them when the screens change, and crop out the browser bar.
@@ -303,16 +322,16 @@ Spec `specs/03-llm-gateway-ratio-explanations.md`. Full agent workflow: two work
 - PyMuPDF is pinned to 1.28.2, the last release with a build for Intel Macs, so it will not get fixes on this Mac. `pypdf` is the likely replacement.
 - PyMuPDF is licensed under AGPL or a paid licence. Check this before sharing the app as closed source.
 - Scanned pages are flagged but not read, because there is no OCR.
-- PDFs are read inside the API process with no time limit.
-- Documents cannot be deleted yet.
-- The list shows at most the 50 newest cases. There is no paging yet.
-
-- `/health` only shows that the API process is up. It does not check the database.
 - There is no authentication, so anyone who can reach the API can read any case. It must stay local until that is added.
 - Currencies are limited to AED and USD.
 - Offset paging can show a case twice or skip one when cases are added while paging (keyset paging would fix it).
 - A document delete cannot be undone and is not logged anywhere, because there is no audit log.
 - While "Newer" or "Older" loads, the button is disabled, so keyboard focus can be lost until the page arrives.
-- A model call runs inside the web request (up to 60 seconds) until background jobs arrive in Phase 5.
+- A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
+- A read stuck inside the PDF library can only be ended by replacing the whole process pool, which also restarts other jobs' reads (they get their try back).
+- If starting a new page-reading pool fails (for example when the machine runs out of resources), the worker keeps the stopped pool and files fail until the worker is restarted; the pool warm-up also has no time limit (verifier note V-8).
+- A PDF that opens but breaks on one page while its text is read ends with the general "Processing failed" message after 3 tries, not the reader's own message.
+- The job queue has no screen of its own: no list of jobs and no way to cancel one.
+- The README run steps need three terminals: API, worker and web app.
 - The number check ignores signs and percent signs, and does not see numbers written as words ("two times").
 - Explanations are not saved, so they can differ between clicks.

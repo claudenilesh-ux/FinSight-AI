@@ -1,6 +1,10 @@
 @if (analysis.error()) {
   <p role="alert" class="error">The figures and ratios could not be loaded.</p>
 } @else if (analysis.hasValue()) {
+  <!-- Documents still being read in the background: their figures are not in the results. -->
+  @if (processingNote(); as note) {
+    <p role="status" class="processing">{{ note }}</p>
+  }
   <!-- Warnings come first, so nobody misses them. -->
   @for (warning of analysis.value().warnings; track warning) {
     <p role="alert" class="warning">{{ warning }}</p>

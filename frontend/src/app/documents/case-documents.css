@@ -55,6 +55,11 @@ ul {
   font-weight: 400;
 }
 
+/* A document that could not be read. */
+.document small.failed {
+  color: var(--danger);
+}
+
 /* The PDF that is open now. */
 .document[aria-pressed='true'] {
   background: var(--hover);

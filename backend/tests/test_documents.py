@@ -1,5 +1,9 @@
 # Tests for uploading PDFs, reading their text and deleting them.
+# An upload only saves the file and queues a job (spec 04). Tests that need the pages
+# run that job at once with the process_now fixture (see conftest.py).
 
+import logging
+import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,6 +16,7 @@ from sqlalchemy.orm import Session
 import pdf.reader
 from database.connection import engine
 from database.tables import DocumentRow, PageRow
+from jobs.queue import get_queue
 from main import app
 from routes.documents import MAX_FILE_BYTES, MAX_REQUEST_BYTES
 
@@ -49,6 +54,32 @@ def upload(case_id, content: bytes, filename: str = "statement.pdf"):
     return client.post(f"/cases/{case_id}/documents", files={"file": (filename, content)})
 
 
+# The document with this id, as the document list shows it now.
+def find_document(case_id, document_id) -> dict:
+    for document in client.get(f"/cases/{case_id}/documents").json():
+        if document["id"] == document_id:
+            return document
+    raise AssertionError(f"Document {document_id} not found")
+
+
+# Upload a file and run its background job at once, as the worker would.
+# Returns the document after the job, with its pages read.
+def upload_ready(process_now, case_id, content: bytes, filename: str = "statement.pdf") -> dict:
+    response = upload(case_id, content, filename)
+    assert response.status_code == 202
+    document_id = response.json()["id"]
+    assert process_now(document_id) == "ready"
+    return find_document(case_id, document_id)
+
+
+# Set a document's status straight in the table, to test what the routes do with it.
+def set_status(document_id, status: str) -> None:
+    with Session(engine) as session:
+        document = session.get(DocumentRow, UUID(str(document_id)))
+        document.status = status
+        session.commit()
+
+
 # A test that asks for "case_id" gets a fresh case from here.
 @pytest.fixture
 def case_id():
@@ -56,10 +87,12 @@ def case_id():
 
 
 # Each page's text is saved with the right page number.
-def test_upload_keeps_each_figure_on_its_own_page(case_id):
+def test_upload_keeps_each_figure_on_its_own_page(case_id, process_now):
     created = upload(case_id, SAMPLE)
-    assert created.status_code == 201
-    document = created.json()
+    assert created.status_code == 202
+    assert process_now(created.json()["id"]) == "ready"
+    document = find_document(case_id, created.json()["id"])
+    assert document["status"] == "ready"
     assert document["page_count"] == 3
     assert document["pages_without_text"] == []
     assert document["size_bytes"] == len(SAMPLE)
@@ -72,9 +105,9 @@ def test_upload_keeps_each_figure_on_its_own_page(case_id):
     assert "480,000" in pages[2]["text"]
 
 
-# The empty second page must be reported.
-def test_page_without_text_is_flagged(case_id):
-    document = upload(case_id, make_pdf("Revenue 100", "", "Notes")).json()
+# The empty second page must be reported once the pages are read.
+def test_page_without_text_is_flagged(case_id, process_now):
+    document = upload_ready(process_now, case_id, make_pdf("Revenue 100", "", "Notes"))
     assert document["pages_without_text"] == [2]
 
 
@@ -91,12 +124,13 @@ def test_page_without_text_is_flagged(case_id):
     ],
     ids=["empty", "zip", "damaged", "locked"],
 )
-# Runs once for each bad file above. Nothing may be saved.
-def test_unreadable_file_is_rejected_and_not_stored(case_id, content, message):
+# Runs once for each bad file above. Nothing may be saved or queued.
+def test_unreadable_file_is_rejected_and_not_stored(case_id, content, message, fake_queue):
     response = upload(case_id, content)
     assert response.status_code == 422
     assert message in response.json()["detail"]
     assert client.get(f"/cases/{case_id}/documents").json() == []
+    assert fake_queue.enqueued == []
 
 
 # The limit is on the file, not on the whole request. The web app accepts a file of
@@ -104,7 +138,7 @@ def test_unreadable_file_is_rejected_and_not_stored(case_id, content, message):
 def test_file_of_exactly_ten_megabytes_is_accepted(case_id):
     exactly = SAMPLE + b" " * (MAX_FILE_BYTES - len(SAMPLE))
     assert len(exactly) == 10_485_760
-    assert upload(case_id, exactly).status_code == 201
+    assert upload(case_id, exactly).status_code == 202
 
     one_byte_more = exactly + b" "
     response = upload(case_id, one_byte_more)
@@ -113,19 +147,29 @@ def test_file_of_exactly_ten_megabytes_is_accepted(case_id):
 
 
 # Files that are too large or have too many pages are refused.
-def test_size_and_page_limits(case_id, monkeypatch):
+def test_size_and_page_limits(case_id, monkeypatch, fake_queue):
     too_big = SAMPLE + b" " * MAX_REQUEST_BYTES
     assert upload(case_id, too_big).status_code == 413
 
     monkeypatch.setattr(pdf.reader, "MAX_PAGES", 1)
-    assert upload(case_id, make_pdf("One", "Two")).status_code == 422
+    response = upload(case_id, make_pdf("One", "Two"))
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The PDF must have 1 to 1 pages."
+    assert fake_queue.enqueued == []
 
 
 # A new name does not help: the content is still the same.
-def test_same_file_is_refused_twice_in_a_case_but_allowed_in_another(case_id):
-    assert upload(case_id, SAMPLE).status_code == 201
-    assert upload(case_id, SAMPLE, "renamed.pdf").status_code == 409
-    assert upload(new_case(), SAMPLE).status_code == 201
+# The first copy is still "queued" (no job has run), and the second is refused anyway.
+def test_same_file_is_refused_twice_in_a_case_but_allowed_in_another(case_id, fake_queue):
+    first = upload(case_id, SAMPLE)
+    assert first.status_code == 202
+    assert first.json()["status"] == "queued"
+    second = upload(case_id, SAMPLE, "renamed.pdf")
+    assert second.status_code == 409
+    assert second.json()["detail"] == "This file is already attached to the case."
+    # The refused copy is not queued.
+    assert fake_queue.enqueued == [UUID(first.json()["id"])]
+    assert upload(new_case(), SAMPLE).status_code == 202
 
 
 # One case must never show a document of another case.
@@ -181,9 +225,9 @@ def find_by_name(items: list[dict], name: str) -> dict:
 
 
 # R4: the document and its pages are gone; the other document is untouched.
-def test_delete_removes_the_document_and_its_pages_only(case_id):
-    kept = upload(case_id, SAMPLE).json()
-    removed = upload(case_id, make_pdf("Page one", "Page two")).json()
+def test_delete_removes_the_document_and_its_pages_only(case_id, process_now):
+    kept = upload_ready(process_now, case_id, SAMPLE)
+    removed = upload_ready(process_now, case_id, make_pdf("Page one", "Page two"))
     assert count_pages(removed["id"]) == 2
 
     response = delete(case_id, removed["id"])
@@ -214,8 +258,8 @@ def test_delete_with_unknown_document_is_404_and_deletes_nothing(case_id):
 
 
 # R5 (3): a document of another case looks exactly like one that does not exist.
-def test_document_of_another_case_cannot_be_deleted(case_id):
-    document_id = upload(case_id, SAMPLE).json()["id"]
+def test_document_of_another_case_cannot_be_deleted(case_id, process_now):
+    document_id = upload_ready(process_now, case_id, SAMPLE)["id"]
     response = delete(new_case(), document_id)
     assert response.status_code == 404
     assert response.json()["detail"] == "Document not found"
@@ -244,14 +288,14 @@ def test_delete_with_malformed_ids_is_422(case_id):
 def test_same_file_can_be_uploaded_again_after_delete(case_id):
     document_id = upload(case_id, SAMPLE).json()["id"]
     assert delete(case_id, document_id).status_code == 204
-    assert upload(case_id, SAMPLE).status_code == 201
+    assert upload(case_id, SAMPLE).status_code == 202
 
 
 # R6: deleting another company's file removes its document check and its warning.
-def test_analysis_forgets_a_deleted_document():
+def test_analysis_forgets_a_deleted_document(process_now):
     case_id = new_case("Al Noor Foods LLC")
-    upload(case_id, AL_NOOR_BALANCE_SHEET, "balance-sheet.pdf")
-    wrong = upload(case_id, DUBAI_STAR_CASH_FLOW, "cash-flow.pdf").json()["id"]
+    upload_ready(process_now, case_id, AL_NOOR_BALANCE_SHEET, "balance-sheet.pdf")
+    wrong = upload_ready(process_now, case_id, DUBAI_STAR_CASH_FLOW, "cash-flow.pdf")["id"]
     before = client.get(f"/cases/{case_id}/analysis").json()
     assert len(before["warnings"]) == 1
     assert len(before["documents"]) == 2
@@ -266,9 +310,9 @@ def test_analysis_forgets_a_deleted_document():
 
 
 # R6: when the source of a figure is deleted, another document with that figure is used.
-def test_second_document_becomes_the_source_of_a_figure(case_id):
-    trading = upload(case_id, SAMPLE).json()["id"]
-    balance = upload(case_id, DUBAI_STAR_BALANCE_SHEET, "balance.pdf").json()["id"]
+def test_second_document_becomes_the_source_of_a_figure(case_id, process_now):
+    trading = upload_ready(process_now, case_id, SAMPLE)["id"]
+    balance = upload_ready(process_now, case_id, DUBAI_STAR_BALANCE_SHEET, "balance.pdf")["id"]
     analysis = client.get(f"/cases/{case_id}/analysis").json()
     assert find_by_name(analysis["figures"], "total_current_assets")["document_id"] == trading
 
@@ -282,10 +326,141 @@ def test_second_document_becomes_the_source_of_a_figure(case_id):
 
 
 # Deleting the last document leaves the case like a new one: no checks, no figures found.
-def test_delete_last_document_empties_the_analysis(case_id):
-    document_id = upload(case_id, SAMPLE).json()["id"]
+def test_delete_last_document_empties_the_analysis(case_id, process_now):
+    document_id = upload_ready(process_now, case_id, SAMPLE)["id"]
     assert delete(case_id, document_id).status_code == 204
     analysis = client.get(f"/cases/{case_id}/analysis").json()
     assert analysis["documents"] == []
     assert find_by_name(analysis["ratios"], "current_ratio")["value"] is None
     assert find_by_name(analysis["figures"], "total_current_assets")["status"] == "missing"
+
+
+# ---- Background processing (spec 04) ----
+
+
+# Stands in for the page reader: an upload must never call it.
+def must_not_read_pages(content: bytes) -> list[str]:
+    raise AssertionError("The upload read the page text.")
+
+
+# R1: the upload answers 202 with a queued document and reads no page text.
+def test_upload_answers_202_with_a_queued_document(case_id, monkeypatch, fake_queue):
+    monkeypatch.setattr(pdf.reader, "extract_pages", must_not_read_pages)
+    response = upload(case_id, SAMPLE)
+    assert response.status_code == 202
+    document = response.json()
+    assert document["status"] == "queued"
+    assert document["page_count"] is None
+    assert document["pages_without_text"] == []
+    assert document["tries"] == 0
+    assert document["error"] is None
+    assert document["processed_at"] is None
+    assert document["size_bytes"] == len(SAMPLE)
+    # No page is saved, and the list shows the same queued document.
+    assert count_pages(document["id"]) == 0
+    assert client.get(f"/cases/{case_id}/documents").json() == [document]
+
+
+# R3: the job is queued once, with the id of the saved document.
+def test_upload_queues_the_saved_document(case_id, fake_queue):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert fake_queue.enqueued == [UUID(document_id)]
+    assert count_documents(case_id) == 1
+
+
+# R3: the queue is down (fake). The upload still works and the document waits.
+def test_upload_still_works_when_the_queue_is_down(case_id, fake_queue, caplog):
+    fake_queue.reachable = False
+    with caplog.at_level(logging.WARNING, logger="routes.documents"):
+        response = upload(case_id, SAMPLE)
+    assert response.status_code == 202
+    document_id = response.json()["id"]
+    assert find_document(case_id, document_id)["status"] == "queued"
+    assert fake_queue.enqueued == []
+    # One warning with the id only.
+    warnings = []
+    for record in caplog.records:
+        if record.name == "routes.documents" and record.levelno == logging.WARNING:
+            warnings.append(record.getMessage())
+    assert warnings == [f"Document {document_id} was saved but not queued."]
+
+
+# R3: the real queue, with Redis on a port where nothing listens.
+# The upload answers 202 within 2 seconds and the document stays queued.
+def test_upload_with_redis_on_a_closed_port_answers_within_2_seconds(case_id, monkeypatch, caplog):
+    app.dependency_overrides.pop(get_queue)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/3")
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING):
+        response = upload(case_id, SAMPLE)
+    seconds = time.monotonic() - started
+    assert response.status_code == 202
+    assert seconds < 2
+    document_id = response.json()["id"]
+    assert find_document(case_id, document_id)["status"] == "queued"
+    # The warnings name the document, and nothing from the file is in the log.
+    assert f"Document {document_id} was saved but not queued." in caplog.text
+    assert "2,300,000" not in caplog.text
+
+
+# The pages endpoint gives [] until the document is ready, then the pages.
+def test_pages_are_empty_until_the_document_is_ready(case_id, process_now):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    pages_url = f"/cases/{case_id}/documents/{document_id}/pages"
+    response = client.get(pages_url)
+    assert response.status_code == 200
+    assert response.json() == []
+
+    assert process_now(document_id) == "ready"
+    assert len(client.get(pages_url).json()) == 3
+
+
+# A document that is processing or failed shows no pages, even if old pages are saved.
+@pytest.mark.parametrize("status", ["queued", "processing", "failed"])
+def test_pages_of_an_unfinished_or_failed_document_are_empty(case_id, process_now, status):
+    document_id = upload_ready(process_now, case_id, SAMPLE)["id"]
+    set_status(document_id, status)
+    assert count_pages(document_id) == 3
+    pages = client.get(f"/cases/{case_id}/documents/{document_id}/pages")
+    assert pages.status_code == 200
+    assert pages.json() == []
+
+
+# A file the worker cannot read shows as failed and can still be deleted.
+def test_a_failed_document_is_listed_with_its_error_and_can_be_deleted(case_id, process_now, monkeypatch):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    monkeypatch.setattr(pdf.reader, "extract_pages", reader_that_refuses)
+    assert process_now(document_id) == "failed"
+    document = find_document(case_id, document_id)
+    assert document["status"] == "failed"
+    assert document["error"] == "The PDF is damaged and cannot be read."
+    assert document["page_count"] is None
+    assert delete(case_id, document_id).status_code == 204
+    assert count_documents(case_id) == 0
+
+
+# Stands in for the page reader: the file cannot be read.
+def reader_that_refuses(content: bytes) -> list[str]:
+    raise ValueError("The PDF is damaged and cannot be read.")
+
+
+# R11: delete works in every status, and the database removes the pages with it.
+@pytest.mark.parametrize("status", ["queued", "processing", "ready", "failed"])
+def test_delete_works_in_every_status(case_id, process_now, status):
+    kept = upload_ready(process_now, case_id, DUBAI_STAR_BALANCE_SHEET, "kept.pdf")
+    document_id = upload_ready(process_now, case_id, SAMPLE)["id"]
+    set_status(document_id, status)
+    assert count_pages(document_id) == 3
+
+    assert delete(case_id, document_id).status_code == 204
+    assert count_pages(document_id) == 0
+    assert client.get(f"/cases/{case_id}/documents").json() == [kept]
+    assert count_pages(kept["id"]) == 1
+
+
+# R11: a document deleted before its job runs: the job finds nothing to do.
+def test_a_job_for_a_deleted_document_is_gone(case_id, process_now):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert delete(case_id, document_id).status_code == 204
+    assert process_now(document_id) == "gone"
+    assert count_pages(document_id) == 0

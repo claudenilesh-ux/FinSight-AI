@@ -1,6 +1,6 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Four suites: correctness, edge_cases, end_to_end and explanations.
+Five suites: correctness, edge_cases, end_to_end, jobs and explanations.
 For the real local model: evals/run.py --provider ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 See evals/README.md.
@@ -10,9 +10,12 @@ See evals/README.md.
 #
 # The evals use their own database, finsight_eval, and "serve" uses finsight_serve.
 # Both start empty every time. Your cases are never touched.
+# The same goes for the job queue: the evals use Redis database 1 and "serve" uses 2,
+# so your own worker (database 0) never takes their jobs.
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -30,11 +33,14 @@ from sqlalchemy.exc import OperationalError
 
 import end_to_end
 import explanations
+import job_stories
 
 EVALS = Path(__file__).parent
 BACKEND = EVALS.parent / "backend"
 SAMPLES = EVALS.parent / "samples"
 SERVE_PORT = 8100
+EVAL_REDIS_DB = 1
+SERVE_REDIS_DB = 2
 
 
 # ---------- The database and the server ----------
@@ -77,6 +83,27 @@ def find_free_port() -> int:
         return probe.getsockname()[1]
 
 
+# The Redis address with our own database number, for example redis://127.0.0.1:6379/1.
+def redis_url(database: int) -> str:
+    load_dotenv(EVALS.parent / ".env")
+    base = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
+    # Drop the database number at the end of the address, if there is one.
+    host_part = base.rsplit("/", 1)[0] if base.count("/") > 2 else base
+    return f"{host_part}/{database}"
+
+
+# Empty one of our own Redis databases, so jobs from an earlier run are gone.
+def empty_redis(url: str) -> None:
+    import redis
+
+    assert url.endswith(f"/{EVAL_REDIS_DB}") or url.endswith(f"/{SERVE_REDIS_DB}")
+    client = redis.Redis.from_url(url, socket_connect_timeout=3)
+    try:
+        client.flushdb()
+    finally:
+        client.close()
+
+
 def server_command(port: int) -> list[str]:
     command = [sys.executable, "-m", "uvicorn", "main:app"]
     return command + ["--port", str(port), "--log-level", "warning"]
@@ -86,23 +113,97 @@ def server_command(port: int) -> list[str]:
 # whatever the .env file says.
 def start_server(database_url: str, port: int, extra_env: dict) -> subprocess.Popen:
     env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal"}
+    env["REDIS_URL"] = redis_url(EVAL_REDIS_DB)
     env.update(extra_env)
     env["DATABASE_URL"] = database_url
     return subprocess.Popen(server_command(port), cwd=BACKEND, env=env)
 
 
+# A background worker (spec 04). Its output goes to a file, so the job stories can read
+# the log lines. extra_env can change its settings, for example JOB_TIMEOUT_SECONDS.
+class Worker:
+    def __init__(self, database_url: str, redis_address: str, extra_env: dict, log_path: Path):
+        env = {**os.environ, "DATABASE_URL": database_url, "REDIS_URL": redis_address}
+        env.update(extra_env)
+        self.log_path = log_path
+        # "w" starts an empty log, so old runs never mix in.
+        self.log_file = open(log_path, "w")
+        command = [sys.executable, "-m", "arq", "worker.WorkerSettings"]
+        self.process = subprocess.Popen(
+            command, cwd=BACKEND, env=env, stdout=self.log_file, stderr=subprocess.STDOUT
+        )
+
+    def log(self) -> str:
+        return self.log_path.read_text()
+
+    def stop(self) -> None:
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.log_file.close()
+
+
+# What the job stories need besides the API: the database address and a way to
+# start and stop workers. Every worker is stopped at the end, even after a failure.
+class JobLab:
+    def __init__(self, database_url: str):
+        self.database_url = database_url
+        self.redis_url = redis_url(EVAL_REDIS_DB)
+        self.workers = []
+        self.log_folder = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-eval-workers"
+        self.log_folder.mkdir(exist_ok=True)
+
+    def start_worker(self, extra_env: dict | None = None) -> Worker:
+        if extra_env is None:
+            extra_env = {}
+        log_path = self.log_folder / f"worker-{len(self.workers) + 1}.log"
+        log_path.write_text("")
+        worker = Worker(self.database_url, self.redis_url, extra_env, log_path)
+        self.workers.append(worker)
+        return worker
+
+    # A second API on the same database with other settings, for example no Redis.
+    @contextmanager
+    def extra_api(self, extra_env: dict):
+        port = find_free_port()
+        server = start_server(self.database_url, port, extra_env)
+        try:
+            with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=30) as api:
+                wait_until_ready(api, server)
+                yield api
+        finally:
+            server.terminate()
+            server.wait()
+
+    def stop_all(self) -> None:
+        for worker in self.workers:
+            worker.stop()
+
+
 # Start the API, wait until it answers, and stop it at the end.
+# A worker starts too, unless with_worker is False (the job stories start their own).
 @contextmanager
-def running_api(extra_env: dict | None = None, timeout: int = 30):
+def running_api(extra_env: dict | None = None, timeout: int = 30, with_worker: bool = True):
     if extra_env is None:
         extra_env = {}
+    database_url = prepare_database("finsight_eval")
+    empty_redis(redis_url(EVAL_REDIS_DB))
+    lab = JobLab(database_url)
     port = find_free_port()
-    server = start_server(prepare_database("finsight_eval"), port, extra_env)
+    server = start_server(database_url, port, extra_env)
     try:
+        if with_worker:
+            lab.start_worker()
         with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=timeout) as api:
             wait_until_ready(api, server)
+            api.lab = lab
             yield api
     finally:
+        lab.stop_all()
         server.terminate()
         server.wait()
 
@@ -143,7 +244,7 @@ def upload(api, case_id: str, item, number: int) -> None:
         filename = f"made-up-{number}.pdf"
         content = make_pdf(item["text"])
     response = api.post(f"/cases/{case_id}/documents", files={"file": (filename, content)})
-    assert response.status_code == 201, f"upload of {filename} was refused: {response.text}"
+    assert response.status_code == 202, f"upload of {filename} was refused: {response.text}"
 
 
 # Compare amounts as numbers, so "100" and "100.00" are the same. None means "no value".
@@ -185,6 +286,12 @@ def run_json_case(api, case: dict) -> None:
         message = f"needs review: expected {case['needs_review']}, got {flagged}"
         assert sorted(flagged) == sorted(case["needs_review"]), message
 
+    # get_analysis waits until the worker has read every file (at most 30 s).
+    if "documents_processing" in case:
+        processing = analysis["documents_processing"]
+        message = f"documents processing: expected {case['documents_processing']}, got {processing}"
+        assert processing == case["documents_processing"], message
+
     if "warnings" in case:
         found = analysis["warnings"]
         assert len(found) == case["warnings"], f"expected {case['warnings']} warnings, got {found}"
@@ -208,7 +315,8 @@ def passed(name: str, function, *inputs) -> bool:
 
 def run_json_suite(api, suite: str) -> list[bool]:
     known_keys = {
-        "name", "case", "create_status", "upload", "ratios", "figures", "needs_review", "warnings"
+        "name", "case", "create_status", "upload", "ratios", "figures", "needs_review", "warnings",
+        "documents_processing",
     }  # fmt: skip
     results = []
     for case in json.loads((EVALS / f"{suite}.json").read_text()):
@@ -225,6 +333,16 @@ def run_stories(api) -> list[bool]:
     for name, function in vars(end_to_end).items():
         if name.startswith("story_"):
             results.append(passed(function.__doc__ or name, function, api))
+    return results
+
+
+# The job stories start, stop and kill their own workers.
+def run_job_stories() -> list[bool]:
+    results = []
+    for name, function in vars(job_stories).items():
+        if name.startswith("story_"):
+            with running_api(with_worker=False) as api:
+                results.append(passed(function.__doc__ or name, function, api, api.lab))
     return results
 
 
@@ -256,7 +374,7 @@ def run_suites(names: list[str]) -> bool:
     scores = {}
     api_suites = []
     for suite in names:
-        if suite != "explanations":
+        if suite not in ("explanations", "jobs"):
             api_suites.append(suite)
     if api_suites:
         with running_api() as api:
@@ -266,6 +384,9 @@ def run_suites(names: list[str]) -> bool:
                     scores[suite] = run_stories(api)
                 else:
                     scores[suite] = run_json_suite(api, suite)
+    if "jobs" in names:
+        print("\njobs")
+        scores["jobs"] = run_job_stories()
     if "explanations" in names:
         print("\nexplanations")
         scores["explanations"] = run_explanations()
@@ -281,21 +402,42 @@ def run_suites(names: list[str]) -> bool:
     return everything_passed
 
 
-# Keep the API running for browser checks. Stop it with Ctrl+C or kill.
+# "kill" sends SIGTERM. Turn it into the same stop as Ctrl+C, so "finally" still runs.
+def stop_on_sigterm(signal_number, frame) -> None:
+    raise KeyboardInterrupt
+
+
+# Keep the API and a worker running for browser checks. Stop both with Ctrl+C or kill.
 def serve() -> None:
-    os.environ["DATABASE_URL"] = prepare_database("finsight_serve")
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
+    database_url = prepare_database("finsight_serve")
+    serve_redis = redis_url(SERVE_REDIS_DB)
+    empty_redis(serve_redis)
     # Browser checks use the mock language model, whatever .env says.
-    os.environ["LLM_PROVIDER"] = "mock"
-    os.environ["LLM_MOCK_MODE"] = "normal"
+    env = {"LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal", "REDIS_URL": serve_redis}
+    server = subprocess.Popen(
+        server_command(SERVE_PORT),
+        cwd=BACKEND,
+        env={**os.environ, **env, "DATABASE_URL": database_url},
+    )
+    log_path = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-serve-worker.log"
+    worker = Worker(database_url, serve_redis, {}, log_path)
     print(f"API with the eval database: http://127.0.0.1:{SERVE_PORT}", flush=True)
-    os.chdir(BACKEND)
-    # Replace this program with the server, so that stopping it leaves nothing running.
-    command = server_command(SERVE_PORT)
-    os.execv(command[0], command)
+    print(f"Worker log: {log_path}", flush=True)
+    try:
+        server.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        # Stop both, so that nothing is left running.
+        worker.stop()
+        if server.poll() is None:
+            server.terminate()
+            server.wait()
 
 
 def main() -> None:
-    all_suites = ["correctness", "edge_cases", "end_to_end", "explanations"]
+    all_suites = ["correctness", "edge_cases", "end_to_end", "jobs", "explanations"]
     chosen = sys.argv[1:]
     if chosen == ["serve"]:
         serve()

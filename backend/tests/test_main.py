@@ -38,7 +38,12 @@ def count_cases() -> int:
 def test_health():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "finsight-ai", "database": "ok"}
+    assert response.json() == {
+        "status": "ok",
+        "service": "finsight-ai",
+        "database": "ok",
+        "queue": "ok",
+    }
 
 
 # 405 means the address exists but not for this kind of request. 404 means not found.

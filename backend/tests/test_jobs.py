@@ -1,0 +1,747 @@
+# Tests for the background job that reads an uploaded PDF, and for the sweep
+# (spec 04: R4, R7, R9, R11, R13, R15). They call the job directly, without arq or Redis.
+
+import asyncio
+import logging
+import os
+import signal
+import threading
+import time
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pymupdf
+import pytest
+from arq import Retry
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+import jobs.documents
+from database.connection import engine
+from database.tables import CaseRow, DocumentRow, PageRow
+from jobs.documents import (
+    FIXED_ERROR,
+    DocumentGone,
+    SharedPool,
+    process_document,
+    run_write,
+    save_pages,
+    sweep_documents,
+)
+from jobs.settings import JobSettings
+from pdf.parallel import new_pool, pool_processes, read_pages, stop_pool
+from pdf.reader import extract_pages
+
+SAMPLES = Path(__file__).parents[2] / "samples"
+SAMPLE = (SAMPLES / "dubai-star-trading-2025.pdf").read_bytes()
+
+
+# ---------- Helpers ----------
+
+
+def make_pdf(page_count: int) -> bytes:
+    with pymupdf.open() as pdf:
+        for number in range(1, page_count + 1):
+            page = pdf.new_page()
+            page.insert_text((60, 60), f"Page {number} of the test file")
+        return pdf.tobytes()
+
+
+def new_case(company_name: str = "Dubai Star Trading LLC") -> UUID:
+    with Session(engine) as session:
+        case = CaseRow(
+            company_name=company_name,
+            requested_amount=Decimal("250000"),
+            currency="AED",
+            loan_months=36,
+            interest_rate=Decimal("8"),
+        )
+        session.add(case)
+        session.commit()
+        return case.id
+
+
+# A document as the upload route leaves it: queued, no pages yet.
+def new_document(case_id: UUID, content: bytes = SAMPLE, filename: str = "statement.pdf") -> UUID:
+    with Session(engine) as session:
+        document = DocumentRow(
+            case_id=case_id,
+            filename=filename,
+            sha256=uuid4().hex,
+            size_bytes=len(content),
+            pages_without_text=[],
+            content=content,
+        )
+        session.add(document)
+        session.commit()
+        return document.id
+
+
+def get_document(document_id: UUID) -> DocumentRow | None:
+    with Session(engine, expire_on_commit=False) as session:
+        return session.get(DocumentRow, document_id)
+
+
+def count_pages(document_id: UUID) -> int:
+    with Session(engine) as session:
+        query = select(func.count()).select_from(PageRow).where(PageRow.document_id == document_id)
+        return session.scalar(query)
+
+
+def run_sql(statement: str, values: dict) -> None:
+    with engine.begin() as connection:
+        connection.execute(text(statement), values)
+
+
+# Set status_changed_at an hour back, so a test can see that a status write moved it.
+def make_status_old(document_id: UUID) -> None:
+    values = {"id": document_id, "age": timedelta(hours=1)}
+    run_sql("UPDATE case_documents SET status_changed_at = now() - :age WHERE id = :id", values)
+
+
+def status_just_changed(document_id: UUID) -> bool:
+    with engine.connect() as connection:
+        query = "SELECT status_changed_at > now() - interval '1 minute' FROM case_documents WHERE id = :id"
+        return connection.execute(text(query), {"id": document_id}).scalar()
+
+
+def settings(timeout: float = 120, delay: float = 0) -> JobSettings:
+    return JobSettings(redis_url="redis://unused", job_timeout_seconds=timeout, processing_delay_seconds=delay)
+
+
+async def read_in_thread(content: bytes, pool) -> list[str]:
+    return await asyncio.to_thread(extract_pages, content)
+
+
+async def read_slowly(content: bytes, pool) -> list[str]:
+    await asyncio.sleep(30)
+    return []
+
+
+async def read_with_unexpected_error(content: bytes, pool) -> list[str]:
+    raise RuntimeError("something nobody expected")
+
+
+def thread_ctx(reader=read_in_thread, timeout: float = 120, delay: float = 0) -> dict:
+    return {"settings": settings(timeout, delay), "reader": reader}
+
+
+def run_job(ctx: dict, document_id: UUID) -> str:
+    return asyncio.run(process_document(ctx, str(document_id)))
+
+
+# ---------- The normal path ----------
+
+
+def test_a_queued_document_becomes_ready():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    make_status_old(document_id)
+
+    assert run_job(thread_ctx(), document_id) == "ready"
+
+    document = get_document(document_id)
+    expected = extract_pages(SAMPLE)
+    assert document.status == "ready"
+    assert document.page_count == len(expected)
+    assert document.pages_without_text == []
+    assert document.tries == 1
+    assert document.error is None
+    assert document.processed_at is not None
+    # Every status write sets status_changed_at.
+    assert document.status_changed_at == document.processed_at
+    with Session(engine) as session:
+        pages = session.scalars(
+            select(PageRow).where(PageRow.document_id == document_id).order_by(PageRow.page_number)
+        ).all()
+        texts = []
+        for page in pages:
+            texts.append(page.text)
+    assert texts == expected
+
+
+def test_empty_pages_are_listed():
+    case_id = new_case()
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((60, 60), "Balance sheet")
+        pdf.new_page()
+        content = pdf.tobytes()
+    document_id = new_document(case_id, content)
+    assert run_job(thread_ctx(), document_id) == "ready"
+    assert get_document(document_id).pages_without_text == [2]
+
+
+def test_running_twice_never_doubles_the_pages():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    assert run_job(thread_ctx(), document_id) == "ready"
+    page_count = count_pages(document_id)
+    assert page_count > 0
+
+    # A ready document is skipped.
+    assert run_job(thread_ctx(), document_id) == "skipped"
+    # A job that runs again after the pages were saved (for example the sweep
+    # re-queued it) replaces the pages instead of adding them.
+    run_sql("UPDATE case_documents SET status = 'queued' WHERE id = :id", {"id": document_id})
+    assert run_job(thread_ctx(), document_id) == "ready"
+    assert count_pages(document_id) == page_count
+    assert get_document(document_id).tries == 2
+
+
+def test_a_missing_document_is_gone():
+    assert run_job(thread_ctx(), uuid4()) == "gone"
+
+
+def test_a_failed_document_is_skipped():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    run_sql("UPDATE case_documents SET status = 'failed', error = 'x' WHERE id = :id", {"id": document_id})
+    assert run_job(thread_ctx(), document_id) == "skipped"
+    assert get_document(document_id).tries == 0
+
+
+def test_three_tries_used_sets_failed_without_reading():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    run_sql("UPDATE case_documents SET tries = 3 WHERE id = :id", {"id": document_id})
+    make_status_old(document_id)
+
+    assert run_job(thread_ctx(reader=read_slowly), document_id) == "failed"
+    assert status_just_changed(document_id)
+    document = get_document(document_id)
+    assert document.status == "failed"
+    assert document.error == FIXED_ERROR
+    assert document.tries == 3
+    assert count_pages(document_id) == 0
+
+
+# ---------- Failures (R7) ----------
+
+
+def test_a_damaged_file_fails_at_once_with_its_message():
+    case_id = new_case()
+    document_id = new_document(case_id, b"%PDF-1.7 this is not a real PDF")
+    assert run_job(thread_ctx(), document_id) == "failed"
+    document = get_document(document_id)
+    assert document.error == "The PDF is damaged and cannot be read."
+    assert document.tries == 1
+
+
+def test_a_long_error_message_is_cut_to_300_characters():
+    async def read_with_long_error(content, pool):
+        raise ValueError("x" * 400)
+
+    case_id = new_case()
+    document_id = new_document(case_id)
+    assert run_job(thread_ctx(reader=read_with_long_error), document_id) == "failed"
+    assert get_document(document_id).error == "x" * 300
+
+
+def test_a_slow_read_is_retried_then_fails_on_try_3():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    ctx = thread_ctx(reader=read_slowly, timeout=0.2)
+
+    for try_number in [1, 2]:
+        make_status_old(document_id)
+        with pytest.raises(Retry) as retry:
+            run_job(ctx, document_id)
+        assert retry.value.defer_score == 2000
+        document = get_document(document_id)
+        assert document.status == "processing"
+        assert document.tries == try_number
+        # Step 3 sets status_changed_at, so the sweep knows the try is fresh.
+        assert status_just_changed(document_id)
+
+    assert run_job(ctx, document_id) == "failed"
+    document = get_document(document_id)
+    assert document.status == "failed"
+    assert document.error == FIXED_ERROR
+    assert document.tries == 3
+    assert count_pages(document_id) == 0
+
+
+def test_the_eval_delay_counts_inside_the_timeout():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    # The read itself is quick, but the delay alone is longer than the timeout.
+    with pytest.raises(Retry):
+        run_job(thread_ctx(timeout=0.2, delay=0.5), document_id)
+    # With a delay inside the timeout, the document is read.
+    assert run_job(thread_ctx(timeout=5, delay=0.1), document_id) == "ready"
+
+
+def test_an_unexpected_error_is_retried_then_fails():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    ctx = thread_ctx(reader=read_with_unexpected_error)
+    for _ in range(2):
+        with pytest.raises(Retry):
+            run_job(ctx, document_id)
+    assert run_job(ctx, document_id) == "failed"
+    assert get_document(document_id).error == FIXED_ERROR
+
+
+def test_a_database_error_before_reading_retries_in_10_seconds(monkeypatch):
+    def database_down(document_id):
+        raise OperationalError("SELECT", {}, Exception("connection refused"))
+
+    monkeypatch.setattr(jobs.documents, "load_document", database_down)
+    with pytest.raises(Retry) as retry:
+        run_job(thread_ctx(), uuid4())
+    assert retry.value.defer_score == 10000
+
+
+def test_the_job_does_not_catch_a_stop():
+    async def stopped_read(content, pool):
+        raise asyncio.CancelledError()
+
+    case_id = new_case()
+    document_id = new_document(case_id)
+    with pytest.raises(asyncio.CancelledError):
+        run_job(thread_ctx(reader=stopped_read), document_id)
+    # The try is counted, and arq runs the job again later.
+    document = get_document(document_id)
+    assert document.status == "processing"
+    assert document.tries == 1
+
+
+# ---------- The process pool ----------
+
+
+@pytest.fixture
+def shared_pool():
+    shared = SharedPool(new_pool())
+    yield shared
+    stop_pool(shared.pool)
+
+
+# arq gives each job its own copy of ctx; the pool object inside is shared.
+def pool_ctx(shared: SharedPool, timeout: float = 120) -> dict:
+    return {"settings": settings(timeout), "shared_pool": shared}
+
+
+def test_a_killed_pool_process_is_replaced_and_the_file_is_read(shared_pool):
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+    old_pool = shared_pool.pool
+    victim = pool_processes(old_pool)[0]
+    os.kill(victim.pid, signal.SIGKILL)
+    victim.join(timeout=5)
+
+    # The broken pool fails this try, and the job replaces the pool.
+    with pytest.raises(Retry):
+        run_job(pool_ctx(shared_pool), document_id)
+    assert shared_pool.generation == 1
+    assert shared_pool.pool is not old_pool
+
+    # arq runs it again (with a fresh copy of ctx): the new pool reads it.
+    assert run_job(pool_ctx(shared_pool), document_id) == "ready"
+    document = get_document(document_id)
+    assert document.page_count == 20
+    assert document.tries == 2
+
+
+def test_one_jobs_timeout_does_not_fail_another_job(shared_pool):
+    case_id = new_case()
+    slow_id = new_document(case_id, make_pdf(20), "slow.pdf")
+    good_id = new_document(case_id, make_pdf(20), "good.pdf")
+
+    # The good file is still being read in the pool when the slow job times out.
+    async def read_while_the_pool_is_replaced(content, pool):
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(pool, time.sleep, 3)
+        return await read_pages(content, pool)
+
+    slow_ctx = {"settings": settings(timeout=1), "shared_pool": shared_pool, "reader": read_slowly}
+    good_ctx = {"settings": settings(), "shared_pool": shared_pool, "reader": read_while_the_pool_is_replaced}
+
+    async def run_both():
+        slow = process_document(slow_ctx, str(slow_id))
+        good = process_document(good_ctx, str(good_id))
+        return await asyncio.gather(slow, good, return_exceptions=True)
+
+    slow_result, good_result = asyncio.run(run_both())
+    assert isinstance(slow_result, Retry)
+    assert isinstance(good_result, Retry)
+    # Rebuilt once, and the good file got its try back.
+    assert shared_pool.generation == 1
+    assert get_document(slow_id).tries == 1
+    assert get_document(good_id).tries == 0
+
+    # The next run of the good file is read in the new pool.
+    assert run_job(pool_ctx(shared_pool), good_id) == "ready"
+    assert get_document(good_id).tries == 1
+
+
+# Job A reads the pool, then job B replaces it, then A sends its pages to the old,
+# stopped pool. A's read fails, but it was not A's file's fault (verifier V-1).
+def test_a_read_sent_to_a_pool_another_job_replaced_gives_its_try_back(shared_pool):
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+    # Two tries already used: without the try given back, this run would be the last.
+    run_sql("UPDATE case_documents SET tries = 2 WHERE id = :id", {"id": document_id})
+
+    async def another_job_replaces_the_pool_first(content, pool):
+        # The pool this job was given is still generation 0.
+        replaced = await jobs.documents.replace_pool({"shared_pool": shared_pool}, 0)
+        assert replaced
+        return await read_pages(content, pool)
+
+    ctx = {"settings": settings(), "shared_pool": shared_pool, "reader": another_job_replaces_the_pool_first}
+    with pytest.raises(Retry):
+        run_job(ctx, document_id)
+    document = get_document(document_id)
+    assert document.tries == 2
+    assert document.status == "processing"
+
+    # The next run reads it in the new pool.
+    assert run_job(pool_ctx(shared_pool), document_id) == "ready"
+    assert get_document(document_id).tries == 3
+
+
+# Job B is still replacing the pool (the old one is stopped, the new one is starting)
+# when job A sends its pages to the old pool. A's read fails in that window, and it
+# must already count as "replaced", so A gets its try back (verifier V-6).
+def test_a_read_that_fails_while_the_pool_is_being_replaced_gives_its_try_back(shared_pool, monkeypatch):
+    def slow_new_pool():
+        # Starting a pool takes about a second; make the window long and certain.
+        time.sleep(1)
+        return new_pool()
+
+    monkeypatch.setattr(jobs.documents, "new_pool", slow_new_pool)
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+    # Two tries already used: without the try given back, this run would be the last.
+    run_sql("UPDATE case_documents SET tries = 2 WHERE id = :id", {"id": document_id})
+    replacing = {}
+
+    async def read_while_another_job_replaces_the_pool(content, pool):
+        replacement = jobs.documents.replace_pool({"shared_pool": shared_pool}, 0)
+        replacing["task"] = asyncio.create_task(replacement)
+        await asyncio.sleep(0.1)
+        # The replacement has started but not finished.
+        assert not replacing["task"].done()
+        return await read_pages(content, pool)
+
+    ctx = {"settings": settings(), "shared_pool": shared_pool, "reader": read_while_another_job_replaces_the_pool}
+
+    async def run_the_job():
+        try:
+            await process_document(ctx, str(document_id))
+        finally:
+            await replacing["task"]
+
+    with pytest.raises(Retry):
+        asyncio.run(run_the_job())
+    assert shared_pool.generation == 1
+    document = get_document(document_id)
+    assert document.tries == 2
+    assert document.status == "processing"
+
+
+def test_a_real_stop_during_a_pool_read_still_reaches_arq(shared_pool):
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+
+    async def stop_during_the_read():
+        loop = asyncio.get_running_loop()
+        # Keep every pool process busy, so the read is still waiting when it is stopped.
+        busy = []
+        for _ in range(len(pool_processes(shared_pool.pool))):
+            busy.append(loop.run_in_executor(shared_pool.pool, time.sleep, 2))
+        job = asyncio.create_task(process_document(pool_ctx(shared_pool), str(document_id)))
+        await asyncio.sleep(1)
+        job.cancel()
+        try:
+            await job
+        finally:
+            await asyncio.gather(*busy, return_exceptions=True)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(stop_during_the_read())
+    assert get_document(document_id).tries == 1
+
+
+def test_four_jobs_that_time_out_together_rebuild_the_pool_once(shared_pool, monkeypatch):
+    pools_started = []
+
+    def counted_new_pool():
+        pools_started.append(1)
+        return new_pool()
+
+    monkeypatch.setattr(jobs.documents, "new_pool", counted_new_pool)
+    case_id = new_case()
+    document_ids = []
+    for number in range(4):
+        document_ids.append(new_document(case_id, make_pdf(2), f"slow-{number}.pdf"))
+
+    async def run_all():
+        runs = []
+        for document_id in document_ids:
+            ctx = {"settings": settings(timeout=0.5), "shared_pool": shared_pool, "reader": read_slowly}
+            runs.append(process_document(ctx, str(document_id)))
+        return await asyncio.gather(*runs, return_exceptions=True)
+
+    results = asyncio.run(run_all())
+    for result in results:
+        assert isinstance(result, Retry)
+    assert len(pools_started) == 1
+    assert shared_pool.generation == 1
+
+
+# ---------- Delete during a job (R11) ----------
+
+
+def test_a_document_deleted_during_the_read_is_gone():
+    case_id = new_case()
+    document_id = new_document(case_id)
+
+    async def read_then_delete(content, pool):
+        pages = await asyncio.to_thread(extract_pages, content)
+        await asyncio.to_thread(delete_document, document_id)
+        return pages
+
+    assert run_job(thread_ctx(reader=read_then_delete), document_id) == "gone"
+    assert get_document(document_id) is None
+    assert count_pages(document_id) == 0
+
+
+# The way the delete route does it.
+def delete_document(document_id: UUID) -> None:
+    with Session(engine) as session:
+        session.delete(session.get(DocumentRow, document_id))
+        session.commit()
+
+
+# Run a function in a thread and keep what it returned or raised.
+class Background:
+    def __init__(self, function, *values):
+        self.result = None
+        self.error = None
+        self.thread = threading.Thread(target=self.run, args=(function, values))
+        self.thread.start()
+
+    def run(self, function, values):
+        try:
+            self.result = function(*values)
+        except Exception as error:
+            self.error = error
+
+    def wait(self):
+        self.thread.join(timeout=10)
+        assert not self.thread.is_alive()
+
+
+def test_a_delete_that_commits_first_makes_the_save_gone():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    with Session(engine) as deleting:
+        deleting.delete(deleting.get(DocumentRow, document_id))
+        deleting.flush()
+        # The save waits for the delete's lock on the row.
+        save = Background(run_write, save_pages, document_id, ["page one"])
+        time.sleep(0.5)
+        assert save.thread.is_alive()
+        deleting.commit()
+    save.wait()
+    assert isinstance(save.error, DocumentGone)
+    assert get_document(document_id) is None
+    assert count_pages(document_id) == 0
+
+
+def test_a_save_that_commits_first_leaves_no_pages_after_the_delete():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    with Session(engine) as saving:
+        save_pages(saving, document_id, ["page one", "page two"])
+        saving.flush()
+        # The delete waits for the save's lock on the row.
+        delete = Background(delete_document, document_id)
+        time.sleep(0.5)
+        assert delete.thread.is_alive()
+        saving.commit()
+    delete.wait()
+    assert delete.error is None
+    assert get_document(document_id) is None
+    # ON DELETE CASCADE removed the pages that were just saved.
+    assert count_pages(document_id) == 0
+
+
+# ---------- Case isolation (R15) ----------
+
+
+def test_processing_one_case_never_touches_another():
+    first_case = new_case("Dubai Star Trading LLC")
+    other_case = new_case("Al Noor Foods LLC")
+    first_id = new_document(first_case)
+    other_id = new_document(other_case)
+    other_before = get_document(other_id)
+
+    assert run_job(thread_ctx(), first_id) == "ready"
+
+    other_after = get_document(other_id)
+    assert other_after.status == "queued"
+    assert other_after.tries == 0
+    assert other_after.status_changed_at == other_before.status_changed_at
+    assert count_pages(other_id) == 0
+
+
+# ---------- The log line (R13) ----------
+
+
+def test_each_job_writes_one_log_line_without_page_text(caplog):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    with caplog.at_level(logging.INFO, logger="jobs"):
+        assert run_job(thread_ctx(), document_id) == "ready"
+
+    lines = []
+    for record in caplog.records:
+        if record.name == "jobs":
+            lines.append(record.getMessage())
+    assert len(lines) == 1
+    line = lines[0]
+    assert str(document_id) in line
+    assert str(case_id) in line
+    assert f"pages={len(extract_pages(SAMPLE))}" in line
+    assert "try=1" in line
+    assert "result=ready" in line
+    assert "seconds=" in line
+    for page in extract_pages(SAMPLE):
+        for word in page.split():
+            if len(word) > 8:
+                assert word not in line
+
+
+def test_a_retry_is_logged_too(caplog):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    with caplog.at_level(logging.INFO, logger="jobs"):
+        with pytest.raises(Retry):
+            run_job(thread_ctx(reader=read_slowly, timeout=0.2), document_id)
+    assert "result=retry" in caplog.text
+
+
+# ---------- The sweep (R9) ----------
+
+
+class FakeRedis:
+    """Writes down the jobs the sweep queues. A job id in `already_queued` gives None, like arq."""
+
+    def __init__(self, already_queued: set | None = None):
+        self.jobs = []
+        self.already_queued = already_queued or set()
+
+    async def enqueue_job(self, function_name, document_id, _job_id):
+        self.jobs.append((function_name, document_id, _job_id))
+        if _job_id in self.already_queued:
+            return None
+        return "queued"
+
+
+def run_sweep(redis: FakeRedis, timeout: float = 120) -> int:
+    ctx = {"settings": settings(timeout), "redis": redis}
+    return asyncio.run(sweep_documents(ctx))
+
+
+def make_old(document_id: UUID, column: str, seconds: float, status: str) -> None:
+    values = {"id": document_id, "age": timedelta(seconds=seconds), "status": status}
+    run_sql(f"UPDATE case_documents SET status = :status, {column} = now() - :age WHERE id = :id", values)
+
+
+def test_the_sweep_requeues_queued_documents_older_than_30_seconds():
+    case_id = new_case()
+    young = new_document(case_id, filename="young.pdf")
+    old = new_document(case_id, filename="old.pdf")
+    make_old(young, "uploaded_at", 29, "queued")
+    make_old(old, "uploaded_at", 31, "queued")
+
+    redis = FakeRedis()
+    assert run_sweep(redis) == 1
+    assert redis.jobs == [("process_document", str(old), f"process-document:{old}")]
+
+
+def test_the_sweep_requeues_stuck_processing_documents():
+    case_id = new_case()
+    # 2 x (120 + 15) = 270 seconds.
+    young = new_document(case_id, filename="young.pdf")
+    stuck = new_document(case_id, filename="stuck.pdf")
+    make_old(young, "status_changed_at", 269, "processing")
+    make_old(stuck, "status_changed_at", 271, "processing")
+    # Uploaded long ago, but only status_changed_at counts for "processing".
+    make_old(young, "uploaded_at", 3600, "processing")
+
+    redis = FakeRedis()
+    assert run_sweep(redis) == 1
+    assert redis.jobs == [("process_document", str(stuck), f"process-document:{stuck}")]
+
+
+def test_the_threshold_follows_the_job_timeout():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    # JOB_TIMEOUT_SECONDS=10: 2 x (10 + 15) = 50 seconds.
+    make_old(document_id, "status_changed_at", 49, "processing")
+    assert run_sweep(FakeRedis(), timeout=10) == 0
+    make_old(document_id, "status_changed_at", 51, "processing")
+    assert run_sweep(FakeRedis(), timeout=10) == 1
+
+
+def test_the_sweep_leaves_ready_and_failed_documents_alone():
+    case_id = new_case()
+    ready = new_document(case_id, filename="ready.pdf")
+    failed = new_document(case_id, filename="failed.pdf")
+    make_old(ready, "uploaded_at", 3600, "ready")
+    make_old(failed, "uploaded_at", 3600, "failed")
+    make_old(ready, "status_changed_at", 3600, "ready")
+    make_old(failed, "status_changed_at", 3600, "failed")
+
+    redis = FakeRedis()
+    assert run_sweep(redis) == 0
+    assert redis.jobs == []
+
+
+def test_the_sweep_picks_up_a_document_arq_gave_up_on():
+    # arq stops after 5 runs (for example 5 database errors in step 3). The document
+    # stays "queued" or "processing", and the sweep gives it a new job.
+    case_id = new_case()
+    document_id = new_document(case_id)
+    make_old(document_id, "status_changed_at", 600, "processing")
+    run_sql("UPDATE case_documents SET tries = 2 WHERE id = :id", {"id": document_id})
+
+    redis = FakeRedis()
+    assert run_sweep(redis) == 1
+    # The new job finishes the document.
+    assert run_job(thread_ctx(), document_id) == "ready"
+    assert get_document(document_id).tries == 3
+
+
+def test_a_job_that_is_still_queued_is_not_counted_twice():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    make_old(document_id, "uploaded_at", 60, "queued")
+    redis = FakeRedis(already_queued={f"process-document:{document_id}"})
+    assert run_sweep(redis) == 0
+    assert len(redis.jobs) == 1
+
+
+def test_the_sweep_works_across_cases_only_by_document_id():
+    first_case = new_case("Dubai Star Trading LLC")
+    other_case = new_case("Al Noor Foods LLC")
+    first_id = new_document(first_case)
+    other_id = new_document(other_case)
+    make_old(first_id, "uploaded_at", 60, "queued")
+    make_old(other_id, "uploaded_at", 60, "queued")
+
+    redis = FakeRedis()
+    assert run_sweep(redis) == 2
+    queued_ids = set()
+    for _, document_id, _ in redis.jobs:
+        queued_ids.add(document_id)
+    assert queued_ids == {str(first_id), str(other_id)}
+    # The sweep only queues jobs; it changes no rows.
+    assert get_document(first_id).status == "queued"
+    assert get_document(other_id).tries == 0

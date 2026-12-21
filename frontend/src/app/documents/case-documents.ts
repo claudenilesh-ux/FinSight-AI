@@ -6,6 +6,8 @@ import {
   afterRenderEffect,
   Component,
   computed,
+  DestroyRef,
+  effect,
   ElementRef,
   inject,
   input,
@@ -21,6 +23,32 @@ import { CaseDocument, CasesApi, CreditCase, DocumentPage, Figure } from '../api
 // 10 MB. The API has the same limit and checks it again.
 const MAX_BYTES = 10 * 1024 * 1024;
 const TOO_BIG = 'The file is larger than 10 MB.';
+
+// While a document is still being read, the list is asked for again every 2 seconds.
+const POLL_EVERY_MS = 2000;
+// Polling stops 5 minutes after the last upload or case change.
+const POLL_FOR_MS = 5 * 60 * 1000;
+
+// True while the background job has not finished with this document.
+export function isUnfinished(document: CaseDocument) {
+  return document.status === 'queued' || document.status === 'processing';
+}
+
+// True when at least one document in the list is still being read.
+function hasUnfinished(documents: CaseDocument[]) {
+  for (const document of documents) {
+    if (isUnfinished(document)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// What the shown list depends on: the open case and the newest list from the API.
+interface ListSource {
+  caseId: string;
+  list: CaseDocument[] | undefined;
+}
 
 @Component({
   imports: [CaseAnalysis],
@@ -39,6 +67,7 @@ export class CaseDocuments {
   // from the old case stays on the screen. "computation" gives the start value.
 
   // The PDF whose text is shown at the bottom. undefined means none.
+  // It is a copy from the moment it was opened. shownDocument below has its newest status.
   protected readonly openedDocument = linkedSignal<CreditCase, CaseDocument | undefined>({
     source: this.case,
     computation: () => undefined,
@@ -80,6 +109,16 @@ export class CaseDocuments {
   });
   // True while a delete is running for the open case.
   protected readonly deleting = linkedSignal({ source: this.case, computation: () => false });
+  // When polling started: the last upload or case change. Polling stops 5 minutes later.
+  private readonly pollingSince = linkedSignal({
+    source: this.case,
+    computation: () => Date.now(),
+  });
+  // True when polling stopped after 5 minutes although documents were still unfinished.
+  protected readonly pollingGaveUp = linkedSignal({ source: this.case, computation: () => false });
+  // The waiting timer of the next poll, or undefined when none is waiting.
+  private pollTimer: ReturnType<typeof setTimeout> | undefined;
+
   // The element to focus once the screen is drawn: an element id, or null for none.
   private readonly focusAfterRender = linkedSignal<CreditCase, string | null>({
     source: this.case,
@@ -92,13 +131,90 @@ export class CaseDocuments {
   protected readonly documents = httpResource<CaseDocument[]>(
     () => `/api/cases/${this.case().id}/documents`,
   );
-  // The text of the opened PDF. While no PDF is open, we return undefined and nothing is sent.
+  // The newest list the API sent, or undefined while there is none (loading, or a failed load).
+  private readonly newestList = computed(() => {
+    if (this.documents.hasValue()) {
+      return this.documents.value();
+    }
+    return undefined;
+  });
+
+  // The list shown on the screen. It is the newest list, with one exception: when a refresh
+  // fails while documents are still being read, the last good list of the same case stays,
+  // because polling tries again soon. undefined means there is no list to show.
+  protected readonly documentList = linkedSignal<ListSource, CaseDocument[] | undefined>({
+    source: () => ({ caseId: this.case().id, list: this.newestList() }),
+    computation: (source, previous) => {
+      if (source.list !== undefined) {
+        return source.list;
+      }
+      // No new list. Is there an old one to keep?
+      if (previous === undefined || previous.value === undefined) {
+        return undefined;
+      }
+      if (previous.source.caseId !== source.caseId) {
+        return undefined;
+      }
+      // Same case, so the refresh failed or is trying again after a failure.
+      if (!hasUnfinished(previous.value)) {
+        return undefined; // Nothing to wait for: show the full error, as before.
+      }
+      return previous.value;
+    },
+  });
+
+  // True when the last refresh failed but the old list is still shown and polling goes on.
+  protected readonly refreshFailed = computed(() => {
+    if (this.documentList() === undefined) {
+      return false;
+    }
+    if (this.pollingGaveUp()) {
+      return false;
+    }
+    return this.documents.error() !== undefined;
+  });
+
+  // The opened PDF as it is in the newest list, so its status is up to date.
+  protected readonly shownDocument = computed(() => {
+    const opened = this.openedDocument();
+    if (opened === undefined) {
+      return undefined;
+    }
+    const list = this.documentList();
+    if (list === undefined) {
+      return opened;
+    }
+    for (const document of list) {
+      if (document.id === opened.id) {
+        return document;
+      }
+    }
+    return opened;
+  });
+
+  // The text of the opened PDF. While no PDF is open, or its pages are not read yet,
+  // we return undefined and nothing is sent. When it becomes ready, the pages load by themselves.
   protected readonly pages = httpResource<DocumentPage[]>(() => {
-    const document = this.openedDocument();
-    if (document === undefined) {
+    const document = this.shownDocument();
+    if (document === undefined || document.status !== 'ready') {
       return undefined;
     }
     return `/api/cases/${document.case_id}/documents/${document.id}/pages`;
+  });
+
+  // How many documents in the list are still being read.
+  protected readonly unfinishedCount = computed(() => {
+    const list = this.documentList();
+    if (list === undefined) {
+      return 0;
+    }
+    let count = 0;
+    for (const document of list) {
+      if (isUnfinished(document)) {
+        count++;
+      }
+    }
+    return count;
   });
 
   // The hidden file input. It holds the files the user picked.
@@ -143,6 +259,57 @@ export class CaseDocuments {
       element.focus();
       this.focusAfterRender.set(null);
     });
+
+    // Runs whenever the list answers (also with an error) or the case changes: if a document
+    // is still being read, ask for the list again in 2 seconds. Each answer starts this again.
+    effect(() => {
+      this.case(); // Reading the case here makes this run again when it changes.
+      // Read the start time now, so the 5 minutes count from the case change, not the first poll.
+      this.pollingSince();
+      // The status changes on every answer, also on a failed one with the same old list.
+      const status = this.documents.status();
+      const list = this.documentList();
+      this.stopPolling();
+      // While a request is on its way, wait: its answer runs this again.
+      if (status === 'loading' || status === 'reloading') {
+        return;
+      }
+      if (list !== undefined && hasUnfinished(list)) {
+        this.schedulePoll();
+      }
+    });
+
+    // No timer may run after the component is gone.
+    inject(DestroyRef).onDestroy(() => this.stopPolling());
+  }
+
+  // Ask for the list again in 2 seconds.
+  private schedulePoll() {
+    this.pollTimer = setTimeout(() => this.poll(), POLL_EVERY_MS);
+  }
+
+  // Forget the waiting poll, if there is one.
+  private stopPolling() {
+    if (this.pollTimer !== undefined) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = undefined;
+    }
+  }
+
+  // Runs every 2 seconds while a document is still being read.
+  private poll() {
+    this.pollTimer = undefined;
+    // 5 minutes after the last upload or case change, stop and tell the user.
+    if (Date.now() - this.pollingSince() >= POLL_FOR_MS) {
+      this.pollingGaveUp.set(true);
+      return;
+    }
+    // Not during a delete: wait and try again. The delete loads the list itself when it works.
+    if (this.deleting()) {
+      this.schedulePoll();
+      return;
+    }
+    this.documents.reload();
   }
 
   // The id of a document's Delete button, so the focus can go back to it.
@@ -204,6 +371,7 @@ export class CaseDocuments {
       this.openedDocument.set(undefined);
     }
     // A new list also makes the results load again (see case-analysis.ts).
+    // If a deleted file was still being read, the list tells whether to keep polling.
     this.message.set(`${document.filename} deleted.`);
     this.documents.reload();
     this.focusAfterRender.set('documents');
@@ -278,6 +446,9 @@ export class CaseDocuments {
 
   // After an upload: clear the file picker, show a message and refresh the list.
   private showUploaded(picker: HTMLInputElement, uploaded: CaseDocument[]) {
+    // The new files are read in the background: poll for another 5 minutes from now.
+    this.pollingSince.set(Date.now());
+    this.pollingGaveUp.set(false);
     picker.value = '';
     this.selected.set([]);
     if (uploaded.length === 1) {

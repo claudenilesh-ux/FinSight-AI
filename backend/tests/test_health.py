@@ -12,12 +12,19 @@ from sqlalchemy.pool import NullPool
 
 import main
 from database.connection import database_is_reachable, engine, health_engine
+from jobs.queue import get_queue
 from main import app
 
 client = TestClient(app)
 
-HEALTHY = {"status": "ok", "service": "finsight-ai", "database": "ok"}
-UNHEALTHY = {"status": "error", "service": "finsight-ai", "database": "unreachable"}
+# The tests get a fake queue that answers (conftest.py), so "queue" is "ok" here.
+HEALTHY = {"status": "ok", "service": "finsight-ai", "database": "ok", "queue": "ok"}
+UNHEALTHY = {
+    "status": "error",
+    "service": "finsight-ai",
+    "database": "unreachable",
+    "queue": "ok",
+}
 
 # A password that must never appear in the answer or the log.
 SECRET = "not-the-real-password"
@@ -133,3 +140,46 @@ def test_health_check_works_while_the_main_pool_holds_a_connection():
         held.execute(text("SELECT 1"))
         assert engine.pool.checkedout() >= 1
         assert database_is_reachable() is True
+
+
+# ---- The queue (spec 04, R12) ----
+
+
+# The queue is down, the database is up: still 200, and the answer says so.
+def test_health_is_200_when_only_the_queue_is_down(fake_queue):
+    fake_queue.reachable = False
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "service": "finsight-ai",
+        "database": "ok",
+        "queue": "unreachable",
+    }
+
+
+# Both are down: 503, because of the database, and the queue is still reported.
+def test_health_is_503_with_the_queue_reported_when_both_are_down(fake_queue, monkeypatch):
+    fake_queue.reachable = False
+    monkeypatch.setattr(main, "database_is_reachable", always_unreachable)
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "error",
+        "service": "finsight-ai",
+        "database": "unreachable",
+        "queue": "unreachable",
+    }
+
+
+# The real queue check, with Redis on a port where nothing listens: 200, unreachable.
+def test_health_with_redis_on_a_closed_port(monkeypatch):
+    app.dependency_overrides.pop(get_queue)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/3")
+    started = time.monotonic()
+    response = client.get("/health")
+    assert time.monotonic() - started < 3.5
+    assert response.status_code == 200
+    assert response.json()["queue"] == "unreachable"
+    # The address of the queue is not shown.
+    assert "127.0.0.1" not in response.text

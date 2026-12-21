@@ -3,6 +3,8 @@
 from datetime import datetime
 from uuid import UUID
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -12,9 +14,18 @@ class Document(BaseModel):
     case_id: UUID
     filename: str
     size_bytes: int
-    page_count: int
+    # Empty until the background job has read the pages.
+    page_count: int | None
     pages_without_text: list[int]
     uploaded_at: datetime
+    # "queued" and "processing" mean the pages are not read yet.
+    status: Literal["queued", "processing", "ready", "failed"]
+    # Why processing failed. Empty unless status is "failed".
+    error: str | None
+    # When the pages were saved. Empty until status is "ready".
+    processed_at: datetime | None
+    # How many times the worker has started reading this file.
+    tries: int
 
 
 # The text of one page.

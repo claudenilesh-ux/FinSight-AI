@@ -1,0 +1,89 @@
+# The background worker. Start it from the backend folder with:
+#
+#     arq worker.WorkerSettings
+#
+# It takes "read this PDF" jobs from Redis (put there by the API, jobs/queue.py),
+# reads the pages in a pool of processes (pdf/parallel.py) and saves them
+# (jobs/documents.py). Once a minute it re-queues documents whose job was lost.
+
+import asyncio
+import logging
+
+from arq import cron
+from arq.connections import RedisSettings
+
+from jobs.documents import SharedPool, process_document, sweep_documents
+from jobs.settings import SettingsError, read_job_settings
+from pdf.parallel import new_pool, stop_pool
+
+logger = logging.getLogger("jobs")
+
+# Check the settings when the worker starts: a wrong value stops it with a clear message.
+try:
+    SETTINGS = read_job_settings()
+except SettingsError as error:
+    raise SystemExit(f"Worker settings in .env: {error}") from None
+
+
+# Show the "jobs" log lines (one per job) in the worker's output.
+# The arq command sets up only its own "arq" logger, so we set up ours here.
+def set_up_job_logging() -> None:
+    job_logger = logging.getLogger("jobs")
+    job_logger.setLevel(logging.INFO)
+    if not job_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s: %(message)s", "%H:%M:%S"))
+        job_logger.addHandler(handler)
+    # Our handler prints the line; the root logger must not print it a second time.
+    job_logger.propagate = False
+
+
+# Runs once when the worker starts: logging, the process pool, then the first sweep.
+async def startup(ctx: dict) -> None:
+    set_up_job_logging()
+    ctx["settings"] = SETTINGS
+    if SETTINGS.processing_delay_seconds > 0:
+        logger.warning(
+            "PROCESSING_DELAY_SECONDS is %g: every job waits on purpose. Use this only for evals.",
+            SETTINGS.processing_delay_seconds,
+        )
+
+    # Starting the processes takes about a second, so it runs in a thread.
+    # One shared object, because arq gives each job its own copy of ctx.
+    pool = await asyncio.to_thread(new_pool)
+    ctx["shared_pool"] = SharedPool(pool)
+
+    # Pick up documents uploaded while no worker ran (or while Redis was down).
+    # A failed sweep must not stop the worker: the next one runs within a minute.
+    try:
+        await sweep_documents(ctx)
+    except Exception as error:
+        logger.warning("The startup sweep failed: %s", type(error).__name__)
+
+
+# Runs once when the worker stops.
+async def shutdown(ctx: dict) -> None:
+    if "shared_pool" in ctx:
+        stop_pool(ctx["shared_pool"].pool)
+
+
+class WorkerSettings:
+    """What the arq command reads to start the worker (spec 04, R8)."""
+
+    functions = [process_document]
+    # Every minute, at second 0.
+    cron_jobs = [cron(sweep_documents, second=0)]
+    on_startup = startup
+    on_shutdown = shutdown
+    redis_settings = RedisSettings.from_dsn(SETTINGS.redis_url)
+    # Four files at a time, the same as the number of reading processes.
+    max_jobs = 4
+    # Above our own limit of 3 tries, so our job decides when a file has failed.
+    max_tries = 5
+    # Results are in the database, so Redis keeps none.
+    keep_result = 0
+    # A job stopped by Ctrl+C or SIGTERM is run again.
+    retry_jobs = True
+    # Only a backstop: the job has its own timeout. arq's lock on a running job
+    # therefore lasts JOB_TIMEOUT_SECONDS + 15 seconds.
+    job_timeout = SETTINGS.job_timeout_seconds + 5

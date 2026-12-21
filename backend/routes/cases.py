@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from calculations.loan import loan_payments
 from calculations.ratios import analyse
@@ -69,10 +69,25 @@ def get_case(case_id: UUID, session: DbSession) -> CaseRow:
     return case
 
 
+# Documents whose pages the worker has not read yet ("queued" or "processing").
+UNFINISHED = ("queued", "processing")
+
+
+# Count the unfinished documents of one case, so the screen can say they are missing.
+def count_documents_processing(session: DbSession, case_id: UUID) -> int:
+    query = (
+        select(func.count())
+        .select_from(DocumentRow)
+        .where(DocumentRow.case_id == case_id)
+        .where(DocumentRow.status.in_(UNFINISHED))
+    )
+    return session.scalar(query)
+
+
 # Return the figures and ratios for one case.
 @router.get("/cases/{case_id}/analysis")
 def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
-    """Figures and ratios from all of the case's documents and the requested loan."""
+    """Figures and ratios from the case's ready documents and the requested loan."""
     # Step 1: get the case. This stops with a 404 error if it does not exist.
     case = get_case(case_id, session)
 
@@ -81,12 +96,14 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
         case.requested_amount, case.currency, case.loan_months, case.interest_rate
     )
 
-    # Step 3: get every page of every PDF in this case, oldest upload first.
+    # Step 3: get every page of every ready PDF in this case, oldest upload first.
     # join() connects each page with the document it belongs to.
+    # Documents that are still being read, or that failed, are left out.
     query = (
         select(DocumentRow.id, DocumentRow.filename, PageRow.page_number, PageRow.text)
         .join(PageRow, PageRow.document_id == DocumentRow.id)
         .where(DocumentRow.case_id == case_id)
+        .where(DocumentRow.status == "ready")
         .order_by(DocumentRow.uploaded_at, DocumentRow.id, PageRow.page_number)
     )
     # Group the pages by document, so each document can be checked on its own.
@@ -120,4 +137,8 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
 
     # Step 5: find the figures and calculate the ratios.
     # We do this on every request, so the results are never out of date.
-    return analyse(usable_pages, new_loan, checks)
+    analysis = analyse(usable_pages, new_loan, checks)
+
+    # Step 6: say how many documents are not included yet, because they are still read.
+    analysis.documents_processing = count_documents_processing(session, case_id)
+    return analysis
