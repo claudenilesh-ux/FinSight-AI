@@ -15,12 +15,12 @@ LOOKS_LIKE_AMOUNT = re.compile(r"[(\-–—]*\d[\d.,]*\)?|[-–—]")
 
 # A currency, and sometimes a scale after it: "AED", "AED '000", "AED (000)" or "USD millions".
 CURRENCY_AND_SCALE = re.compile(
-    r"\b(AED|USD)\b\s*(\(?['’‘]?000\b|thousands?|millions?)?", re.IGNORECASE
+    r"\b(AED|USD)\b\s*(\(?['’‘]?000s?\b|thousands?|millions?)?", re.IGNORECASE
 )
 
 # A scale anywhere on the page, with or without a currency beside it.
 # "000" counts only when it stands alone. In 1,000 it is part of a number.
-SCALE = re.compile(r"(?<![\d,.])000\b|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
+SCALE = re.compile(r"(?<![\d,.])000s?\b|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
 
 # Short forms of a scale beside the currency, such as "AED k" or "USD mn".
 # We do not guess what they mean, so the amounts on that page are unclear.
