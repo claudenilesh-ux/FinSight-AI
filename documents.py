@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from analysis import Analysis, analyse
 from db import CaseRow, DbSession, DocumentRow, PageRow
 
 # For the whole request. FastAPI stops reading and answers 413 once it is passed.
@@ -64,6 +65,14 @@ def require_case(session: DbSession, case_id: UUID) -> None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Case not found")
 
 
+def find_document(session: DbSession, case_id: UUID, document_id: UUID) -> DocumentRow:
+    document = session.get(DocumentRow, document_id)
+    # A document id from another case must look exactly like one that does not exist.
+    if document is None or document.case_id != case_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return document
+
+
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
@@ -110,8 +119,10 @@ def list_documents(case_id: UUID, session: DbSession) -> list[DocumentRow]:
 
 @router.get("/{document_id}/pages", response_model=list[Page])
 def list_pages(case_id: UUID, document_id: UUID, session: DbSession) -> list[PageRow]:
-    document = session.get(DocumentRow, document_id)
-    # A document id from another case must look exactly like one that does not exist.
-    if document is None or document.case_id != case_id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found")
-    return document.pages
+    return find_document(session, case_id, document_id).pages
+
+
+@router.get("/{document_id}/analysis")
+def analyse_document(case_id: UUID, document_id: UUID, session: DbSession) -> Analysis:
+    # Worked out from the stored text on every request, so it can never be out of date.
+    return analyse(find_document(session, case_id, document_id).pages)

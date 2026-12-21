@@ -41,12 +41,14 @@
   }
 
   @if (opened(); as document) {
+    <app-document-analysis [document]="document" />
+
     <h3>Text found in {{ document.filename }}</h3>
     @if (pages.error()) {
       <p role="alert" class="error">The text could not be loaded.</p>
     } @else if (pages.hasValue()) {
       @for (page of pages.value(); track page.page_number) {
-        <article>
+        <article [id]="'page-' + page.page_number">
           <h4>Page {{ page.page_number }}</h4>
           @if (page.text) {
             <pre tabindex="0">{{ page.text }}</pre>

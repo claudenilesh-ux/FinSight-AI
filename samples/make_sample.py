@@ -38,8 +38,15 @@ PAGES = [
         ],
     ),
     (
-        "Note 1: Loan repayments due in the next 12 months",
-        [("Principal", "180,000"), ("Interest", "90,000"), ("Total debt service", "270,000")],
+        "Statement of cash flows and notes",
+        [
+            ("Net cash from operating activities", "480,000"),
+            ("Interest paid", "(90,000)"),
+            ("Maintenance capital expenditure", "(60,000)"),
+            ("Principal due", "180,000"),
+            ("Interest due", "90,000"),
+            ("More than 60 days past due", "48,000"),
+        ],
     ),
 ]
 

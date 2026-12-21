@@ -49,7 +49,7 @@ def test_upload_keeps_each_figure_on_its_own_page(case_id):
     assert [page["page_number"] for page in pages] == [1, 2, 3]
     assert "2,300,000" in pages[0]["text"]
     assert "4,200,000" in pages[1]["text"] and "4,200,000" not in pages[0]["text"]
-    assert "270,000" in pages[2]["text"]
+    assert "480,000" in pages[2]["text"]
 
 
 def test_page_without_text_is_flagged(case_id):
@@ -93,7 +93,9 @@ def test_same_file_is_refused_twice_in_a_case_but_allowed_in_another(case_id):
 
 def test_document_is_not_reachable_through_another_case(case_id):
     document_id = upload(case_id, SAMPLE).json()["id"]
-    assert client.get(f"/cases/{new_case()}/documents/{document_id}/pages").status_code == 404
+    other = f"/cases/{new_case()}/documents/{document_id}"
+    assert client.get(f"{other}/pages").status_code == 404
+    assert client.get(f"{other}/analysis").status_code == 404
 
 
 def test_unknown_case_is_404():

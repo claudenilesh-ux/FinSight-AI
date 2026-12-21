@@ -1,0 +1,13 @@
+.note {
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+}
+
+.wrap {
+  white-space: normal;
+  min-width: 10rem;
+}
+
+tbody th {
+  color: inherit;
+}

@@ -1,0 +1,67 @@
+@if (analysis.error()) {
+  <p role="alert" class="error">The figures and ratios could not be loaded.</p>
+} @else if (analysis.hasValue()) {
+  <h3>Ratios</h3>
+  <p class="note">Simple formulas to support a review. Not a lending decision.</p>
+  @for (warning of analysis.value().warnings; track warning) {
+    <p role="alert" class="error">{{ warning }}</p>
+  }
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Ratio</th>
+          <th scope="col">Result</th>
+          <th scope="col">Formula</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (ratio of analysis.value().ratios; track ratio.name) {
+          <tr>
+            <th scope="row">{{ title(ratio.name) }}</th>
+            <td class="wrap">
+              @if (ratio.value !== null) {
+                <strong>{{ ratio.value }}{{ ratio.unit === 'percent' ? '%' : ' times' }}</strong>
+              } @else {
+                <span class="error">{{ ratio.problem }}</span>
+              }
+            </td>
+            <td class="wrap">{{ ratio.formula }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Figures used</h3>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Figure</th>
+          <th scope="col" class="number">Amount</th>
+          <th scope="col">Year</th>
+          <th scope="col">Source</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (figure of analysis.value().figures; track figure.name) {
+          <tr>
+            <th scope="row">{{ title(figure.name) }}</th>
+            @if (figure.amount !== null) {
+              <td class="number">{{ figure.currency }} {{ figure.amount | number: '1.2-2' }}</td>
+              <td>{{ figure.year ?? 'Not stated' }}</td>
+              <td>
+                <a [href]="'#page-' + figure.page_number">Page {{ figure.page_number }}</a>
+              </td>
+            } @else {
+              <td colspan="3" class="wrap error">{{ figure.problem }}</td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+} @else {
+  <p>Loading figures and ratios…</p>
+}

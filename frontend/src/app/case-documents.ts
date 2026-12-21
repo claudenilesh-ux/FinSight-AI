@@ -1,11 +1,13 @@
 import { HttpErrorResponse, httpResource } from '@angular/common/http';
 import { Component, inject, input, linkedSignal, signal } from '@angular/core';
 import { CaseDocument, CasesApi, CreditCase, DocumentPage } from './cases-api';
+import { DocumentAnalysis } from './document-analysis';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const TOO_BIG = 'The file is larger than 10 MB.';
 
 @Component({
+  imports: [DocumentAnalysis],
   selector: 'app-case-documents',
   styleUrl: './case-documents.css',
   templateUrl: './case-documents.html',

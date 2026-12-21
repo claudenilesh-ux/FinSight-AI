@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** PDF upload and page text complete (first part of Phase 2)
-- **Next step:** turn the page text into typed financial figures, each with its source page, then calculate ratios
+- **Position:** Figures and ratios complete (Phase 2 deliverable)
+- **Next step:** prepare the repository for interviewers, then flag ratios that cross sample limits and combine figures across a case's documents
 - **Still open from Phase 1:** authentication and data ownership design
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -61,17 +61,31 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Parallel uploads | Verified | One-off run: 24 uploads, 12 at a time, each kept its own text |
 | Test totals | Verified | 26 API tests and 12 web tests passed |
 
+## Figures and ratios
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Typed figures with source page and year | Verified | All 16 figures read from the Dubai Star sample |
+| Two years side by side | Verified | The latest year is used; a row that does not match the columns is unclear |
+| Ratios, two-year layout | Verified | API test with hand-calculated results: 0.67, 2.16, 12.50%, 0.52 and 5.83% |
+| Ratios, Dubai Star sample | Verified | Debt service coverage 1.89, current ratio 2.33, overdue share 7.50%, debt to equity 0.88, net profit margin 13.33%; all match hand calculation |
+| Missing, conflicting and unclear figures | Verified | API tests, and an earlier sample in the browser: the ratio is withheld and the reason shown |
+| Mixed currencies or years, zero or negative divisor | Verified | API tests: no ratio is given |
+| Balance sheet check | Verified | API test: warning when assets differ from liabilities plus equity |
+| Test totals | Verified | 52 API tests and 13 web tests passed |
+
 ## Files
 
 - `main.py`: the API and its request and response models
 - `db.py`: database connection, `credit_cases` table and per-request session
+- `analysis.py`: reads figures from page text and calculates ratios, with no AI
 - `documents.py`: PDF upload, text extraction and document endpoints
-- `samples/`: a fictional financial statement and the script that builds it
+- `samples/`: one fictional statement, for Dubai Star Trading LLC, with the script that builds it
 - `migrations/`, `alembic.ini`: schema history
 - `compose.yaml`: local PostgreSQL
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
-- `test_main.py`, `test_documents.py`, `conftest.py`: tests and their separate database
-- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the main screen, `case-documents.ts` is the documents panel, `proxy.conf.json` forwards `/api` to FastAPI
+- `test_main.py`, `test_documents.py`, `test_analysis.py`, `conftest.py`: tests and their separate database
+- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the main screen, `case-documents.ts` is the documents panel, `document-analysis.ts` shows ratios and figures, `proxy.conf.json` forwards `/api` to FastAPI
 - `requirements.txt`: pinned direct dependencies
 
 ## Decisions
@@ -87,9 +101,15 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - The form checks input for quick feedback, but the API stays the authority.
 - The original PDF is kept in PostgreSQL next to its text, so extracted text can be checked against the source.
 - PyMuPDF is not thread-safe, so PDFs are read one at a time behind a lock.
+- Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
+- Ratio formulas are illustrative. Debt service coverage uses cash flow after maintenance spending.
+- There is one sample PDF on purpose, to keep the example easy to follow.
 
 ## Known gaps
 
+- Figures are matched by a short list of exact labels. Statements with other wording show them as missing.
+- Each document is analysed alone. A ratio that needs figures from two separate files is not available.
+- Results are not compared with any limits yet, such as a minimum debt service coverage.
 - PyMuPDF is pinned to 1.28.2, the last release with a build for Intel Macs, so it will not get fixes on this Mac. `pypdf` is the likely replacement.
 - PyMuPDF is licensed under AGPL or a paid licence. Check this before sharing the app as closed source.
 - Scanned pages are flagged but not read, because there is no OCR.

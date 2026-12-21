@@ -29,6 +29,30 @@ export interface DocumentPage {
   text: string;
 }
 
+export interface Figure {
+  name: string;
+  status: 'found' | 'missing' | 'unclear';
+  amount: string | null;
+  currency: string | null;
+  year: number | null;
+  page_number: number | null;
+  problem: string | null;
+}
+
+export interface Ratio {
+  name: string;
+  formula: string;
+  unit: 'times' | 'percent';
+  value: string | null;
+  problem: string | null;
+}
+
+export interface Analysis {
+  figures: Figure[];
+  ratios: Ratio[];
+  warnings: string[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
   private readonly http = inject(HttpClient);

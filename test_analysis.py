@@ -1,0 +1,175 @@
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from analysis import analyse
+from documents import extract_pages
+from test_documents import SAMPLE, client, new_case, upload
+
+
+# The layout of a fuller statement: two years side by side, then a payment schedule.
+TWO_YEAR_PACK = (
+    """Year ended 31 December 2025 / Comparative figures for 2024 / AED, whole units
+    Operating results (AED)        FY 2025        FY 2024
+    Revenue                      4,800,000      4,000,000
+    Net profit                     280,000        240,000""",
+    """As at 31 December / AED, whole units
+    Financial position (AED)          2025           2024
+    Trade receivables              800,000        500,000
+    Total current assets         1,750,000      1,300,000
+    Total assets                 2,360,000      1,900,000
+    Current portion of borrowings  200,000        180,000
+    Total current liabilities      810,000        610,000
+    Non-current borrowings         400,000        400,000
+    Total liabilities            1,210,000      1,010,000
+    Total equity                 1,150,000        890,000
+    Total liabilities and equity 2,360,000      1,900,000""",
+    """Cash movements (AED)           FY 2025        FY 2024
+    Net profit                     280,000        240,000
+    Net cash from operating activities  140,000   250,000
+    Maintenance capital expenditure    (40,000)   (30,000)""",
+    """Year ended 31 December 2025 / AED, whole units
+    Period (AED)       Principal due   Interest due   Principal paid   Interest paid
+    Oct to Dec 2025           45,000         14,000           45,000          14,000
+    FY 2025                  180,000         60,000          180,000          60,000
+    FY 2024 comparative      150,000         50,000          150,000          50,000""",
+    """As at 31 December 2025 / AED, whole units
+    Age of invoice                 Balance (AED)   Share of total
+    More than 60 days past due           100,000           12.50%""",
+)
+
+
+def run(*texts: str):
+    """Analyse page texts and return the result with figures and ratios by name."""
+    pages = [SimpleNamespace(page_number=n, text=t) for n, t in enumerate(texts, start=1)]
+    result = analyse(pages)
+    return SimpleNamespace(
+        figures={figure.name: figure for figure in result.figures},
+        ratios={ratio.name: ratio for ratio in result.ratios},
+        warnings=result.warnings,
+    )
+
+
+def test_sample_statement_matches_hand_calculation():
+    result = run(*extract_pages(SAMPLE))
+    assert {figure.status for figure in result.figures.values()} == {"found"}
+    assert result.figures["revenue"].amount == Decimal("4200000")
+    assert result.figures["revenue"].page_number == 2
+    assert result.figures["principal_due"].page_number == 3
+    assert result.warnings == []
+    assert {name: str(ratio.value) for name, ratio in result.ratios.items()} == {
+        "debt_service_coverage": "1.89",  # (480,000 + 90,000 - 60,000) / 270,000
+        "current_ratio": "2.33",  # 1,400,000 / 600,000
+        "overdue_share": "7.50",  # 48,000 / 640,000
+        "debt_to_equity": "0.88",  # (180,000 + 700,000) / 1,000,000
+        "net_profit_margin": "13.33",  # 560,000 / 4,200,000
+    }
+
+
+def test_two_year_pack_uses_the_latest_year_and_the_debt_schedule():
+    result = run(*TWO_YEAR_PACK)
+    assert {(figure.status, figure.year) for figure in result.figures.values()} == {("found", 2025)}
+    assert result.figures["principal_due"].page_number == 4
+    assert result.warnings == []
+    assert {name: str(ratio.value) for name, ratio in result.ratios.items()} == {
+        "debt_service_coverage": "0.67",  # (140,000 + 60,000 - 40,000) / 240,000
+        "current_ratio": "2.16",  # 1,750,000 / 810,000
+        "overdue_share": "12.50",  # 100,000 / 800,000
+        "debt_to_equity": "0.52",  # (200,000 + 400,000) / 1,150,000
+        "net_profit_margin": "5.83",  # 280,000 / 4,800,000
+    }
+
+
+def test_latest_year_is_used_wherever_its_column_is():
+    assert run("AED\nItem 2024 2025\nRevenue 100 200").figures["revenue"].amount == 200
+
+
+def test_row_that_does_not_match_the_year_columns_is_unclear():
+    figures = run("AED\nItem 2025 2024\nRevenue 100\nNet profit 7 50 40").figures
+    assert figures["revenue"].status == figures["net_profit"].status == "unclear"
+
+
+def test_figures_from_different_years_are_not_combined():
+    ratio = run("AED 2025\nNet profit 10", "AED 2024\nRevenue 100").ratios["net_profit_margin"]
+    assert ratio.problem == "The figures are from different years."
+
+
+def test_missing_figure_is_reported_and_not_treated_as_zero():
+    result = run("Amounts in AED\nTotal current assets 500")
+    assert result.figures["total_current_liabilities"].status == "missing"
+    ratio = result.ratios["current_ratio"]
+    assert ratio.value is None
+    assert ratio.problem == "Needs a clear figure for: total current liabilities."
+
+
+def test_different_amounts_for_one_figure_are_a_conflict():
+    revenue = run("AED\nRevenue 100", "AED\nRevenue 200").figures["revenue"]
+    assert (revenue.status, revenue.amount) == ("unclear", None)
+    assert revenue.problem == "Different amounts on pages 1, 2."
+    assert run("AED\nRevenue 100", "AED\nRevenue 100").figures["revenue"].status == "found"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Revenue 4,200 3,900", "Revenue 5 4,200", "Revenue -", "Revenue 4,20", "Revenue 1.200.000"],
+    ids=["two years", "note number", "dash", "broken comma", "dots as commas"],
+)
+def test_unclear_amount_is_never_guessed(line):
+    revenue = run(f"AED\n{line}").figures["revenue"]
+    assert (revenue.status, revenue.amount) == ("unclear", None)
+
+
+@pytest.mark.parametrize(
+    ("header", "amount"),
+    [
+        ("Amounts in AED", "250"),
+        ("Amounts in AED '000", "250000"),
+        ("AED thousands", "250000"),
+        ("USD millions", "250000000"),
+        ("In thousands of AED", None),
+        ("AED and USD", None),
+        ("No currency here", None),
+    ],
+)
+def test_currency_unit(header, amount):
+    revenue = run(f"{header}\nRevenue 250").figures["revenue"]
+    assert revenue.amount == (Decimal(amount) if amount else None)
+
+
+def test_similar_labels_are_not_mixed_up():
+    figures = run("AED\nTotal liabilities and equity 900\nRevenue growth 12").figures
+    assert figures["total_liabilities"].status == "missing"
+    assert figures["revenue"].status == "missing"
+
+
+def test_loss_gives_a_negative_margin():
+    result = run("AED\nRevenue 300\nProfit for the year (100)")
+    assert result.ratios["net_profit_margin"].value == Decimal("-33.33")
+
+
+@pytest.mark.parametrize("equity", ["0", "(50)"])
+def test_dividing_by_zero_or_less_gives_no_ratio(equity):
+    text = f"AED\nShort-term loan 10\nLong-term loan 20\nTotal equity {equity}"
+    ratio = run(text).ratios["debt_to_equity"]
+    assert ratio.value is None
+    assert "not above zero" in ratio.problem
+
+
+def test_currencies_are_not_mixed():
+    ratio = run("AED\nNet profit 10", "USD\nRevenue 100").ratios["net_profit_margin"]
+    assert ratio.problem == "The figures are in different currencies."
+
+
+def test_balance_sheet_that_does_not_balance_gives_a_warning():
+    result = run("AED\nTotal assets 100\nTotal liabilities 60\nTotal equity 30")
+    assert "do not equal" in result.warnings[0]
+
+
+def test_analysis_endpoint():
+    case_id = new_case()
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    response = client.get(f"/cases/{case_id}/documents/{document_id}/analysis")
+    assert response.status_code == 200
+    coverage = response.json()["ratios"][0]
+    assert (coverage["name"], coverage["value"]) == ("debt_service_coverage", "1.89")

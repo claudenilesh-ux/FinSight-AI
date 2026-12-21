@@ -61,6 +61,7 @@ describe('CaseDocuments', () => {
 
     page.querySelector<HTMLButtonElement>('li button')!.click();
     fixture.detectChanges();
+    http.expectOne(`${LIST}/doc-1/analysis`).flush({ figures: [], ratios: [], warnings: [] });
     await reply(`${LIST}/doc-1/pages`, [
       { page_number: 1, text: 'Revenue 4,200,000' },
       { page_number: 2, text: '' },
@@ -80,6 +81,7 @@ describe('CaseDocuments', () => {
     post.flush(DOCUMENT);
     fixture.detectChanges();
     http.expectOne({ method: 'GET', url: LIST }).flush([DOCUMENT]);
+    http.expectOne(`${LIST}/doc-1/analysis`).flush({ figures: [], ratios: [], warnings: [] });
     await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue' }]);
     expect(page.querySelector('[role=status]')!.textContent).toContain('statement.pdf uploaded');
   });
