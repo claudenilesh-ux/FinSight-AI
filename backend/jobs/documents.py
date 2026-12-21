@@ -481,12 +481,16 @@ async def process_document(ctx: dict, document_id: str) -> str:
 # arq's own timeout for one job. Only a backstop: it must never fire before the job
 # has finished by its own rules, because arq then fails the job without a retry.
 # One job may: wait for its reading turn (at most 3 x JOB_TIMEOUT_SECONDS), read
-# (at most JOB_TIMEOUT_SECONDS), start a new pool after a failed read (at most
-# WARM_UP_SECONDS) and do its database steps (at most DATABASE_WORK_SECONDS).
+# (at most JOB_TIMEOUT_SECONDS), start a pool up to twice (before the read, when an
+# earlier start failed, and after a failed read; at most WARM_UP_SECONDS each) and
+# do its database steps (at most DATABASE_WORK_SECONDS).
 def arq_job_timeout(job_timeout_seconds: float) -> float:
     turn_wait = most_turn_wait_seconds(job_timeout_seconds)
     own_read = job_timeout_seconds
-    return turn_wait + own_read + WARM_UP_SECONDS + DATABASE_WORK_SECONDS
+    # Two pool starts: one before the read (when an earlier start failed) and one
+    # replacement after a failed read (review round 4).
+    pool_starts = 2 * WARM_UP_SECONDS
+    return turn_wait + own_read + pool_starts + DATABASE_WORK_SECONDS
 
 
 # How long arq's lock on a running job lasts. While it lasts, no other worker takes the job.

@@ -204,8 +204,8 @@ def test_worker_settings():
     assert settings.keep_result == 0
     assert settings.retry_jobs is True
     # conftest.py sets JOB_TIMEOUT_SECONDS=120. The backstop covers the wait for a
-    # reading turn (3 x 120), the read (120), a new pool (30) and the database steps (30).
-    assert settings.job_timeout == 540
+    # reading turn (3 x 120), the read (120), two pool starts (2 x 30) and the database steps (30).
+    assert settings.job_timeout == 570
     assert settings.on_startup is worker.startup
     assert settings.on_shutdown is worker.shutdown
     # The worker uses the Redis database from REDIS_URL, with arq's own retry defaults.
@@ -226,8 +226,8 @@ def test_arqs_lock_on_a_running_job_covers_the_whole_job():
         return create_worker(worker.WorkerSettings, handle_signals=False)
 
     arq_worker = asyncio.run(build_worker())
-    assert arq_worker.in_progress_timeout_s == 540 + 10
-    assert arq_lock_seconds(120) == 550
+    assert arq_worker.in_progress_timeout_s == 570 + 10
+    assert arq_lock_seconds(120) == 580
 
 
 # ---------- Startup and logging (R9, R13, R17) ----------

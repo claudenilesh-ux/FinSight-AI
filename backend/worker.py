@@ -103,6 +103,6 @@ class WorkerSettings:
     # A job stopped by Ctrl+C or SIGTERM is run again.
     retry_jobs = True
     # Only a backstop: the job has its own timeout. It covers everything one job may
-    # do: 4 x JOB_TIMEOUT_SECONDS + 30 + 30 seconds (jobs/documents.py, arq_job_timeout).
+    # do: 4 x JOB_TIMEOUT_SECONDS + 2 x 30 + 30 seconds (jobs/documents.py, arq_job_timeout).
     # arq's lock on a running job lasts 10 seconds longer.
     job_timeout = arq_job_timeout(SETTINGS.job_timeout_seconds)

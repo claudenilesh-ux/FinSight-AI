@@ -331,8 +331,8 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 - A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
 - A read stuck inside the PDF library can only be ended by replacing the whole process pool, which also restarts other jobs' reads (they get their try back).
 - If no page-reading pool can be started at all, each waiting job tries to start one in turn (up to 30 s each); such tries are not counted, so they are limited only by arq's 50 runs and then the sweep.
-- Only one job reads in the page-reading pool at a time. Under heavy load a job that waits too long for its turn retries without counting a try; arq stops after 50 runs, and then the sweep picks it up (after about 18 minutes). Small files are no longer read side by side.
-- arq's 540-second limit for a job assumes database steps take under 30 seconds; database calls in the worker have no statement timeout yet.
+- Only one job reads in the page-reading pool at a time. Under heavy load a job that waits too long for its turn retries without counting a try; arq stops after 50 runs, and then the sweep picks it up (after about 19 minutes). Small files are no longer read side by side.
+- arq's 570-second limit for a job assumes database steps take under 30 seconds; database calls in the worker have no statement timeout yet.
 - A database error while saving pages never counts a try, so an error that repeats on every save would keep a file "Processing…" (no such error is known today).
 - The job queue has no screen of its own: no list of jobs and no way to cancel one.
 - The README run steps need three terminals: API, worker and web app.

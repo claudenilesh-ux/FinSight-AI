@@ -155,10 +155,10 @@ def story_a_killed_worker_loses_no_job(api, lab):
     first.process.send_signal(signal.SIGKILL)
     first.process.wait()
 
-    # arq's lock on the job runs out after 4 x 10 + 30 + 30 + 10 = 110 seconds
+    # arq's lock on the job runs out after 4 x 10 + 2 x 30 + 30 + 10 = 140 seconds
     # (jobs/documents.py, arq_lock_seconds); then the new worker takes it.
     lab.start_worker({"JOB_TIMEOUT_SECONDS": "10"})
-    ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 150)
+    ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 180)
     assert ready["status"] == "ready", ready
     assert ready["tries"] == 2
     assert ready["page_count"] == 20

@@ -948,11 +948,11 @@ def test_the_sweep_requeues_queued_documents_older_than_30_seconds():
 
 def test_the_sweep_requeues_stuck_processing_documents():
     case_id = new_case()
-    # Twice arq's lock: 2 x (4 x 120 + 30 + 30 + 10) = 1100 seconds.
+    # Twice arq's lock: 2 x (4 x 120 + 2 x 30 + 30 + 10) = 1160 seconds.
     young = new_document(case_id, filename="young.pdf")
     stuck = new_document(case_id, filename="stuck.pdf")
-    make_old(young, "status_changed_at", 1099, "processing")
-    make_old(stuck, "status_changed_at", 1101, "processing")
+    make_old(young, "status_changed_at", 1159, "processing")
+    make_old(stuck, "status_changed_at", 1161, "processing")
     # Uploaded long ago, but only status_changed_at counts for "processing".
     make_old(young, "uploaded_at", 3600, "processing")
 
@@ -964,10 +964,10 @@ def test_the_sweep_requeues_stuck_processing_documents():
 def test_the_threshold_follows_the_job_timeout():
     case_id = new_case()
     document_id = new_document(case_id)
-    # JOB_TIMEOUT_SECONDS=10: 2 x (4 x 10 + 30 + 30 + 10) = 220 seconds.
-    make_old(document_id, "status_changed_at", 219, "processing")
+    # JOB_TIMEOUT_SECONDS=10: 2 x (4 x 10 + 2 x 30 + 30 + 10) = 280 seconds.
+    make_old(document_id, "status_changed_at", 279, "processing")
     assert run_sweep(FakeRedis(), timeout=10) == 0
-    make_old(document_id, "status_changed_at", 221, "processing")
+    make_old(document_id, "status_changed_at", 281, "processing")
     assert run_sweep(FakeRedis(), timeout=10) == 1
 
 
