@@ -199,7 +199,8 @@ def test_worker_settings():
     settings = worker.WorkerSettings
     assert settings.functions == [process_document]
     assert settings.max_jobs == 4
-    assert settings.max_tries == 5
+    # A high safety cap: the document's tries column decides, this only stops an endless loop.
+    assert settings.max_tries == 50
     assert settings.keep_result == 0
     assert settings.retry_jobs is True
     # conftest.py sets JOB_TIMEOUT_SECONDS=120. The backstop covers the wait for a

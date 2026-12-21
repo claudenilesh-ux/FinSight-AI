@@ -13,6 +13,7 @@ import {
   input,
   linkedSignal,
   signal,
+  untracked,
   viewChild,
   viewChildren,
 } from '@angular/core';
@@ -192,10 +193,23 @@ export class CaseDocuments {
     return opened;
   });
 
+  // What the pages request depends on, in one string: the case, the opened PDF and its status.
+  // Every poll gives shownDocument a new object, even when nothing changed. A string is
+  // only "changed" when its text changes, so the pages are not loaded again on each poll.
+  private readonly pagesKey = computed(() => {
+    const document = this.shownDocument();
+    if (document === undefined) {
+      return '';
+    }
+    return `${document.case_id} ${document.id} ${document.status}`;
+  });
+
   // The text of the opened PDF. While no PDF is open, or its pages are not read yet,
   // we return undefined and nothing is sent. When it becomes ready, the pages load by themselves.
   protected readonly pages = httpResource<DocumentPage[]>(() => {
-    const document = this.shownDocument();
+    this.pagesKey(); // Reading the key here makes the pages load again when it changes.
+    // untracked() reads the document without watching it, so a new poll alone loads nothing.
+    const document = untracked(() => this.shownDocument());
     if (document === undefined || document.status !== 'ready') {
       return undefined;
     }

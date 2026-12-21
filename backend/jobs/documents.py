@@ -287,11 +287,16 @@ async def read_with_timeout(ctx: dict, content: bytes, pool) -> list[str]:
 
 
 # Set "failed" and return the result. Returns "gone" if the document was deleted.
+# A database error raises Retry: the job runs again later and fails the file then.
+# (It must not escape the job: arq would give up and the row would stay "processing".)
 async def fail(document_id: UUID, error: str) -> str:
     try:
         await asyncio.to_thread(run_write, mark_failed, document_id, error)
     except DocumentGone:
         return GONE
+    except SQLAlchemyError as database_error:
+        logger.warning("Database error marking document %s failed: %s", document_id, type(database_error).__name__)
+        raise Retry(defer=DATABASE_RETRY_SECONDS) from database_error
     return FAILED
 
 
@@ -328,13 +333,20 @@ async def after_failed_read(ctx, document_id: UUID, tries: int, generation_seen,
     return await fail(document_id, FIXED_ERROR)
 
 
-# Give the try back and run the job again a little later.
-async def retry_without_counting(document_id: UUID) -> str:
+# Give the try back and run the job again later (after defer_seconds).
+# Returns "gone" if the document was deleted; otherwise always raises Retry.
+async def retry_without_counting(document_id: UUID, defer_seconds: int = READ_RETRY_SECONDS) -> str:
     try:
         await asyncio.to_thread(run_write, give_back_try, document_id)
     except DocumentGone:
         return GONE
-    raise Retry(defer=READ_RETRY_SECONDS)
+    except SQLAlchemyError as error:
+        # The give-back itself failed, so this try stays counted. That is accepted:
+        # it only happens when the database fails twice in a row, and the job still
+        # runs again later instead of stopping with the row left "processing".
+        logger.warning("Database error giving a try back for document %s: %s", document_id, type(error).__name__)
+        raise Retry(defer=DATABASE_RETRY_SECONDS) from error
+    raise Retry(defer=defer_seconds)
 
 
 # Steps 1 to 3. Returns the document and its new tries, or a final result.
@@ -433,8 +445,10 @@ async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, 
     except DocumentGone:
         return GONE
     except SQLAlchemyError as error:
+        # The file was read correctly; only the database failed. Not this file's
+        # fault, so the try is given back and the job runs again later (R-11).
         logger.warning("Database error saving document %s: %s", document_id, type(error).__name__)
-        raise Retry(defer=DATABASE_RETRY_SECONDS) from error
+        return await retry_without_counting(document_id, DATABASE_RETRY_SECONDS)
     return READY
 
 

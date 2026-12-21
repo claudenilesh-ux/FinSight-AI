@@ -27,6 +27,7 @@ from jobs.documents import (
     DocumentGone,
     SharedPool,
     process_document,
+    retry_without_counting,
     run_write,
     save_pages,
     sweep_documents,
@@ -293,6 +294,83 @@ def test_a_database_error_before_reading_retries_in_10_seconds(monkeypatch):
     monkeypatch.setattr(jobs.documents, "load_document", database_down)
     with pytest.raises(Retry) as retry:
         run_job(thread_ctx(), uuid4())
+    assert retry.value.defer_score == 10000
+
+
+def database_error(*values):
+    raise OperationalError("UPDATE", {}, Exception("connection lost"))
+
+
+# A file read correctly must not lose a try to a database blip while its pages are
+# saved: the try is given back, so it cannot end "failed" on try 3 (GitHub review R-11).
+def test_a_database_error_while_saving_gives_the_try_back(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    monkeypatch.setattr(jobs.documents, "save_pages", database_error)
+    with pytest.raises(Retry) as retry:
+        run_job(thread_ctx(), document_id)
+    assert retry.value.defer_score == 10000
+    document = get_document(document_id)
+    assert document.tries == 0
+    assert document.status == "processing"
+    assert count_pages(document_id) == 0
+
+
+# Three database blips while saving, then a good save: the file still becomes ready.
+def test_a_file_saved_after_three_database_errors_becomes_ready(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    monkeypatch.setattr(jobs.documents, "save_pages", database_error)
+    for _ in range(3):
+        with pytest.raises(Retry):
+            run_job(thread_ctx(), document_id)
+    monkeypatch.setattr(jobs.documents, "save_pages", save_pages)
+    assert run_job(thread_ctx(), document_id) == "ready"
+    assert get_document(document_id).tries == 1
+
+
+# A database error while the job writes "failed" is retried later; it never escapes
+# the job, which would leave the row "processing" (GitHub review R-13).
+def test_a_database_error_while_marking_failed_retries_in_10_seconds(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id, b"%PDF-1.7 this is not a real PDF")
+    monkeypatch.setattr(jobs.documents, "mark_failed", database_error)
+    with pytest.raises(Retry) as retry:
+        run_job(thread_ctx(), document_id)
+    assert retry.value.defer_score == 10000
+    assert get_document(document_id).status == "processing"
+
+
+# The same when the job fails a document whose tries are used up (before reading).
+def test_a_database_error_while_failing_a_used_up_document_retries(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    run_sql("UPDATE case_documents SET tries = 3 WHERE id = :id", {"id": document_id})
+    monkeypatch.setattr(jobs.documents, "mark_failed", database_error)
+    with pytest.raises(Retry) as retry:
+        run_job(thread_ctx(), document_id)
+    assert retry.value.defer_score == 10000
+
+
+# A database error while giving a try back is retried later too. The try then stays
+# counted, which is accepted (GitHub review R-13).
+def test_a_database_error_while_giving_a_try_back_retries_in_10_seconds(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    monkeypatch.setattr(jobs.documents, "save_pages", database_error)
+    monkeypatch.setattr(jobs.documents, "give_back_try", database_error)
+    with pytest.raises(Retry) as retry:
+        run_job(thread_ctx(), document_id)
+    assert retry.value.defer_score == 10000
+    assert get_document(document_id).tries == 1
+
+
+def test_a_database_error_in_retry_without_counting_retries_in_10_seconds(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    monkeypatch.setattr(jobs.documents, "give_back_try", database_error)
+    with pytest.raises(Retry) as retry:
+        asyncio.run(retry_without_counting(document_id))
     assert retry.value.defer_score == 10000
 
 
@@ -908,7 +986,7 @@ def test_the_sweep_leaves_ready_and_failed_documents_alone():
 
 
 def test_the_sweep_picks_up_a_document_arq_gave_up_on():
-    # arq stops after 5 runs (for example 5 database errors in step 3). The document
+    # arq stops after 50 runs (its safety cap). The document
     # stays "queued" or "processing", and the sweep gives it a new job.
     case_id = new_case()
     document_id = new_document(case_id)

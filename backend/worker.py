@@ -19,6 +19,9 @@ from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
 
+# The most runs arq allows for one job (see WorkerSettings.max_tries).
+ARQ_SAFETY_MOST_TRIES = 50
+
 # Check the settings when the worker starts: a wrong value stops it with a clear message.
 try:
     SETTINGS = read_job_settings()
@@ -90,8 +93,11 @@ class WorkerSettings:
     # Four files at a time, the same as the number of reading processes.
     # They take turns to read in the pool (jobs/documents.py, SharedPool).
     max_jobs = JOBS_AT_ONCE
-    # Above our own limit of 3 tries, so our job decides when a file has failed.
-    max_tries = 5
+    # arq counts every Retry as a try, also the ones where our job gave its try back
+    # (a busy pool, a database error). The document's own tries column already stops
+    # a bad file after 3 real tries, so this is only a high safety cap against an
+    # endless loop. A low cap would let arq drop a good file, left "processing".
+    max_tries = ARQ_SAFETY_MOST_TRIES
     # Results are in the database, so Redis keeps none.
     keep_result = 0
     # A job stopped by Ctrl+C or SIGTERM is run again.

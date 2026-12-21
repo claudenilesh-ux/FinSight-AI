@@ -760,6 +760,27 @@ describe('CaseDocuments', () => {
     expect(viewer().textContent).not.toContain('Pages are not ready yet.');
   });
 
+  it('does not load the open file again while another file is still processing', async () => {
+    vi.useFakeTimers();
+    const cash = { ...PROCESSING, id: 'doc-2', filename: 'cash.pdf' };
+    await reply(LIST, [DOCUMENT, cash]);
+    await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
+    row('statement.pdf').querySelector<HTMLButtonElement>('button.document')!.click();
+    fixture.detectChanges();
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue 4,200,000' }]);
+    expect(viewer().textContent).toContain('Revenue 4,200,000');
+
+    // Three polls: each one sends a new list, but the open file has not changed.
+    // Like the real API, each answer holds new objects, so we send copies.
+    for (let poll = 0; poll < 3; poll++) {
+      await wait(2000);
+      await reply(LIST, [{ ...DOCUMENT }, { ...cash }]);
+      // Its pages are not asked for again, and its text stays on the screen.
+      http.expectNone(`${LIST}/doc-1/pages`);
+      expect(viewer().textContent).toContain('Revenue 4,200,000');
+    }
+  });
+
   it('shows the reason instead of pages for a failed file', async () => {
     await reply(LIST, [FAILED]);
     await reply(ANALYSIS, NOTHING);
