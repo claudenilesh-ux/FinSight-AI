@@ -90,6 +90,8 @@ class Attempt:
     refused: bool = False
     # The numbers that failed the check, as the model wrote them.
     bad_numbers: list[str] | None = None
+    # The most characters allowed, when the answer was too long. None otherwise.
+    too_long_limit: int | None = None
 
 
 # The kinds of validation errors, such as "json_invalid, string_too_long".
@@ -99,6 +101,17 @@ def describe_validation_error(error: ValidationError) -> str:
     for problem in error.errors():
         kinds.append(problem["type"])
     return ", ".join(kinds)
+
+
+# The most characters allowed, if the answer failed only because it was too long.
+# Pydantic names the limit in the error's "ctx", such as {"max_length": 600}.
+def find_too_long_limit(error: ValidationError) -> int | None:
+    limit = None
+    for problem in error.errors():
+        if problem["type"] != "string_too_long":
+            return None
+        limit = problem["ctx"]["max_length"]
+    return limit
 
 
 # One attempt: ask the provider, then check the answer.
@@ -128,6 +141,7 @@ def try_once(
     except ValidationError as error:
         attempt.result = INVALID_OUTPUT
         attempt.detail = describe_validation_error(error)
+        attempt.too_long_limit = find_too_long_limit(error)
         return attempt
 
     if check is not None:
@@ -144,10 +158,13 @@ def try_once(
 
 
 # The note added to the prompt after a bad answer. It holds no document text:
-# only a fixed sentence and, after a failed check, the numbers the model invented.
+# only a fixed sentence, the length limit after a too long answer, and, after a
+# failed check, the numbers the model invented.
 # After a timeout or an error there is no note: the answer was not wrong, it was missing.
 def repair_note(attempt: Attempt) -> str:
-    if attempt.result == INVALID_OUTPUT:
+    if attempt.result == INVALID_OUTPUT and attempt.too_long_limit is not None:
+        problem = f"it was longer than {attempt.too_long_limit} characters"
+    elif attempt.result == INVALID_OUTPUT:
         problem = "it was not valid JSON of the right shape"
     elif attempt.result == NUMBER_CHECK_FAILED:
         numbers_text = ", ".join(attempt.bad_numbers)

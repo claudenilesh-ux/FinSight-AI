@@ -92,6 +92,10 @@ def mock_sentence(data: dict) -> str:
     if limit:
         # "At least 1.20 times" becomes "at least 1.20 times" in the middle of a sentence.
         sentence = sentence + f", against a sample limit of {limit[0].lower()}{limit[1:]}"
+    # The result against the limit comes from Python; the mock only repeats it.
+    result = data.get("result_against_limit")
+    if result:
+        sentence = sentence + f", so the result is: {result}"
     sentence = sentence + f". This answers the question: {data['question']}"
     return sentence
 

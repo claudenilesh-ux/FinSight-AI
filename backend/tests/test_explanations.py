@@ -2,14 +2,18 @@
 # The mock model answers. A test that needs another mock mode replaces get_provider.
 
 import logging
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 
 import ai.gateway
+from ai.explanations import build_data
+from ai.prompts import load_prompt
 from ai.providers import MockProvider, get_provider, read_data_from_prompt
 from main import app
 from test_documents import SAMPLE, SAMPLES, client, make_pdf, new_case, upload
+from validations.results import Ratio
 
 AL_NOOR_FILES = ["1-balance-sheet.pdf", "2-profit-and-loss.pdf", "3-cash-flow.pdf"]
 
@@ -125,6 +129,7 @@ def test_the_model_gets_only_the_facts_of_the_ratio(mock):
         "value": "1.10 times",
         "unit": "times",
         "limit": "At least 1.20 times",
+        "result_against_limit": "needs review",
         "figures": data["figures"],
     }
     analysis = client.get(f"/cases/{case_id}/analysis").json()
@@ -140,6 +145,63 @@ def test_the_model_gets_only_the_facts_of_the_ratio(mock):
         assert figure["amount"] == f"{float(amounts[figure['name']]):,.2f}"
         names.append(figure["name"])
     assert names == ["total_current_assets", "total_current_liabilities"]
+
+
+# A ratio as analyse_case would give it. needs_review is set by hand here.
+def make_ratio(value: str, minimum: str | None, needs_review: bool | None) -> Ratio:
+    limit = None
+    if minimum is not None:
+        limit = Decimal(minimum)
+    return Ratio(
+        name="debt_service_coverage",
+        question="Can it pay its loans from its cash?",
+        formula="Cash from operations ÷ loan payments",
+        unit="times",
+        value=Decimal(value),
+        minimum=limit,
+        needs_review=needs_review,
+    )
+
+
+# Python compares the value with the limit; the model only gets the result in words.
+@pytest.mark.parametrize(
+    "needs_review, expected",
+    [(True, "needs review"), (False, "within the limit"), (None, "no limit set")],
+)
+def test_the_model_gets_the_result_against_the_limit(needs_review, expected):
+    minimum = "1.25"
+    if needs_review is None:
+        minimum = None
+    data = build_data("Test LLC", make_ratio("2.00", minimum, needs_review), [])
+    assert data["result_against_limit"] == expected
+    # The words add no number the model could copy.
+    assert not has_digit(data["result_against_limit"])
+
+
+# 1.249 is shown as 1.25, the same as the minimum, but it is below it.
+# The data must say "needs review", taken from Python, not left to the model.
+def test_a_value_rounded_up_to_the_limit_still_needs_review():
+    ratio = make_ratio("1.25", "1.25", needs_review=True)
+    data = build_data("Test LLC", ratio, [])
+    assert data["value"] == "1.25 times"
+    assert data["limit"] == "At least 1.25 times"
+    assert data["result_against_limit"] == "needs review"
+
+
+def test_al_noor_explanation_repeats_needs_review(mock):
+    answer = explain(al_noor_case(), "current_ratio").json()
+    assert "needs review" in answer["explanation"]
+
+
+# The prompt tells the model to repeat the result, not to compare numbers itself,
+# and states the length limit that the output model checks.
+def test_the_prompt_says_not_to_compare_and_gives_the_length_limit():
+    text = load_prompt("explain_ratio").text
+    assert '"result_against_limit"' in text
+    assert "Do not compare the value with the limit yourself" in text
+    assert "whether the value is on the right side" not in text
+    assert "at most 600 characters" in text
+    assert "two or three short sentences" in text
 
 
 def test_no_page_text_is_sent(mock):

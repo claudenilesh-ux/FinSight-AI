@@ -18,12 +18,22 @@ from validations.results import Analysis, Figure, Ratio
 
 PROMPT_NAME = "explain_ratio"
 
+# The longest explanation we accept. The prompt tells the model the same limit.
+MAX_EXPLANATION_LENGTH = 600
+
+# The result of comparing the value with the limit, worked out by Python
+# (ratio.needs_review). The model repeats it and never compares numbers itself.
+# These words contain no digits, so they add no number the model may write.
+NEEDS_REVIEW = "needs review"
+WITHIN_LIMIT = "within the limit"
+NO_LIMIT = "no limit set"
+
 
 # The shape the model must answer in: {"explanation": "..."}.
 class ExplanationOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    explanation: str = Field(min_length=1, max_length=600)
+    explanation: str = Field(min_length=1, max_length=MAX_EXPLANATION_LENGTH)
 
 
 # ---------- Writing values as the screen shows them ----------
@@ -48,6 +58,15 @@ def describe_limit(ratio: Ratio) -> str | None:
 # An amount with commas and two decimals, such as "880,000.00", as on the screen.
 def format_amount(amount: Decimal) -> str:
     return f"{amount:,.2f}"
+
+
+# The words for ratio.needs_review: True, False or None (no limit).
+def describe_result(ratio: Ratio) -> str:
+    if ratio.needs_review is None:
+        return NO_LIMIT
+    if ratio.needs_review:
+        return NEEDS_REVIEW
+    return WITHIN_LIMIT
 
 
 # ---------- Building the data ----------
@@ -94,6 +113,7 @@ def build_data(company_name: str, ratio: Ratio, figures: list[Figure]) -> dict:
         "value": with_unit(ratio.value, ratio.unit),
         "unit": ratio.unit,
         "limit": describe_limit(ratio),
+        "result_against_limit": describe_result(ratio),
         "figures": figure_list,
     }
 

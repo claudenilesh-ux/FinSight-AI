@@ -215,6 +215,24 @@ def test_invalid_output_retry_gets_a_note(clock):
     assert provider.attempts == [1, 2]
 
 
+# A too long answer gets a note that names the limit from the output model.
+def test_too_long_retry_gets_a_note_with_the_limit(clock):
+    too_long = '{"explanation": "' + "a" * 601 + '"}'
+    provider = ScriptedProvider(clock, [(1, too_long), (1, GOOD)])
+    run(provider)
+    note = provider.prompts[1][len(provider.prompts[0]) :]
+    assert "it was longer than 600 characters" in note
+    assert "not valid JSON" not in note
+
+
+# Too long and another problem at once: the general note, since the length is not all.
+def test_too_long_with_another_problem_gets_the_general_note(clock):
+    text = '{"explanation": "' + "a" * 601 + '", "extra": 1}'
+    provider = ScriptedProvider(clock, [(1, text), (1, GOOD)])
+    run(provider)
+    assert provider.prompts[1] == provider.prompts[0] + "\n" + INVALID_NOTE + "\n"
+
+
 def test_failed_check_retry_gets_a_note_with_the_numbers(clock):
     calls = []
 
