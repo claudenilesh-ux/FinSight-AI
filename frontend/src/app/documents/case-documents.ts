@@ -171,6 +171,9 @@ export class CaseDocuments {
     if (this.deleting() || this.uploading()) {
       return;
     }
+    // Clear the old error and message, for example after a failed try, before trying again.
+    this.error.set('');
+    this.message.set('');
     // Remember the case now, because the user may open another one while we wait.
     const caseId = this.case().id;
     this.deleting.set(true);

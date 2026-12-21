@@ -10,6 +10,7 @@ from fastapi import Depends
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +27,21 @@ engine = create_engine(
 )
 
 
+# A small, separate engine only for the health check.
+# NullPool keeps no connections: every check opens a fresh one, so connect_timeout=3
+# always applies. A pooled connection could hang for minutes, or wait 30 seconds for a
+# free place in a full pool.
+# statement_timeout=3000 (milliseconds) stops a query that is stuck for 3 seconds.
+health_engine = create_engine(
+    os.environ["DATABASE_URL"],
+    poolclass=NullPool,
+    connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
+)
+
+
 # Used by the health check: can we really talk to the database?
 # engine_to_check is only changed by tests, to point at a database that is not there.
-def database_is_reachable(engine_to_check: Engine = engine) -> bool:
+def database_is_reachable(engine_to_check: Engine = health_engine) -> bool:
     try:
         with engine_to_check.connect() as connection:
             connection.execute(text("SELECT 1"))

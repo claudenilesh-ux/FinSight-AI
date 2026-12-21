@@ -345,6 +345,28 @@ describe('CaseDocuments', () => {
     expect(button('Yes')!.disabled).toBe(false);
   });
 
+  // Found in a review: after a failed try, a successful "Yes" still showed the old error.
+  it('shows only the success message when "Yes" works after a failed try', async () => {
+    const failing = await deleteFirstOfTwo();
+    failing.flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    expect(page.querySelector('[role=alert]')!.textContent).toBe(
+      'Could not delete the file. Please try again.',
+    );
+
+    // The question is still shown, so the user presses "Yes" again.
+    button('Yes')!.click();
+    fixture.detectChanges();
+    const retry = http.expectOne({ method: 'DELETE', url: `${LIST}/doc-1` });
+    retry.flush(null, { status: 204, statusText: 'No Content' });
+    await render();
+    await reply(LIST, [CASH]);
+    await reply(ANALYSIS, NOTHING);
+
+    expect(page.querySelector('[role=alert]')!.textContent).toBe('');
+    expect(page.querySelector('[role=status]')!.textContent).toBe('statement.pdf deleted.');
+  });
+
   it('keeps the picked file during a delete, and upload() sends nothing until it ends', async () => {
     pick(new File(['%PDF-'], 'more.pdf'));
     const request = await deleteFirstOfTwo();

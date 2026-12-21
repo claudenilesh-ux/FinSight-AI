@@ -2,14 +2,16 @@
 # The "not reachable" tests never stop the real database. They point a separate engine
 # at an address where no database runs.
 
+import inspect
 import logging
 import time
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 
 import main
-from database.connection import database_is_reachable, engine
+from database.connection import database_is_reachable, engine, health_engine
 from main import app
 
 client = TestClient(app)
@@ -101,3 +103,33 @@ def test_unreachable_database_is_logged_without_password(caplog):
     assert len(warnings) == 1
     assert "not reachable" in warnings[0]
     assert SECRET not in warnings[0]
+
+
+# Review fix: the health check has its own engine that keeps no connections,
+# so every check opens a fresh one and connect_timeout=3 always applies.
+def test_health_engine_keeps_no_pooled_connections():
+    assert isinstance(health_engine.pool, NullPool)
+    # The health check uses this engine when nothing else is passed in.
+    parameters = inspect.signature(database_is_reachable).parameters
+    assert parameters["engine_to_check"].default is health_engine
+
+
+# Review fix: a query that hangs is stopped after 3 seconds (3000 ms).
+def test_health_engine_stops_a_stuck_query_after_three_seconds():
+    connection = health_engine.raw_connection()
+    try:
+        settings = connection.driver_connection.info.dsn.split()
+    finally:
+        connection.close()
+    assert "connect_timeout=3" in settings
+    with health_engine.connect() as connection:
+        timeout = connection.execute(text("SHOW statement_timeout")).scalar_one()
+    assert timeout == "3s"
+
+
+# Review fix: the check still works while the main engine's pool holds a connection.
+def test_health_check_works_while_the_main_pool_holds_a_connection():
+    with engine.connect() as held:
+        held.execute(text("SELECT 1"))
+        assert engine.pool.checkedout() >= 1
+        assert database_is_reachable() is True
