@@ -158,6 +158,43 @@ def test_size_and_page_limits(case_id, monkeypatch, fake_queue):
     assert fake_queue.enqueued == []
 
 
+# A library problem that is not about the file (here: out of memory) is not
+# "damaged": the upload answers 503 and asks to try again, and nothing is queued.
+def test_upload_answers_503_when_the_pdf_library_fails(case_id, monkeypatch, fake_queue, caplog):
+    content = make_pdf("Revenue 100")
+
+    def broken_open(*arguments, **options):
+        raise pymupdf.mupdf.FzErrorSystem("made-up error from the test")
+
+    monkeypatch.setattr(pymupdf, "open", broken_open)
+    with caplog.at_level(logging.WARNING, logger="routes.documents"):
+        response = upload(case_id, content)
+    # The log names the error, but never its message (it could hold text from the file).
+    assert "FzErrorSystem" in caplog.text
+    assert "made-up error" not in caplog.text
+    assert response.status_code == 503
+    assert response.json()["detail"] == "The PDF could not be read right now. Try again."
+    assert fake_queue.enqueued == []
+
+
+# A plain RuntimeError from the library: code 7 means the file is damaged (422),
+# another code means the library itself failed (503).
+@pytest.mark.parametrize(
+    "message, expected_status",
+    [("code=7: Invalid number of pages", 422), ("code=2: out of memory", 503)],
+)
+def test_upload_with_a_plain_library_runtime_error(case_id, monkeypatch, fake_queue, message, expected_status):
+    content = make_pdf("Revenue 100")
+
+    def broken_open(*arguments, **options):
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(pymupdf, "open", broken_open)
+    response = upload(case_id, content)
+    assert response.status_code == expected_status
+    assert fake_queue.enqueued == []
+
+
 # A new name does not help: the content is still the same.
 # The first copy is still "queued" (no job has run), and the second is refused anyway.
 def test_same_file_is_refused_twice_in_a_case_but_allowed_in_another(case_id, fake_queue):

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import pickle
 import signal
 import subprocess
 import sys
@@ -15,15 +16,18 @@ import pdf.parallel
 from concurrent.futures.process import BrokenProcessPool
 
 from pdf.parallel import (
+    PdfLibraryError,
     PoolNotReady,
+    check_in_pool,
     page_ranges,
     pool_processes,
     pool_size,
     ranges_for,
     read_pages,
+    read_range,
     stop_pool,
 )
-from pdf.reader import check_pdf, extract_pages, pdf_lock
+from pdf.reader import DAMAGED, check_pdf, extract_pages, is_file_error, pdf_lock
 
 BACKEND = Path(__file__).parents[1]
 
@@ -276,3 +280,179 @@ def test_pool_processes_stop_when_the_worker_is_killed():
 
     # Each pool process checks its parent once a second.
     assert processes_still_running(pids, 10) == []
+
+
+# ---------- Which library errors mean "the file is damaged" (GitHub review R-16) ----------
+
+# Errors about the file itself: the file is damaged, and trying again would not help.
+FILE_ERROR_CLASSES = [
+    pymupdf.FileDataError,
+    pymupdf.mupdf.FzErrorFormat,
+    pymupdf.mupdf.FzErrorSyntax,
+    pymupdf.mupdf.FzErrorUnsupported,
+]
+# Errors about the computer or the library, not the file (for example out of memory).
+# They must not fail a good file at once as "damaged".
+OTHER_LIBRARY_ERROR_CLASSES = [
+    pymupdf.mupdf.FzErrorSystem,
+    pymupdf.mupdf.FzErrorTrylater,
+    pymupdf.mupdf.FzErrorAbort,
+    pymupdf.mupdf.FzErrorLimit,
+    pymupdf.mupdf.FzErrorGeneric,
+    pymupdf.mupdf.FzErrorLibrary,
+    pymupdf.mupdf.FzErrorArgument,
+]
+
+
+# A plain RuntimeError like the one PyMuPDF's page-count helper raises.
+def code_7_error(message):
+    return RuntimeError("code=7: Invalid number of pages")
+
+
+# Make the PDF library raise this error class when a file is opened.
+def open_raises(monkeypatch, error_class) -> None:
+    def broken_open(*arguments, **options):
+        raise error_class("made-up error from the test")
+
+    monkeypatch.setattr(pymupdf, "open", broken_open)
+
+
+# The three places that open a PDF. read_range is called here directly, in this
+# process, because a monkeypatch does not reach the pool's processes.
+def open_check(content: bytes):
+    return check_pdf(content)
+
+
+def open_extract(content: bytes):
+    return extract_pages(content)
+
+
+def open_range(content: bytes):
+    return read_range(content, 0, 1)
+
+
+READERS = [open_check, open_extract, open_range]
+
+
+@pytest.mark.parametrize("reader", READERS)
+@pytest.mark.parametrize("error_class", FILE_ERROR_CLASSES)
+def test_a_file_error_gives_the_damaged_message(monkeypatch, reader, error_class):
+    # The file is made before the library is broken: make_pdf opens a PDF too.
+    content = make_pdf(1)
+    open_raises(monkeypatch, error_class)
+    with pytest.raises(ValueError, match=DAMAGED):
+        reader(content)
+
+
+# In the API's own process (check_pdf, extract_pages) the error is raised as it is.
+@pytest.mark.parametrize("reader", [open_check, open_extract])
+@pytest.mark.parametrize("error_class", OTHER_LIBRARY_ERROR_CLASSES)
+def test_another_library_error_is_raised_as_it_is(monkeypatch, reader, error_class):
+    content = make_pdf(1)
+    open_raises(monkeypatch, error_class)
+    with pytest.raises(error_class):
+        reader(content)
+
+
+# In a pool process the library's own error cannot be sent back to the worker
+# (it cannot be pickled), so the pool's two steps send a PdfLibraryError that names it.
+@pytest.mark.parametrize("reader", [open_range, check_in_pool])
+@pytest.mark.parametrize("error_class", OTHER_LIBRARY_ERROR_CLASSES)
+def test_another_library_error_in_the_pool_is_a_pdf_library_error(monkeypatch, reader, error_class):
+    content = make_pdf(1)
+    open_raises(monkeypatch, error_class)
+    with pytest.raises(PdfLibraryError, match=error_class.__name__):
+        reader(content)
+
+
+# A file error in the pool's first check still gives the damaged message.
+@pytest.mark.parametrize("error_class", FILE_ERROR_CLASSES)
+def test_a_file_error_in_the_pools_check_gives_the_damaged_message(monkeypatch, error_class):
+    content = make_pdf(1)
+    open_raises(monkeypatch, error_class)
+    with pytest.raises(ValueError, match=DAMAGED):
+        check_in_pool(content)
+
+
+# Some library helpers raise a plain RuntimeError that starts with the error code,
+# for example when a damaged file gives an invalid page count (verifier, round 5).
+# Codes 6, 7 and 8 are file errors; any other code is not.
+@pytest.mark.parametrize("message", ["code=6: unsupported", "code=7: Invalid number of pages", "code=8: syntax error"])
+def test_a_plain_runtime_error_with_a_file_code_is_a_file_error(message):
+    assert is_file_error(RuntimeError(message))
+
+
+@pytest.mark.parametrize("message", ["code=2: out of memory", "code=9: try later", "code=7 without a colon", "something else"])
+def test_a_plain_runtime_error_with_another_code_is_not_a_file_error(message):
+    assert not is_file_error(RuntimeError(message))
+
+
+# The same plain error gives the damaged message in every reader.
+@pytest.mark.parametrize("reader", READERS + [check_in_pool])
+def test_a_plain_runtime_error_with_code_7_gives_the_damaged_message(monkeypatch, reader):
+    content = make_pdf(1)
+    open_raises(monkeypatch, code_7_error)
+    with pytest.raises(ValueError, match=DAMAGED):
+        reader(content)
+
+
+# In the pool, a plain RuntimeError that is not about the file comes back as a
+# PdfLibraryError with only its name, so the job retries it instead of failing a
+# good file as damaged, and no library text crosses to the worker.
+@pytest.mark.parametrize("reader", [open_range, check_in_pool])
+def test_a_plain_runtime_error_with_another_code_in_the_pool_is_a_pdf_library_error(monkeypatch, reader):
+    content = make_pdf(1)
+
+    def out_of_memory(*arguments, **options):
+        raise RuntimeError("code=2: out of memory")
+
+    monkeypatch.setattr(pymupdf, "open", out_of_memory)
+    with pytest.raises(PdfLibraryError) as raised:
+        reader(content)
+    assert type(raised.value) is PdfLibraryError
+    assert "out of memory" not in str(raised.value)
+
+
+# A page list that claims more pages than the file has gives the damaged message.
+def test_a_page_that_is_not_in_the_file_gives_the_damaged_message():
+    content = make_pdf(1)
+    with pytest.raises(ValueError, match=DAMAGED):
+        read_range(content, 0, 2)
+
+
+# Only a plain RuntimeError counts, and only when the message starts with the code.
+def test_a_subclass_of_runtime_error_is_not_read_as_a_code():
+    class OtherError(RuntimeError):
+        pass
+
+    assert not is_file_error(OtherError("code=7: looks like a file error"))
+
+
+def test_a_code_in_the_middle_of_the_message_is_not_a_file_error():
+    assert not is_file_error(RuntimeError("note: code=7: inside the text"))
+
+
+# read_pages sends the quick check to the pool as check_in_pool (not check_pdf),
+# so a library error in it can be sent back to the worker.
+def test_read_pages_checks_the_file_with_check_in_pool(monkeypatch):
+    sent = []
+
+    def record(pool, work):
+        for function, arguments in work:
+            sent.append(function)
+        raise RuntimeError("stop after recording")
+
+    monkeypatch.setattr(pdf.parallel, "start_in_pool", record)
+    with pytest.raises(RuntimeError, match="stop after recording"):
+        asyncio.run(read_pages(make_pdf(1), pool=None))
+    assert sent == [check_in_pool]
+
+
+# The error that a pool process sends back survives the trip between processes.
+def test_a_pdf_library_error_can_be_sent_between_processes():
+    error = PdfLibraryError("The PDF library failed: FzErrorSystem.")
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is PdfLibraryError
+    assert str(copy) == "The PDF library failed: FzErrorSystem."
+    # It is not a ValueError, so the job never takes it for a damaged file.
+    assert not isinstance(copy, ValueError)

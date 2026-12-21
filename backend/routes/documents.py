@@ -8,6 +8,7 @@ import logging
 from pathlib import PurePath
 from uuid import UUID
 
+import pymupdf
 from fastapi import APIRouter, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -27,6 +28,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 # If a request is bigger than this, FastAPI stops reading it and answers 413.
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64 * 1024
 TOO_BIG = "The file is larger than 10 MB."
+READ_LATER = "The PDF could not be read right now. Try again."
 
 # A router is a group of endpoints. All addresses here start with this prefix.
 router = APIRouter(prefix="/cases/{case_id}/documents", tags=["documents"])
@@ -85,6 +87,15 @@ def upload_document(
     except ValueError as error:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+    except (pymupdf.mupdf.FzErrorBase, RuntimeError) as error:
+        # Not a damaged file (check_pdf already turned those into a ValueError):
+        # the PDF library itself had a problem, for example it ran out of memory.
+        # The file may be fine, so ask to try again. Only the error's name is
+        # logged, never text from the file.
+        logger.warning("PDF library error during upload: %s", type(error).__name__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail=READ_LATER
         ) from error
 
     # Step 2: prepare the row for the document. The page count and the pages without

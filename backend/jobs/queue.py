@@ -12,6 +12,7 @@ from uuid import UUID
 import redis
 from arq.connections import RedisSettings, create_pool
 from fastapi import Depends
+from redis.connection import parse_url
 
 from jobs.settings import SettingsError, read_redis_url
 
@@ -81,14 +82,26 @@ def enqueue_document(document_id: UUID) -> bool:
     return True
 
 
+# The Redis client for the health check, with at most 3 seconds for each wait.
+# Options written in REDIS_URL (for example ?socket_timeout=60) would win over options
+# given to from_url, so the address is read first and the two timeouts are set after
+# it (GitHub review R-15). Nothing connects here.
+def health_check_client(redis_url: str) -> redis.Redis:
+    # For example {"host": "127.0.0.1", "port": 6379, "db": 3, "socket_timeout": 60.0}.
+    # A rediss:// address also gives "connection_class": the TLS connection.
+    options = parse_url(redis_url)
+    options["socket_timeout"] = HEALTH_TIMEOUT_SECONDS
+    options["socket_connect_timeout"] = HEALTH_TIMEOUT_SECONDS
+    # The pool takes connection_class itself and gives every other option to the
+    # connection. An unknown option (?foo=bar) raises TypeError on ping, below.
+    connection_pool = redis.ConnectionPool(**options)
+    return redis.Redis(connection_pool=connection_pool)
+
+
 # The health check: a Redis PING on its own connection, with a 3 second timeout.
 def queue_is_reachable() -> bool:
     try:
-        client = redis.Redis.from_url(
-            read_redis_url(),
-            socket_connect_timeout=HEALTH_TIMEOUT_SECONDS,
-            socket_timeout=HEALTH_TIMEOUT_SECONDS,
-        )
+        client = health_check_client(read_redis_url())
     except SettingsError as error:
         # A wrong REDIS_URL: the message says what to fix.
         logger.warning("The queue is not reachable: %s", error)
@@ -104,7 +117,9 @@ def queue_is_reachable() -> bool:
         logger.warning("The queue is not reachable: %s", type(error).__name__)
         return False
     finally:
+        # Close the client and its connections: the client did not open its own pool.
         client.close()
+        client.connection_pool.disconnect()
     return True
 
 

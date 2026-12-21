@@ -16,7 +16,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 import pymupdf
 
-from pdf.reader import DAMAGED, check_pdf, page_text, pdf_lock
+from pdf.reader import DAMAGED, check_pdf, is_file_error, page_text, pdf_lock
 
 # A file with fewer pages is read as one range: splitting it costs more than it saves.
 FEWEST_PAGES_FOR_POOL = 8
@@ -28,6 +28,15 @@ WARM_UP_SECONDS = 30
 
 class PoolNotReady(Exception):
     """A new pool did not start in time, or one of its processes died while starting."""
+
+
+class PdfLibraryError(RuntimeError):
+    """A PDF library error that is not about the file, for example out of memory.
+
+    The library's own error cannot be sent from a pool process back to the worker
+    (it cannot be pickled), so read_range sends this one with the error's name.
+    It is not a ValueError: the job counts the try and runs again later (R-16).
+    """
 
 
 # ---------- Runs inside each pool process ----------
@@ -60,6 +69,7 @@ def warm_up() -> int:
 # Read pages start to end - 1 (counted from 0, like Python's range).
 # A page the PDF library cannot read gives the same ValueError as extract_pages,
 # so a damaged file fails at once with its message instead of being tried again.
+# Other library errors (for example out of memory) come back as a PdfLibraryError.
 def read_range(content: bytes, start: int, end: int) -> list[str]:
     texts = []
     with pdf_lock:
@@ -67,9 +77,33 @@ def read_range(content: bytes, start: int, end: int) -> list[str]:
             with pymupdf.open(stream=content, filetype="pdf") as pdf:
                 for number in range(start, end):
                     texts.append(page_text(pdf[number]))
-        except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase) as error:
+        except pymupdf.mupdf.FzErrorBase as error:
+            if is_file_error(error):
+                raise ValueError(DAMAGED) from error
+            raise library_error(error) from None
+        except RuntimeError as error:
+            if is_file_error(error):
+                raise ValueError(DAMAGED) from error
+            raise library_error(error) from None
+        except IndexError as error:
+            # The file says it has more pages than it really has (a broken page
+            # list): the file is damaged (verifier, review round 5).
             raise ValueError(DAMAGED) from error
     return texts
+
+
+# The quick check (check_pdf), run in a pool process. A library error that is not
+# about the file comes back as a PdfLibraryError, like in read_range.
+def check_in_pool(content: bytes) -> int:
+    try:
+        return check_pdf(content)
+    except (pymupdf.mupdf.FzErrorBase, RuntimeError) as error:
+        raise library_error(error) from None
+
+
+# A PdfLibraryError with only the name of the error, never text from the file.
+def library_error(error: Exception) -> PdfLibraryError:
+    return PdfLibraryError(f"The PDF library failed: {type(error).__name__}.")
 
 
 # ---------- Runs in the worker ----------
@@ -174,7 +208,7 @@ def ranges_for(page_count: int) -> list[tuple[int, int]]:
 # a thread of the worker. A thread cannot be stopped: after a timeout it would go on
 # holding the worker's pdf_lock. A pool process is stopped when the job replaces the pool.
 async def read_pages(content: bytes, pool: ProcessPoolExecutor) -> list[str]:
-    tasks = start_in_pool(pool, [(check_pdf, (content,))])
+    tasks = start_in_pool(pool, [(check_in_pool, (content,))])
     page_count = (await finish_in_pool(tasks))[0]
 
     work = []

@@ -16,6 +16,35 @@ NOT_A_PDF = "The file is not a PDF."
 PASSWORD = "The PDF is password protected."
 DAMAGED = "The PDF is damaged and cannot be read."
 
+# The library errors that mean "the file itself is damaged": it cannot be opened, or
+# its content breaks the PDF rules. Trying again would not help, so they become a
+# ValueError(DAMAGED). Every other library error (out of memory, "try later", a stop,
+# a limit) is about the computer, not the file: it is raised as it is, so the
+# background job counts the try and runs again later (GitHub review R-16).
+FILE_ERRORS = (
+    pymupdf.FileDataError,
+    pymupdf.mupdf.FzErrorFormat,
+    pymupdf.mupdf.FzErrorSyntax,
+    pymupdf.mupdf.FzErrorUnsupported,
+)
+
+# Some library helpers raise a plain RuntimeError that starts with the MuPDF error
+# code, for example "code=7: Invalid number of pages". These codes are the same
+# three file errors: 6 unsupported, 7 format, 8 syntax (verifier, review round 5).
+FILE_ERROR_CODES = ("code=6:", "code=7:", "code=8:")
+
+
+# True when a library error is about the file itself (the file is damaged).
+def is_file_error(error: Exception) -> bool:
+    if isinstance(error, FILE_ERRORS):
+        return True
+    if type(error) is RuntimeError:
+        message = str(error)
+        for code in FILE_ERROR_CODES:
+            if message.startswith(code):
+                return True
+    return False
+
 
 # Remove characters that PostgreSQL cannot save.
 def clean_text(text: str) -> str:
@@ -54,8 +83,10 @@ def check_pdf(content: bytes) -> int:
             with pymupdf.open(stream=content, filetype="pdf") as pdf:
                 require_usable(pdf)
                 return pdf.page_count
-        except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase) as error:
-            raise ValueError(DAMAGED) from error
+        except Exception as error:
+            if is_file_error(error):
+                raise ValueError(DAMAGED) from error
+            raise
 
 
 # Return a list with the text of each page.
@@ -71,5 +102,7 @@ def extract_pages(content: bytes) -> list[str]:
                 for page in pdf:
                     pages.append(page_text(page))
                 return pages
-        except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase) as error:
-            raise ValueError(DAMAGED) from error
+        except Exception as error:
+            if is_file_error(error):
+                raise ValueError(DAMAGED) from error
+            raise

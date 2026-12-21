@@ -33,7 +33,7 @@ from jobs.documents import (
     sweep_documents,
 )
 from jobs.settings import JobSettings
-from pdf.parallel import PoolNotReady, new_pool, pool_processes, read_pages, stop_pool
+from pdf.parallel import PdfLibraryError, PoolNotReady, new_pool, pool_processes, read_pages, stop_pool
 from pdf.reader import DAMAGED
 from pdf.reader import extract_pages
 
@@ -506,8 +506,8 @@ def test_jobs_waiting_for_the_pool_do_not_time_out(shared_pool, monkeypatch):
 
 
 # A job whose turn does not come within 3 x JOB_TIMEOUT_SECONDS (other files keep
-# the pool busy) gives its try back and runs again later. It never reads meanwhile.
-def test_a_job_that_waits_too_long_for_its_turn_gives_its_try_back(shared_pool):
+# the pool busy) runs again later without using a try. It never reads meanwhile.
+def test_a_job_that_waits_too_long_for_its_turn_uses_no_try(shared_pool):
     case_id = new_case()
     document_id = new_document(case_id, make_pdf(2))
     read_calls = []
@@ -527,12 +527,58 @@ def test_a_job_that_waits_too_long_for_its_turn_gives_its_try_back(shared_pool):
         finally:
             shared_pool.reading_turn.release()
 
-    with pytest.raises(Retry):
+    # The file already used one try on an earlier run: that try must stay counted.
+    run_sql("UPDATE case_documents SET tries = 1 WHERE id = :id", {"id": document_id})
+
+    with pytest.raises(Retry) as retry:
         asyncio.run(run_while_another_job_reads())
+    assert retry.value.defer_score == 2000
     assert read_calls == []
     document = get_document(document_id)
-    assert document.tries == 0
+    assert document.tries == 1
     assert document.status == "processing"
+
+
+# A job stopped (worker restart) while it only waits for its reading turn has not read
+# the file, so its try is not counted. The try is counted once the turn comes (R-17).
+def test_a_job_stopped_while_waiting_for_its_turn_uses_no_try(shared_pool):
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(2))
+    ctx = pool_ctx(shared_pool)
+
+    async def stop_while_waiting():
+        # Another job holds the turn the whole time.
+        await shared_pool.reading_turn.acquire()
+        try:
+            job = asyncio.create_task(process_document(ctx, str(document_id)))
+            # Wait until the job is "processing" and waiting for its turn.
+            for _ in range(100):
+                if await asyncio.to_thread(status_of, document_id) == "processing":
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
+            assert not job.done()
+            job.cancel()
+            await job
+        finally:
+            shared_pool.reading_turn.release()
+
+    make_status_old(document_id)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(stop_while_waiting())
+    document = get_document(document_id)
+    assert document.status == "processing"
+    assert document.tries == 0
+    # The status write at the start still tells the sweep that a job is on it.
+    assert status_just_changed(document_id)
+
+    # The next run gets the turn, counts its try and reads the file.
+    assert run_job(pool_ctx(shared_pool), document_id) == "ready"
+    assert get_document(document_id).tries == 1
+
+
+def status_of(document_id: UUID) -> str:
+    return get_document(document_id).status
 
 
 # Job A reads the pool, then job B replaces it, then A sends its pages to the old,
@@ -772,6 +818,58 @@ def test_a_broken_page_fails_at_once_in_the_pool(shared_pool):
     document = get_document(document_id)
     assert document.error == DAMAGED
     assert document.tries == 1
+
+
+# A PDF library error about the computer, not the file (here "out of memory"), must not
+# fail a good file at once as damaged: it counts the try and runs again (GitHub review R-16).
+def test_a_system_error_of_the_pdf_library_is_retried(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    library_error_on_open(monkeypatch, pymupdf.mupdf.FzErrorSystem)
+    with pytest.raises(Retry) as retry:
+        run_job(thread_ctx(), document_id)
+    assert retry.value.defer_score == 2000
+    document = get_document(document_id)
+    assert document.status == "processing"
+    assert document.tries == 1
+    assert document.error is None
+
+
+# The same error from a pool process comes back as a PdfLibraryError: also a counted retry,
+# and on try 3 the fixed error, never the "damaged" message.
+def test_a_library_error_from_the_pool_is_retried_then_fails():
+    async def read_with_library_error(content, pool):
+        raise PdfLibraryError("The PDF library failed: FzErrorSystem.")
+
+    case_id = new_case()
+    document_id = new_document(case_id)
+    ctx = thread_ctx(reader=read_with_library_error)
+    for try_number in [1, 2]:
+        with pytest.raises(Retry) as retry:
+            run_job(ctx, document_id)
+        assert retry.value.defer_score == 2000
+        assert get_document(document_id).tries == try_number
+    assert run_job(ctx, document_id) == "failed"
+    assert get_document(document_id).error == FIXED_ERROR
+
+
+# A format error is about the file itself: it still fails at once with the damaged message.
+def test_a_format_error_of_the_pdf_library_fails_at_once(monkeypatch):
+    case_id = new_case()
+    document_id = new_document(case_id)
+    library_error_on_open(monkeypatch, pymupdf.mupdf.FzErrorFormat)
+    assert run_job(thread_ctx(), document_id) == "failed"
+    document = get_document(document_id)
+    assert document.error == DAMAGED
+    assert document.tries == 1
+
+
+# Make the PDF library raise this error class whenever a file is opened.
+def library_error_on_open(monkeypatch, error_class) -> None:
+    def broken_open(*arguments, **options):
+        raise error_class("made-up error from the test")
+
+    monkeypatch.setattr(pymupdf, "open", broken_open)
 
 
 # ---------- Delete during a job (R11) ----------

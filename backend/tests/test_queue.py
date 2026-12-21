@@ -420,6 +420,39 @@ def unchecked_url_with_unknown_option() -> str:
     return "redis://127.0.0.1:6379/0?foo=bar"
 
 
+# Options in REDIS_URL must not make the health check wait longer than 3 seconds:
+# the URL's own 60 second timeouts are replaced (GitHub review R-15).
+def test_the_health_check_waits_at_most_3_seconds_whatever_the_url_says(test_redis, monkeypatch):
+    url = os.environ["REDIS_URL"] + "?socket_timeout=60&socket_connect_timeout=60"
+    monkeypatch.setenv("REDIS_URL", url)
+    clients = []
+    real_health_check_client = queue_module.health_check_client
+
+    def recording_health_check_client(redis_url):
+        client = real_health_check_client(redis_url)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(queue_module, "health_check_client", recording_health_check_client)
+    assert queue_is_reachable() is True
+    assert len(clients) == 1
+    options = clients[0].connection_pool.connection_kwargs
+    assert options["socket_timeout"] == 3
+    assert options["socket_connect_timeout"] == 3
+    # The rest of the address is kept: the same database.
+    assert options["db"] == 3
+
+
+# A rediss:// address keeps its TLS connection after the timeouts are replaced.
+def test_the_health_check_client_keeps_tls_for_rediss():
+    client = queue_module.health_check_client("rediss://127.0.0.1:6379/3?socket_timeout=60")
+    try:
+        assert client.connection_pool.connection_class is redis.connection.SSLConnection
+        assert client.connection_pool.connection_kwargs["socket_timeout"] == 3
+    finally:
+        client.close()
+
+
 # Through the API: the upload still answers 202 and waits as "queued", and the
 # health check answers 200 with "queue": "unreachable", never a 500.
 @pytest.mark.parametrize("value", ["localhost:6379", "redis://127.0.0.1:6379/0?foo=bar"])

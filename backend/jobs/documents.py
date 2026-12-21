@@ -114,12 +114,18 @@ def run_write(step, document_id: UUID, *values):
     return result
 
 
-# Step 3: count the try and mark the document "processing". Returns the new tries.
+# Step 3: mark the document "processing". The try is not counted yet: the job may
+# still wait for its reading turn, and a stop while it waits must not use a try (R-17).
+def mark_processing(session: Session, document_id: UUID) -> None:
+    document = lock_document(session, document_id)
+    document.status = "processing"
+    document.status_changed_at = func.now()
+
+
+# Step 4 begins: count the try, once the job has its reading turn. Returns the new tries.
 def start_try(session: Session, document_id: UUID) -> int:
     document = lock_document(session, document_id)
     document.tries = document.tries + 1
-    document.status = "processing"
-    document.status_changed_at = func.now()
     return document.tries
 
 
@@ -349,7 +355,7 @@ async def retry_without_counting(document_id: UUID, defer_seconds: int = READ_RE
     raise Retry(defer=defer_seconds)
 
 
-# Steps 1 to 3. Returns the document and its new tries, or a final result.
+# Steps 1 to 3. Returns the document, or a final result.
 async def prepare(document_id: UUID, report: JobReport) -> tuple[DocumentToRead | None, str | None]:
     try:
         document = await asyncio.to_thread(load_document, document_id)
@@ -361,7 +367,7 @@ async def prepare(document_id: UUID, report: JobReport) -> tuple[DocumentToRead 
             return None, SKIPPED
         if document.tries >= MOST_TRIES:
             return None, await fail(document_id, FIXED_ERROR)
-        report.tries = await asyncio.to_thread(run_write, start_try, document_id)
+        await asyncio.to_thread(run_write, mark_processing, document_id)
     except DocumentGone:
         return None, GONE
     except SQLAlchemyError as error:
@@ -369,6 +375,19 @@ async def prepare(document_id: UUID, report: JobReport) -> tuple[DocumentToRead 
         logger.warning("Database error before reading document %s: %s", document_id, type(error).__name__)
         raise Retry(defer=DATABASE_RETRY_SECONDS) from error
     return document, None
+
+
+# Count this try, right before the read. Returns None, or "gone" when the document
+# was deleted. A database error raises Retry: no try was counted, so none is given back.
+async def count_try(document_id: UUID, report: JobReport) -> str | None:
+    try:
+        report.tries = await asyncio.to_thread(run_write, start_try, document_id)
+    except DocumentGone:
+        return GONE
+    except SQLAlchemyError as error:
+        logger.warning("Database error before reading document %s: %s", document_id, type(error).__name__)
+        raise Retry(defer=DATABASE_RETRY_SECONDS) from error
+    return None
 
 
 # The most time a job waits for its reading turn: as long as every other job
@@ -413,24 +432,36 @@ async def read_document(
     return page_texts, None
 
 
-# Step 4 in this job's turn. The turn also covers a pool replacement after a failed
-# read, so the next job never sends its pages to a pool that is about to be stopped.
+# Step 4 in this job's turn. The try is counted only once the turn has come, so a job
+# that is stopped or gives up while it waits never uses a try (R-17). The turn also
+# covers a pool replacement after a failed read, so the next job never sends its pages
+# to a pool that is about to be stopped.
 async def read_in_turn(
     ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
 ) -> tuple[list[str] | None, str | None]:
     shared = ctx.get("shared_pool")
     if shared is None:
         # No shared pool (tests that read in a thread): nothing to take turns on.
-        return await read_document(ctx, document_id, document, report)
+        return await count_try_and_read(ctx, document_id, document, report)
 
     has_turn = await wait_for_reading_turn(ctx, shared)
     if not has_turn:
-        # Other files kept the pool busy. Not this file's fault: give the try back.
-        return None, await retry_without_counting(document_id)
+        # Other files kept the pool busy. No try was counted: just run again later.
+        raise Retry(defer=READ_RETRY_SECONDS)
     try:
-        return await read_document(ctx, document_id, document, report)
+        return await count_try_and_read(ctx, document_id, document, report)
     finally:
         shared.reading_turn.release()
+
+
+# Count the try, then read (step 4).
+async def count_try_and_read(
+    ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
+) -> tuple[list[str] | None, str | None]:
+    final_result = await count_try(document_id, report)
+    if final_result is not None:
+        return None, final_result
+    return await read_document(ctx, document_id, document, report)
 
 
 # Steps 4 and 5. The save (step 5) runs after the turn, so other jobs can read meanwhile.
