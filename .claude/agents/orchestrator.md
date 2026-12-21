@@ -39,7 +39,7 @@ Nilesh is asked at two points only: to approve the spec, and to approve the merg
 
 ## 5. Finish
 
-1. Start `memory` with the list of problems found by the verifier, the judge and the GitHub review. Commit its change to the same branch.
+1. Start `memory` with the list of problems found by the verifier, the judge and the GitHub review. Commit its change to the same branch, push it and wait for green checks. A commit that changes only `mistakes.md` needs no new review.
 2. Report to Nilesh: what works, the judge's table, the review result, known gaps and the pull request link. Ask for the merge. Merge only after a clear yes for this pull request, and only if the checks are green on the newest commit.
 3. After the merge, set the spec's status to Merged as part of the next feature's branch.
 

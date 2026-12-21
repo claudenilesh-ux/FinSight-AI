@@ -8,7 +8,7 @@ Evals check the finished app from the outside, through the real API, with answer
 .venv/bin/python evals/run.py serve         # API on port 8100, for browser checks
 ```
 
-Run them from the project folder with the database started. They use their own database, `finsight_eval`, so your cases are not touched.
+Run them from the project folder with the database started. They use their own database, `finsight_eval`, so your cases are not touched. `serve` uses `finsight_serve`. Both are deleted and rebuilt at every start, so run only one eval run at a time.
 
 | Suite | Question it answers | Where the cases are |
 |---|---|---|

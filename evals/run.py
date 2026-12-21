@@ -7,7 +7,8 @@ See evals/README.md.
 
 # How to read this file: start at the bottom with main().
 #
-# The evals use their own database, finsight_eval. Your cases are never touched.
+# The evals use their own database, finsight_eval, and "serve" uses finsight_serve.
+# Both start empty every time. Your cases are never touched.
 
 import json
 import os
@@ -24,6 +25,7 @@ import httpx2
 import pymupdf
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, make_url, text
+from sqlalchemy.exc import OperationalError
 
 import end_to_end
 
@@ -36,18 +38,23 @@ SERVE_PORT = 8100
 # ---------- The database and the server ----------
 
 
-# Create the finsight_eval database if needed, and bring its tables up to date.
-def prepare_database() -> str:
+# Create an empty database with the newest tables. The old one is deleted first, because
+# Alembic does not notice when a migration was edited after it had already run.
+def prepare_database(name: str) -> str:
+    # Never delete anything but the two eval databases.
+    assert name in ("finsight_eval", "finsight_serve")
     load_dotenv(EVALS.parent / ".env")
     app_url = make_url(os.environ["DATABASE_URL"])
-    eval_url = app_url.set(database="finsight_eval")
+    eval_url = app_url.set(database=name)
 
-    # CREATE DATABASE cannot run inside a transaction, hence AUTOCOMMIT.
+    # Databases cannot be created or deleted inside a transaction, hence AUTOCOMMIT.
     engine = create_engine(app_url, isolation_level="AUTOCOMMIT")
     with engine.connect() as connection:
-        query = text("SELECT 1 FROM pg_database WHERE datname = 'finsight_eval'")
-        if connection.scalar(query) is None:
-            connection.execute(text("CREATE DATABASE finsight_eval"))
+        try:
+            connection.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+        except OperationalError as error:
+            raise SystemExit(f"{name} is in use. Stop the other eval run first.") from error
+        connection.execute(text(f"CREATE DATABASE {name}"))
 
     url = eval_url.render_as_string(hide_password=False)
     subprocess.run(
@@ -83,7 +90,7 @@ def start_server(database_url: str, port: int) -> subprocess.Popen:
 @contextmanager
 def running_api():
     port = find_free_port()
-    server = start_server(prepare_database(), port)
+    server = start_server(prepare_database("finsight_eval"), port)
     try:
         with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=30) as api:
             wait_until_ready(api, server)
@@ -233,7 +240,7 @@ def run_suites(names: list[str]) -> bool:
 
 # Keep the API running for browser checks. Stop it with Ctrl+C or kill.
 def serve() -> None:
-    os.environ["DATABASE_URL"] = prepare_database()
+    os.environ["DATABASE_URL"] = prepare_database("finsight_serve")
     print(f"API with the eval database: http://127.0.0.1:{SERVE_PORT}", flush=True)
     os.chdir(BACKEND)
     # Replace this program with the server, so that stopping it leaves nothing running.

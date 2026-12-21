@@ -54,6 +54,6 @@ Two things look at every pull request:
 1. **Checks** (`.github/workflows/checks.yml`): all tests, the build and the evals. No AI.
 2. **AI review.** Until a GitHub reviewer is connected, the orchestrator runs `/code-review` with `--comment` on the pull request, which posts the findings there. A connected reviewer replaces this step.
 
-Every new push needs a new review, because a review only covers the commit it looked at. After three rounds the orchestrator stops and asks.
+Every new push needs a new review, because a review only covers the commit it looked at. The one exception is the memory agent's commit, which changes only `mistakes.md` and needs green checks but no new review. After three rounds the orchestrator stops and asks.
 
 GitHub cannot block a merge on this private repository without a paid plan, so the merge rule depends on the agents and on Nilesh.
