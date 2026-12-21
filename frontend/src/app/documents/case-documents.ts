@@ -5,11 +5,13 @@ import { HttpErrorResponse, httpResource } from '@angular/common/http';
 import {
   afterRenderEffect,
   Component,
+  computed,
   ElementRef,
   inject,
   input,
   linkedSignal,
   signal,
+  viewChild,
   viewChildren,
 } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -33,7 +35,7 @@ export class CaseDocuments {
   readonly case = input.required<CreditCase>();
 
   // A linkedSignal is a signal that goes back to its start value when another one changes.
-  // These four start again whenever the user opens another case ("source"), so nothing
+  // These start again whenever the user opens another case ("source"), so nothing
   // from the old case stays on the screen. "computation" gives the start value.
 
   // The PDF whose text is shown at the bottom. undefined means none.
@@ -49,8 +51,25 @@ export class CaseDocuments {
   protected readonly error = linkedSignal({ source: this.case, computation: () => '' });
   protected readonly message = linkedSignal({ source: this.case, computation: () => '' });
 
-  // What is ready to upload: a file name, or how many files.
-  protected readonly chosen = signal('');
+  // The files the user picked, ready to upload. They belong to the open case only: when the
+  // user opens another case, this list is emptied, and so is the file picker itself (see
+  // the constructor). So a file chosen for one company can never be sent to another.
+  private readonly selected = linkedSignal<CreditCase, File[]>({
+    source: this.case,
+    computation: () => [],
+  });
+
+  // What is ready to upload, in words: a file name, or how many files.
+  protected readonly chosen = computed(() => {
+    const files = this.selected();
+    if (files.length === 0) {
+      return '';
+    }
+    if (files.length === 1) {
+      return files[0].name;
+    }
+    return `${files.length} files chosen`;
+  });
   // Progress while files are being sent, otherwise empty.
   protected readonly uploading = signal('');
 
@@ -69,10 +88,20 @@ export class CaseDocuments {
     return `/api/cases/${document.case_id}/documents/${document.id}/pages`;
   });
 
+  // The hidden file input. It holds the files the user picked.
+  private readonly picker = viewChild.required<ElementRef<HTMLInputElement>>('picker');
+
   // The page blocks that are on the screen now.
   private readonly articles = viewChildren<ElementRef<HTMLElement>>('article');
 
   constructor() {
+    // Runs after the screen is drawn, and again whenever the open case changes:
+    // forget the files that were picked for the previous case.
+    afterRenderEffect(() => {
+      this.case(); // Reading the case here makes this run again when it changes.
+      this.picker().nativeElement.value = '';
+    });
+
     // Runs after the screen is drawn: jump to the page the user asked for.
     afterRenderEffect(() => {
       const pageId = `page-${this.pageToShow()}`;
@@ -93,16 +122,9 @@ export class CaseDocuments {
     this.pageToShow.set(figure.page_number);
   }
 
-  // The user picked files: show the file name, or how many files.
+  // The user picked files: remember them for the open case.
   protected choose(fileList: FileList | null) {
-    const files = Array.from(fileList ?? []);
-    if (files.length === 0) {
-      this.chosen.set('');
-    } else if (files.length === 1) {
-      this.chosen.set(files[0].name);
-    } else {
-      this.chosen.set(`${files.length} files chosen`);
-    }
+    this.selected.set(Array.from(fileList ?? []));
   }
 
   // Runs when the user presses "Upload". It sends the files one after another.
@@ -110,7 +132,9 @@ export class CaseDocuments {
   protected async upload(picker: HTMLInputElement) {
     this.error.set('');
     this.message.set('');
-    const files = Array.from(picker.files ?? []);
+    // Only the files picked while this case was open. Never read them from the picker
+    // here: it could still hold a file picked for another case.
+    const files = this.selected();
     if (files.length === 0) {
       this.error.set('Choose a PDF file first.');
       return;
@@ -157,7 +181,7 @@ export class CaseDocuments {
   // After an upload: clear the file picker, show a message and refresh the list.
   private showUploaded(picker: HTMLInputElement, uploaded: CaseDocument[]) {
     picker.value = '';
-    this.chosen.set('');
+    this.selected.set([]);
     if (uploaded.length === 1) {
       this.message.set(`${uploaded[0].filename} uploaded.`);
     } else {

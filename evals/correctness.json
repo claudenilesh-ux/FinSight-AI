@@ -1,6 +1,7 @@
 [
   {
     "name": "healthy company, one PDF",
+    "case": {"company_name": "Dubai Star Trading LLC"},
     "upload": ["dubai-star-trading-2025.pdf"],
     "ratios": {
       "debt_service_coverage": "1.89",
@@ -16,6 +17,7 @@
   },
   {
     "name": "weaker company, three PDFs",
+    "case": {"company_name": "Al Noor Foods LLC"},
     "upload": ["1-balance-sheet.pdf", "2-profit-and-loss.pdf", "3-cash-flow.pdf"],
     "ratios": {
       "debt_service_coverage": "0.80",

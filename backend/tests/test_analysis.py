@@ -53,6 +53,13 @@ TWO_YEAR_PACK = (
 )
 
 
+# Most tests below need a clear period, or no ratio is calculated. This heading gives one.
+YEAR_2025 = "Year ended 31 December 2025\n"
+
+# The heading of a small test PDF: the case's company, the kind of statement and the year.
+STATEMENT = "Dubai Star Trading LLC\nStatement of profit or loss\nYear ended 31 December 2025\n"
+
+
 # AED 250,000 over 36 months at 8% a year: 7,834.09 a month, so 94,009.08 in the first year.
 NEW_LOAN = loan_payments(Decimal("250000"), "AED", 36, Decimal("8"))
 
@@ -185,13 +192,13 @@ def test_similar_labels_are_not_mixed_up():
 
 # Brackets mean a loss, so the margin is below zero.
 def test_loss_gives_a_negative_margin():
-    result = run("AED\nRevenue 300\nProfit for the year (100)")
+    result = run(YEAR_2025 + "AED\nRevenue 300\nProfit for the year (100)")
     assert result.ratios["net_profit_margin"].value == Decimal("-33.33")
 
 
 @pytest.mark.parametrize("equity", ["0", "(50)"])
 def test_dividing_by_zero_or_less_gives_no_ratio(equity):
-    text = f"AED\nShort-term loan 10\nLong-term loan 20\nTotal equity {equity}"
+    text = f"{YEAR_2025}AED\nShort-term loan 10\nLong-term loan 20\nTotal equity {equity}"
     ratio = run(text).ratios["debt_to_equity"]
     assert ratio.value is None
     assert "not above zero" in ratio.problem
@@ -203,7 +210,7 @@ def test_currencies_are_not_mixed():
 
 
 def test_balance_sheet_that_does_not_balance_gives_a_warning():
-    result = run("AED\nTotal assets 100\nTotal liabilities 60\nTotal equity 30")
+    result = run(YEAR_2025 + "AED\nTotal assets 100\nTotal liabilities 60\nTotal equity 30")
     assert "do not equal" in result.warnings[0]
 
 
@@ -229,14 +236,14 @@ def test_results_are_compared_with_the_sample_limits():
 )
 # 1,199 / 1,000 = 1.199. It is shown as 1.20, but it is still below the limit.
 def test_limit_uses_the_exact_value_and_not_the_rounded_one(assets, shown, needs_review):
-    text = f"AED\nTotal current assets {assets}\nTotal current liabilities 1,000"
+    text = f"{YEAR_2025}AED\nTotal current assets {assets}\nTotal current liabilities 1,000"
     ratio = run(text).ratios["current_ratio"]
     assert (str(ratio.value), ratio.needs_review) == (shown, needs_review)
 
 
 @pytest.mark.parametrize(("late", "needs_review"), [("100", False), ("101", True)])
 def test_overdue_share_exactly_at_the_limit_is_allowed(late, needs_review):
-    text = f"AED\nMore than 60 days past due {late}\nTrade receivables 1,000"
+    text = f"{YEAR_2025}AED\nMore than 60 days past due {late}\nTrade receivables 1,000"
     assert run(text).ratios["overdue_share"].needs_review is needs_review
 
 
@@ -316,7 +323,7 @@ def test_separate_files_give_the_same_ratios_as_one_file():
 
 def test_weaker_sample_step_by_step():
     """The values a person should see after each upload of the Al Noor Foods files."""
-    case_id = new_case()
+    case_id = new_case("Al Noor Foods LLC")
     expected = [
         [None, None, "1.10", None, "1.55", None],
         [None, None, "1.10", None, "1.55", "4.00"],
@@ -337,8 +344,8 @@ def test_weaker_sample_step_by_step():
 
 def test_files_that_disagree_are_named_and_no_amount_is_chosen():
     case_id = new_case()
-    upload(case_id, make_pdf("AED 2025\nRevenue 100\nNet profit 10"), "audited.pdf")
-    upload(case_id, make_pdf("AED 2025\nRevenue 200"), "draft.pdf")
+    upload(case_id, make_pdf(STATEMENT + "AED\nRevenue 100\nNet profit 10"), "audited.pdf")
+    upload(case_id, make_pdf(STATEMENT + "AED\nRevenue 200"), "draft.pdf")
     result = analysis_of(case_id)
     revenue = result["figures"][0]
     assert (revenue["status"], revenue["amount"]) == ("unclear", None)
@@ -348,9 +355,12 @@ def test_files_that_disagree_are_named_and_no_amount_is_chosen():
 
 def test_newer_file_replaces_older_figures_and_mixed_years_give_a_warning():
     case_id = new_case()
-    upload(case_id, make_pdf("AED 2024\nRevenue 100\nTotal equity 50"), "2024.pdf")
+    heading = "Dubai Star Trading LLC\nStatement of profit or loss\n"
+    older = heading + "Year ended 31 December 2024\nAED\nRevenue 100\nTotal equity 50"
+    upload(case_id, make_pdf(older), "2024.pdf")
     assert analysis_of(case_id)["warnings"] == []
-    upload(case_id, make_pdf("AED 2025\nRevenue 200"), "2025.pdf")
+    newer = heading + "Year ended 31 December 2025\nAED\nRevenue 200"
+    upload(case_id, make_pdf(newer), "2025.pdf")
     result = analysis_of(case_id)
     assert (result["figures"][0]["amount"], result["figures"][0]["year"]) == ("200", 2025)
     assert result["warnings"] == [

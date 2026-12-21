@@ -43,6 +43,36 @@ export interface DocumentPage {
   text: string;
 }
 
+// The financial period of a figure. Parts that could not be read are null.
+export interface Period {
+  /** 'point_in_time' is measured on one day (a balance sheet); 'period' adds up over time. */
+  measurement: 'point_in_time' | 'period';
+  frequency: 'annual' | 'half_year' | 'quarterly' | 'monthly' | null;
+  financial_year: number | null;
+  /** Dates as 'YYYY-MM-DD'. */
+  start: string | null;
+  end: string | null;
+}
+
+// What the API checked about one uploaded document before using its figures.
+export interface DocumentCheck {
+  document_id: string;
+  filename: string;
+  document_type:
+    | 'financial_statement'
+    | 'balance_sheet'
+    | 'debt_schedule'
+    | 'receivables_ageing'
+    | 'credit_policy'
+    | 'analyst_notes'
+    | 'unknown';
+  company_found: string | null;
+  ownership: 'verified' | 'mismatch' | 'unverified';
+  use_for_calculations: boolean;
+  use_for_questions: 'yes' | 'no' | 'pending';
+  problem: string | null;
+}
+
 // One number found in the PDFs, and where it was found.
 export interface Figure {
   name: string;
@@ -50,6 +80,7 @@ export interface Figure {
   amount: string | null;
   currency: string | null;
   year: number | null;
+  period: Period | null;
   document_id: string | null;
   filename: string | null;
   page_number: number | null;
@@ -73,6 +104,7 @@ export interface Ratio {
 
 // The full result for one case.
 export interface Analysis {
+  documents: DocumentCheck[];
   figures: Figure[];
   ratios: Ratio[];
   warnings: string[];

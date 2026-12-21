@@ -27,7 +27,7 @@ const DOCUMENT: CaseDocument = {
 };
 const LIST = '/api/cases/case-1/documents';
 const ANALYSIS = '/api/cases/case-1/analysis';
-const NOTHING = { figures: [], ratios: [], warnings: [] };
+const NOTHING = { documents: [], figures: [], ratios: [], warnings: [] };
 
 describe('CaseDocuments', () => {
   let fixture: ComponentFixture<CaseDocuments>;
@@ -60,12 +60,24 @@ describe('CaseDocuments', () => {
     await render();
   }
 
-  // Pretend that the user picked these files and pressed Upload.
-  function choose(...files: File[]) {
+  // Pretend that the user picked these files.
+  function pick(...files: File[]) {
     const picker = page.querySelector<HTMLInputElement>('#pdf')!;
     Object.defineProperty(picker, 'files', { value: files, configurable: true });
+    picker.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  }
+
+  // Pretend that the user pressed Upload.
+  function submit() {
     page.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     fixture.detectChanges();
+  }
+
+  // Pretend that the user picked these files and pressed Upload.
+  function choose(...files: File[]) {
+    pick(...files);
+    submit();
   }
 
   it('shows the text of each page and flags pages without text', async () => {
@@ -121,6 +133,7 @@ describe('CaseDocuments', () => {
       amount: '90000',
       currency: 'AED',
       year: 2025,
+      period: null,
       document_id: 'doc-2',
       filename: 'cash.pdf',
       page_number: 2,
@@ -183,5 +196,30 @@ describe('CaseDocuments', () => {
     await render();
     http.expectNone({ method: 'POST', url: LIST });
     expect(page.querySelector('[role=alert]')!.textContent).toContain('larger than 10 MB');
+  });
+
+  // Found in a review: a PDF picked for Company A was sent to Company B.
+  it('forgets the picked file when another case is opened', async () => {
+    await reply(LIST, []);
+    pick(new File(['%PDF-'], 'company-a.pdf'));
+    expect(page.querySelector('label[for=pdf]')!.textContent).toContain('company-a.pdf');
+
+    const spy = vi.fn();
+    const picker = page.querySelector<HTMLInputElement>('#pdf')!;
+    Object.defineProperty(picker, 'value', { set: spy, get: () => '', configurable: true });
+
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2', company_name: 'Company B' });
+    fixture.detectChanges();
+    await reply('/api/cases/case-2/documents', []);
+
+    // The native file picker and the file name on the screen are both cleared.
+    expect(spy).toHaveBeenCalledWith('');
+    expect(page.querySelector('label[for=pdf]')!.textContent).toContain('Choose PDFs');
+
+    // Pressing Upload now sends nothing to Company B.
+    submit();
+    http.expectNone({ method: 'POST', url: '/api/cases/case-2/documents' });
+    http.expectNone({ method: 'POST', url: LIST });
+    expect(page.querySelector('[role=alert]')!.textContent).toContain('Choose a PDF file first.');
   });
 });
