@@ -34,6 +34,34 @@
     </nav>
   } @else if (listState() === 'loading') {
     <p>Loading cases…</p>
+  } @else if (offset() > 0) {
+    <!-- An empty page after the first one: "Newer" goes back. -->
+    <p>No more cases</p>
+  }
+
+  <!-- Paging: 20 cases at a time. Both buttons wait while a page loads. -->
+  @if (cases().length || offset() > 0) {
+    <div class="pager">
+      @if (listState() === 'ready' && cases().length) {
+        <p>Cases {{ offset() + 1 }} to {{ offset() + cases().length }}</p>
+      }
+      <div class="pager-buttons">
+        <button
+          type="button"
+          [disabled]="offset() === 0 || listState() === 'loading'"
+          (click)="showNewer()"
+        >
+          Newer
+        </button>
+        <button
+          type="button"
+          [disabled]="!hasOlder() || listState() === 'loading'"
+          (click)="showOlder()"
+        >
+          Older
+        </button>
+      </div>
+    </div>
   }
   <p class="fine-print">Practice project. Use fictional companies only.</p>
 </aside>

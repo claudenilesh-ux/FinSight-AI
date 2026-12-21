@@ -1,19 +1,56 @@
 # Connects to the PostgreSQL database.
 
+import logging
 import os
 from collections.abc import Iterator
 from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import Depends
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
+
+logger = logging.getLogger(__name__)
 
 # Read settings, such as the database password, from the .env file.
 load_dotenv()
 
 # pool_pre_ping replaces connections that died, for example when the container restarted.
-engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+# connect_timeout=3 gives up after 3 seconds when the database does not answer at all,
+# so a health check never hangs.
+engine = create_engine(
+    os.environ["DATABASE_URL"],
+    pool_pre_ping=True,
+    connect_args={"connect_timeout": 3},
+)
+
+
+# A small, separate engine only for the health check.
+# NullPool keeps no connections: every check opens a fresh one, so connect_timeout=3
+# always applies. A pooled connection could hang for minutes, or wait 30 seconds for a
+# free place in a full pool.
+# statement_timeout=3000 (milliseconds) stops a query that is stuck for 3 seconds.
+health_engine = create_engine(
+    os.environ["DATABASE_URL"],
+    poolclass=NullPool,
+    connect_args={"connect_timeout": 3, "options": "-c statement_timeout=3000"},
+)
+
+
+# Used by the health check: can we really talk to the database?
+# engine_to_check is only changed by tests, to point at a database that is not there.
+def database_is_reachable(engine_to_check: Engine = health_engine) -> bool:
+    try:
+        with engine_to_check.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError as error:
+        # The error text can hold the host and user name, so it stays in the server log
+        # and never goes into the answer. SQLAlchemy hides the password in it.
+        logger.warning("Database is not reachable: %s", error)
+        return False
+    return True
 
 
 # A session is one conversation with the database.

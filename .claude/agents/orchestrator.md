@@ -28,6 +28,8 @@ Nilesh is asked at two points only: to approve the spec, and to approve the merg
 
 ## 3. Check
 
+Small features (size S or M, no AI code, no new table) take the quick path in `docs/workflow.md`: one verifier that also runs the evals, no separate judge, then one GitHub review.
+
 1. Start a fresh `verifier` on the finished work. Log its result (see Rounds). Send each problem back to the worker who owns the file, then verify again.
 2. When the verifier passes, start a fresh `judge`. Give it the spec path only, not your opinion or the workers' reports. Log its result.
 3. A FAIL from the judge goes back to step 1.

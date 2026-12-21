@@ -1,10 +1,10 @@
-# The endpoints for PDFs: upload one, list them, and get the text of each page.
+# The endpoints for PDFs: upload one, list them, get the text of each page, delete one.
 
 import hashlib
 from pathlib import PurePath
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, UploadFile, status
+from fastapi import APIRouter, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -127,3 +127,16 @@ def list_documents(case_id: UUID, session: DbSession) -> list[DocumentRow]:
 def list_pages(case_id: UUID, document_id: UUID, session: DbSession) -> list[PageRow]:
     document = find_document(session, case_id, document_id)
     return document.pages
+
+
+# Delete one document and its pages. 204 means "done, nothing to send back".
+# The analysis is worked out on every request, so it stops using the file at once.
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Response:
+    # Check the case first, then the document, so the error says what is missing.
+    require_case(session, case_id)
+    document = find_document(session, case_id, document_id)
+    # The pages go too: see cascade on DocumentRow.pages.
+    session.delete(document)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

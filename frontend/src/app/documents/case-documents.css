@@ -61,6 +61,31 @@ ul {
   border-color: var(--accent);
 }
 
+/* The "Delete" link under a document, and the "Yes / No" question that replaces it. */
+.delete {
+  justify-self: start;
+  margin: 0.125rem 0.75rem 0.25rem;
+  font-size: 0.875rem;
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+.confirm button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.875rem;
+}
+
+li {
+  display: grid;
+}
+
 /* The area where files can be dropped. */
 .drop {
   position: relative;

@@ -1,6 +1,6 @@
 # 01: Loop safeguards for the agents
 
-- **Status:** Approved (2026-12-21)
+- **Status:** Merged (https://github.com/claudenilesh-ux/FinSight-AI/pull/2)
 - **Roadmap item:** Development workflow (not a product phase). Prepares Phase 7
 - **Branch:** `feat/01-loop-safeguards`
 

@@ -14,6 +14,14 @@ Every figure links to its source file and page. When two files disagree, the app
 
 ![Table of figures with amounts, years and source links. Revenue shows a message that two PDFs contain different amounts.](docs/screenshots/figures-and-sources.png)
 
+A wrong file, such as another company's statement, can be deleted from a case after an in-page Yes / No. The results are worked out again without it:
+
+![Al Noor Foods case with four documents. The Dubai Star cash flow is flagged as another company's file and its row asks "Delete this file? Yes / No".](docs/screenshots/delete-document.png)
+
+The case list shows 20 cases at a time with Newer and Older buttons:
+
+![Sidebar of the case list ending with "Cases 1 to 20" and the buttons Newer (disabled) and Older.](docs/screenshots/case-list-paging.png)
+
 ## Project folders
 
 | Folder                  | Contents                                             |

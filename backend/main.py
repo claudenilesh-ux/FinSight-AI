@@ -18,8 +18,11 @@
 #   6. pdf/figures.py               how we find the figures in that text
 #   7. calculations/ratios.py       how we turn the figures into results
 
-from fastapi import FastAPI
+from fastapi import FastAPI, status
+from fastapi.responses import JSONResponse
 
+# Imported by name, so tests can replace main.database_is_reachable.
+from database.connection import database_is_reachable
 from routes.cases import router as cases_router
 from routes.documents import router as documents_router
 
@@ -33,10 +36,16 @@ app.include_router(cases_router)
 app.include_router(documents_router)
 
 
-# A quick way to check that the API is running.
+# Checks that the API is running and can reach the database.
+# A monitor reads the status code: 200 means working, 503 means "not available".
 @app.get("/health")
-def health_check():
-    return {"status": "ok", "service": "finsight-ai"}
+def health_check() -> JSONResponse:
+    if database_is_reachable():
+        body = {"status": "ok", "service": "finsight-ai", "database": "ok"}
+        return JSONResponse(body, status_code=status.HTTP_200_OK)
+    # The reason is in the server log, not here: it can name the host or the user.
+    body = {"status": "error", "service": "finsight-ai", "database": "unreachable"}
+    return JSONResponse(body, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 # Shows which version of the API is running.

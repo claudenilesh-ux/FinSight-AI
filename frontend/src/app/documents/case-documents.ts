@@ -73,6 +73,19 @@ export class CaseDocuments {
   // Progress while files are being sent, otherwise empty.
   protected readonly uploading = signal('');
 
+  // The document whose row asks "Delete this file? Yes / No". Only one row asks at a time.
+  protected readonly confirming = linkedSignal<CreditCase, string | undefined>({
+    source: this.case,
+    computation: () => undefined,
+  });
+  // True while a delete is running for the open case.
+  protected readonly deleting = linkedSignal({ source: this.case, computation: () => false });
+  // The element to focus once the screen is drawn: an element id, or null for none.
+  private readonly focusAfterRender = linkedSignal<CreditCase, string | null>({
+    source: this.case,
+    computation: () => null,
+  });
+
   // httpResource gets data from the API. When a signal inside it changes, such as the open
   // case, it asks again by itself.
   // The list of PDFs in this case.
@@ -94,6 +107,9 @@ export class CaseDocuments {
   // The page blocks that are on the screen now.
   private readonly articles = viewChildren<ElementRef<HTMLElement>>('article');
 
+  // This component's own element, to find the buttons and heading inside it.
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
   constructor() {
     // Runs after the screen is drawn, and again whenever the open case changes:
     // forget the files that were picked for the previous case.
@@ -113,6 +129,84 @@ export class CaseDocuments {
       article.nativeElement.focus();
       this.pageToShow.set(null);
     });
+
+    // Runs after the screen is drawn: move the focus after a delete question or answer.
+    afterRenderEffect(() => {
+      const id = this.focusAfterRender();
+      if (id === null) {
+        return;
+      }
+      const element = this.host.nativeElement.querySelector<HTMLElement>(`[id="${id}"]`);
+      if (element === null) {
+        return;
+      }
+      element.focus();
+      this.focusAfterRender.set(null);
+    });
+  }
+
+  // The id of a document's Delete button, so the focus can go back to it.
+  protected deleteButtonId(document: CaseDocument) {
+    return `delete-${document.id}`;
+  }
+
+  // The user pressed "Delete": ask "Yes / No" in this row, and in no other row.
+  protected askDelete(document: CaseDocument) {
+    this.error.set('');
+    this.message.set('');
+    this.confirming.set(document.id);
+    // Start on "No", the safe answer.
+    this.focusAfterRender.set('delete-no');
+  }
+
+  // The user pressed "No": nothing is deleted, and the focus goes back to the Delete button.
+  protected cancelDelete(document: CaseDocument) {
+    this.confirming.set(undefined);
+    this.focusAfterRender.set(this.deleteButtonId(document));
+  }
+
+  // The user pressed "Yes": delete the file, then load the list and the results again.
+  protected async confirmDelete(document: CaseDocument) {
+    // The buttons are disabled while a delete or an upload runs. This is a second guard.
+    if (this.deleting() || this.uploading()) {
+      return;
+    }
+    // Clear the old error and message, for example after a failed try, before trying again.
+    this.error.set('');
+    this.message.set('');
+    // Remember the case now, because the user may open another one while we wait.
+    const caseId = this.case().id;
+    this.deleting.set(true);
+    let failed = false;
+    try {
+      await firstValueFrom(this.api.deleteDocument(caseId, document.id));
+    } catch (error) {
+      // 404: the file was already deleted, for example in another tab. That is what the
+      // user wanted, so we only load the list again.
+      if ((error as HttpErrorResponse).status !== 404) {
+        failed = true;
+      }
+    }
+
+    // If the user opened another case in the meantime, show nothing about the old one.
+    if (this.case().id !== caseId) {
+      return;
+    }
+    this.deleting.set(false);
+    if (failed) {
+      // Keep the row and its question, so the user can press "Yes" again.
+      this.error.set('Could not delete the file. Please try again.');
+      return;
+    }
+    this.confirming.set(undefined);
+    // The text of a deleted file must not stay on the screen.
+    if (this.openedDocument()?.id === document.id) {
+      this.openedDocument.set(undefined);
+    }
+    // A new list also makes the results load again (see case-analysis.ts).
+    this.message.set(`${document.filename} deleted.`);
+    this.documents.reload();
+    this.focusAfterRender.set('documents');
   }
 
   // The user clicked a figure's source: open that PDF at the right page.
@@ -135,6 +229,10 @@ export class CaseDocuments {
     // Only the files picked while this case was open. Never read them from the picker
     // here: it could still hold a file picked for another case.
     const files = this.selected();
+    // The button is disabled while a delete runs. This is a second guard.
+    if (this.deleting()) {
+      return;
+    }
     if (files.length === 0) {
       this.error.set('Choose a PDF file first.');
       return;

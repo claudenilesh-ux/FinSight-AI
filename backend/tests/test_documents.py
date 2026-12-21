@@ -1,13 +1,17 @@
-# Tests for uploading PDFs and reading their text.
+# Tests for uploading PDFs, reading their text and deleting them.
 
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 import pdf.reader
+from database.connection import engine
+from database.tables import DocumentRow, PageRow
 from main import app
 from routes.documents import MAX_FILE_BYTES, MAX_REQUEST_BYTES
 
@@ -140,3 +144,148 @@ def test_unknown_case_is_404():
 # A dangerous file name is cut down to its last part, so it cannot point to other folders.
 def test_filename_is_only_a_label(case_id):
     assert upload(case_id, SAMPLE, "../../etc/passwd.pdf").json()["filename"] == "passwd.pdf"
+
+
+# ---- Deleting a document ----
+
+# The balance sheet of Al Noor and the cash flow of another company (Dubai Star).
+AL_NOOR_BALANCE_SHEET = (SAMPLES / "1-balance-sheet.pdf").read_bytes()
+DUBAI_STAR_CASH_FLOW = (SAMPLES / "dubai-star-cash-flow-2025.pdf").read_bytes()
+DUBAI_STAR_BALANCE_SHEET = (SAMPLES / "dubai-star-balance-sheet-2025.pdf").read_bytes()
+
+
+def delete(case_id, document_id):
+    return client.delete(f"/cases/{case_id}/documents/{document_id}")
+
+
+# Count the saved pages of one document, straight from the table.
+def count_pages(document_id) -> int:
+    with Session(engine) as session:
+        query = select(func.count()).where(PageRow.document_id == UUID(str(document_id)))
+        return session.scalar(query)
+
+
+# Count the saved documents of one case, straight from the table.
+def count_documents(case_id) -> int:
+    with Session(engine) as session:
+        query = select(func.count()).where(DocumentRow.case_id == UUID(str(case_id)))
+        return session.scalar(query)
+
+
+# Find one figure or ratio in the analysis by its name.
+def find_by_name(items: list[dict], name: str) -> dict:
+    for item in items:
+        if item["name"] == name:
+            return item
+    raise AssertionError(f"{name} not found")
+
+
+# R4: the document and its pages are gone; the other document is untouched.
+def test_delete_removes_the_document_and_its_pages_only(case_id):
+    kept = upload(case_id, SAMPLE).json()
+    removed = upload(case_id, make_pdf("Page one", "Page two")).json()
+    assert count_pages(removed["id"]) == 2
+
+    response = delete(case_id, removed["id"])
+    assert response.status_code == 204
+    assert response.content == b""
+
+    assert count_pages(removed["id"]) == 0
+    assert count_pages(kept["id"]) == 3
+    assert client.get(f"/cases/{case_id}/documents").json() == [kept]
+
+
+# R5 (1): an unknown case is checked first, even with a real document id.
+def test_delete_with_unknown_case_is_404_and_deletes_nothing(case_id):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    response = delete(uuid4(), document_id)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Case not found"
+    assert count_documents(case_id) == 1
+
+
+# R5 (2): an unknown document in a real case.
+def test_delete_with_unknown_document_is_404_and_deletes_nothing(case_id):
+    upload(case_id, SAMPLE)
+    response = delete(case_id, uuid4())
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Document not found"
+    assert count_documents(case_id) == 1
+
+
+# R5 (3): a document of another case looks exactly like one that does not exist.
+def test_document_of_another_case_cannot_be_deleted(case_id):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    response = delete(new_case(), document_id)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Document not found"
+    assert count_documents(case_id) == 1
+    assert count_pages(document_id) == 3
+
+
+# Deleting twice: the second time the document is already gone.
+def test_delete_twice_is_404_the_second_time(case_id):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert delete(case_id, document_id).status_code == 204
+    second = delete(case_id, document_id)
+    assert second.status_code == 404
+    assert second.json()["detail"] == "Document not found"
+
+
+# Text that is not an id gives 422, as for the other endpoints.
+def test_delete_with_malformed_ids_is_422(case_id):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert delete("not-a-uuid", document_id).status_code == 422
+    assert delete(case_id, "not-a-uuid").status_code == 422
+    assert count_documents(case_id) == 1
+
+
+# R7: after a delete the same file can be uploaded again.
+def test_same_file_can_be_uploaded_again_after_delete(case_id):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert delete(case_id, document_id).status_code == 204
+    assert upload(case_id, SAMPLE).status_code == 201
+
+
+# R6: deleting another company's file removes its document check and its warning.
+def test_analysis_forgets_a_deleted_document():
+    case_id = new_case("Al Noor Foods LLC")
+    upload(case_id, AL_NOOR_BALANCE_SHEET, "balance-sheet.pdf")
+    wrong = upload(case_id, DUBAI_STAR_CASH_FLOW, "cash-flow.pdf").json()["id"]
+    before = client.get(f"/cases/{case_id}/analysis").json()
+    assert len(before["warnings"]) == 1
+    assert len(before["documents"]) == 2
+
+    assert delete(case_id, wrong).status_code == 204
+    after = client.get(f"/cases/{case_id}/analysis").json()
+    assert after["warnings"] == []
+    assert len(after["documents"]) == 1
+    assert after["documents"][0]["document_id"] != wrong
+    # 880,000 / 800,000, worked out by hand from samples/make_sample.py.
+    assert find_by_name(after["ratios"], "current_ratio")["value"] == "1.10"
+
+
+# R6: when the source of a figure is deleted, another document with that figure is used.
+def test_second_document_becomes_the_source_of_a_figure(case_id):
+    trading = upload(case_id, SAMPLE).json()["id"]
+    balance = upload(case_id, DUBAI_STAR_BALANCE_SHEET, "balance.pdf").json()["id"]
+    analysis = client.get(f"/cases/{case_id}/analysis").json()
+    assert find_by_name(analysis["figures"], "total_current_assets")["document_id"] == trading
+
+    assert delete(case_id, trading).status_code == 204
+    analysis = client.get(f"/cases/{case_id}/analysis").json()
+    figure = find_by_name(analysis["figures"], "total_current_assets")
+    assert figure["document_id"] == balance
+    assert figure["page_number"] == 1
+    for figure in analysis["figures"]:
+        assert figure["document_id"] != trading
+
+
+# Deleting the last document leaves the case like a new one: no checks, no figures found.
+def test_delete_last_document_empties_the_analysis(case_id):
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    assert delete(case_id, document_id).status_code == 204
+    analysis = client.get(f"/cases/{case_id}/analysis").json()
+    assert analysis["documents"] == []
+    assert find_by_name(analysis["ratios"], "current_ratio")["value"] is None
+    assert find_by_name(analysis["figures"], "total_current_assets")["status"] == "missing"
