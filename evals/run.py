@@ -120,6 +120,10 @@ def make_pdf(page_text: str) -> bytes:
         page = pdf.new_page()
         if page_text != "":
             page.insert_text((60, 60), page_text)
+        # The simple built-in font cannot draw every character, and long text does not fit.
+        # Read the page back, so that a case never tests something else than it says.
+        if page.get_text().split() != page_text.split():
+            raise ValueError(f"This text does not fit in the made-up PDF: {page_text!r}")
         return pdf.tobytes()
 
 
