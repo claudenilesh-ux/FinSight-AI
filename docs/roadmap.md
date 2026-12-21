@@ -1,0 +1,90 @@
+# FinSight AI roadmap: next scope
+
+Each phase lists its goal, what to build, the AI engineering concepts it teaches, and how we know it is done. Work through phases in order, one item at a time. Record progress only in `docs/finsight-ai-progress.md`, and add an interview round in `interview/` at the end of each phase. Rules are in `CLAUDE.md`; design is in `docs/architecture.md`.
+
+Free by default: mock provider, then Ollama local models. Anything paid or in the cloud needs Nilesh's approval first.
+
+## Phase 1: Foundations (done)
+FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, deterministic figures and ratios with sources and limits, Angular app, 64 API and 17 web tests. See the tracker.
+
+## Phase 2: Finish the foundations
+- Include the requested loan in debt service coverage.
+- Authentication (local users, hashed passwords, JWT), case ownership, role checks (analyst, reviewer).
+- Audit log for views, uploads, runs and approvals.
+- `/health` checks the database; document delete; case list paging.
+- **Concepts:** API security, data ownership, auditability.
+- **Done when:** a user cannot see another user's case (test), every action is in the audit log.
+
+## Phase 3: Read more kinds of documents
+- OCR for scanned pages (Tesseract or OCRmyPDF).
+- Table extraction; label synonyms so other wording is understood.
+- Limits configurable per lender or industry, stored in the database.
+- **Concepts:** document AI, multimodal input, data quality.
+- **Done when:** a scanned sample gives the same ratios as the text sample.
+
+## Phase 4: LLM gateway and first AI feature
+- `backend/ai/gateway.py` with `mock` and `ollama` providers, timeouts, retries, structured output with Pydantic, call logging (tokens, latency, prompt version).
+- Prompt registry in `backend/ai/prompts/`.
+- First feature: plain-language explanation of each ratio. Numbers are filled in from the engine; a **number check** rejects any figure the model invents.
+- **Concepts:** prompt engineering, structured output, provider abstraction, local models, hallucination control.
+- **Done when:** tests pass with the mock provider; with Ollama, the number check passes on both sample companies.
+
+## Phase 5: Background jobs and parallel processing
+- Redis and an `arq` worker in `compose.yaml`; upload returns at once and processing runs as a job with status shown in the UI.
+- Pages processed in parallel in a process pool; embeddings in batches with bounded concurrency; job timeouts and retries.
+- **Concepts:** async I/O, concurrency vs parallelism, queues, idempotent jobs, back-pressure.
+- **Done when:** a 50-page upload finishes faster than one-by-one (measured), and a worker restart does not lose a job.
+
+## Phase 6: RAG with citations
+- Chunking with page and section, local embeddings, pgvector, PostgreSQL full-text search, hybrid merge (RRF), local reranker.
+- `POST /cases/{id}/ask`: answers with numbered citations or abstains; streamed to the UI (SSE); ratio questions routed to the engine.
+- Golden question set and retrieval evals: Precision@K, Recall@K, MRR, citation accuracy, abstention.
+- **Concepts:** embeddings, vector search, hybrid search, reranking, grounding, query routing, streaming, retrieval evals.
+- **Done when:** eval scores recorded; hybrid beats vector-only on the golden set (or the reason is written down); a question with no answer abstains.
+
+## Phase 7: Tool-calling agent and memo
+- One agent with tools `get_figures`, `get_ratios`, `search_documents`, `get_page`, `draft_memo_section`.
+- Step limit, timeout, token budget; trace of every step stored and shown.
+- Draft credit memo; human approves, edits or rejects; only approved memos are saved as final.
+- **Concepts:** function calling, tool schemas, agent loops, bounded autonomy, human in the loop.
+- **Done when:** memo numbers all match the engine, every sentence is cited, and the agent stops within its limits on every sample.
+
+## Phase 8: Multi-agent orchestration
+- LangGraph graph: supervisor, three statement analysts **in parallel**, risk analyst, writer, critic loop, human approval.
+- Shared typed state; PostgreSQL checkpointer so runs resume after a restart.
+- Agent run page: graph progress, per-agent trace, tokens, time.
+- Compare single agent vs multi-agent on quality, time and cost; write the result down.
+- **Concepts:** supervisor pattern, fan-out/fan-in, shared state, checkpoints, critic/reflection loop, least-privilege tools.
+- **Done when:** the three analysts run concurrently (trace timestamps prove it), a killed run resumes, and the critic catches a planted wrong number.
+
+## Phase 9: Evals and LLM-as-judge
+- Rubric for memo quality; judge prompt; Nilesh labels a small gold set (30–50 items).
+- Judge vs human agreement; tests for position, length and self-preference bias.
+- Eval runner stored in `eval_runs`; GitHub Actions gate fails when scores drop.
+- **Concepts:** offline evals, calibration, regression testing for AI.
+- **Done when:** agreement measured and recorded; CI blocks a deliberately worse prompt.
+
+## Phase 10: Guardrails and red-teaming
+- PDFs with hidden instructions, cross-case leakage attempts, PII extraction, jailbreaks.
+- Input labelling, tool allow-lists, output checks (schema, numbers, citations, PII, no credit decision).
+- Attack suite with severity scores, run in CI and after every fix.
+- **Concepts:** prompt injection, data exfiltration, defence in depth, AI security testing.
+- **Done when:** every attack in the suite is blocked or flagged, with results recorded.
+
+## Phase 11: LLMOps
+- Circuit breaker and failover between providers (mock and Ollama models; a paid one only with approval).
+- Exact and semantic caching; per-case token budgets; queue non-urgent calls during an outage.
+- OpenTelemetry tracing; Prometheus metrics; Grafana board for latency, errors, tokens, cost, cache hits, failovers.
+- **Concepts:** reliability engineering for LLMs, cost control, observability.
+- **Done when:** stopping one provider fails over with no user error, and the board shows it.
+
+## Phase 12: MCP server and delivery
+- MCP server exposing read-only case tools (list cases, get ratios, search documents).
+- Dockerfiles for API, worker and web; one compose file for all; GitHub Actions for tests, evals and red-team; deployment notes.
+- **Concepts:** Model Context Protocol, containerisation, CI/CD.
+- **Done when:** `docker compose up` runs the whole app from a clean clone and CI is green.
+
+## Phase 13: Optional extensions
+- Knowledge-graph RAG (company → statement → line item → ratio), benchmarked against plain RAG.
+- Comparison with a paid model (only with approval): quality vs cost vs speed.
+- Fine-tuning / distillation: separate side project, not part of FinSight.
