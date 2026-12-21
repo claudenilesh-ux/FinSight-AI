@@ -6,9 +6,9 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** Debt service coverage also includes the requested loan (roadmap Phase 2, first item)
-- **Next step:** login and case ownership (roadmap Phase 2)
-- **Still open from Phase 1:** authentication and data ownership design
+- **Position:** Phase 2 finished: health check with database, document delete, case list paging (spec 02)
+- **Next step:** roadmap Phase 3 (scanned PDFs) or Phase 4 (first AI feature)
+- **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
 ## Module status
@@ -213,6 +213,23 @@ Found in Nilesh's review (2026-12-21). Bug fixes, so no spec.
 | Results screen shows a "Documents checked" table and each figure's period | Verified | Web test |
 | Test totals | Verified | 131 API tests, 27 web tests, evals 25 of 25 |
 
+## Health check, document delete, case list paging
+
+Spec `specs/02-health-delete-paging.md`. Built with the agent workflow: two workers, verifier, judge.
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| `GET /health` runs `SELECT 1`: 200 with `"database": "ok"`, or 503 with `"database": "unreachable"` and no error details | Verified | API tests; live API with the database on a closed port answered 503 in 0.03 s, and the password was not in the answer or the log |
+| Database connections give up after 3 seconds (`connect_timeout=3`) | Verified | Test reads the setting from the real engine. A real 3-second hang could not be reproduced in the build container |
+| `DELETE /cases/{case_id}/documents/{document_id}` removes the file and its pages (204); unknown case, unknown document or another case's document gives 404 and deletes nothing | Verified | API tests read the tables; evals |
+| Results are worked out again after a delete; the same file can be uploaded again | Verified | Eval: Al Noor with Dubai Star's cash flow has 1 warning, after deleting the cash flow 0 warnings and current ratio still 1.10; re-upload gives 201 |
+| A figure moves to another document when its source is deleted | Verified | Eval: total current assets moves to the Dubai Star balance sheet, page 1 |
+| `GET /cases?offset=` (0 to 100,000) for paging | Verified | API tests, eval compared with the full list |
+| Web: Delete with an in-page Yes / No, buttons disabled while busy, focus kept, text panel closed for a deleted file | Verified | Web tests; browser check by the verifier and the judge |
+| Web: case list 20 at a time with Newer / Older and "Cases X to Y" | Verified | Web tests; browser with 22 cases |
+| Light and dark themes at 375 px with the new buttons | Verified | Browser: no page overflow |
+| Test totals | Verified | 157 API tests, 45 web tests, evals 30 of 30 |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -278,3 +295,6 @@ Found in Nilesh's review (2026-12-21). Bug fixes, so no spec.
 - `/health` only shows that the API process is up. It does not check the database.
 - There is no authentication, so anyone who can reach the API can read any case. It must stay local until that is added.
 - Currencies are limited to AED and USD.
+- Offset paging can show a case twice or skip one when cases are added while paging (keyset paging would fix it).
+- A document delete cannot be undone and is not logged anywhere, because there is no audit log.
+- While "Newer" or "Older" loads, the button is disabled, so keyboard focus can be lost until the page arrives.

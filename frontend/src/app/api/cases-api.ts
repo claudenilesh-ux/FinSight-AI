@@ -116,9 +116,10 @@ export class CasesApi {
   private readonly http = inject(HttpClient);
 
   // The dev server forwards /api to FastAPI (see proxy.conf.json), so no CORS setup is needed.
-  // Get all cases.
-  list() {
-    return this.http.get<CreditCase[]>('/api/cases');
+  // Get one page of cases, newest first. "offset" is how many cases to skip,
+  // "limit" is how many to send at most.
+  list(limit: number, offset: number) {
+    return this.http.get<CreditCase[]>(`/api/cases?limit=${limit}&offset=${offset}`);
   }
 
   // Save a new case.
@@ -131,5 +132,10 @@ export class CasesApi {
     const body = new FormData();
     body.append('file', file);
     return this.http.post<CaseDocument>(`/api/cases/${caseId}/documents`, body);
+  }
+
+  // Delete one PDF from a case. The API answers 204 with no body.
+  deleteDocument(caseId: string, documentId: string) {
+    return this.http.delete<void>(`/api/cases/${caseId}/documents/${documentId}`);
   }
 }

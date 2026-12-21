@@ -102,3 +102,111 @@ def story_documents_of_two_companies_are_not_mixed(api):
         assert ratios[name]["value"] is None
         assert ratios[name]["needs_review"] is None
     assert len(analysis["warnings"]) == 1
+
+
+# ---- Spec 02: health check, document delete, case list paging ----
+
+
+def find_by_name(items: list[dict], name: str) -> dict:
+    for item in items:
+        if item["name"] == name:
+            return item
+    raise AssertionError(f"{name} not found")
+
+
+def delete_document(api, case_id: str, document_id: str):
+    return api.delete(f"/cases/{case_id}/documents/{document_id}")
+
+
+def story_health_checks_the_database(api):
+    """The health check says the database is reachable."""
+    response = api.get("/health")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "ok", "service": "finsight-ai", "database": "ok"}
+
+
+def story_analyst_deletes_a_wrong_document(api):
+    """Deleting another company's file removes its warning; deleting all files empties the results."""
+    case_id = create_case(api, "Al Noor Foods LLC")
+    balance_sheet = upload_sample(api, case_id, "1-balance-sheet.pdf").json()["id"]
+    cash_flow = upload_sample(api, case_id, "dubai-star-cash-flow-2025.pdf").json()["id"]
+
+    before = get_analysis(api, case_id)
+    assert len(before["warnings"]) == 1
+    # 880,000 / 800,000 worked out by hand from samples/make_sample.py.
+    assert find_by_name(before["ratios"], "current_ratio")["value"] == "1.10"
+
+    # Delete the other company's cash flow.
+    deleted = delete_document(api, case_id, cash_flow)
+    assert deleted.status_code == 204, deleted.text
+    assert deleted.content == b""
+    after = get_analysis(api, case_id)
+    assert after["warnings"] == []
+    assert len(after["documents"]) == 1
+    assert find_by_name(after["ratios"], "current_ratio")["value"] == "1.10"
+
+    # Delete the balance sheet too: nothing is left to calculate with.
+    assert delete_document(api, case_id, balance_sheet).status_code == 204
+    empty = get_analysis(api, case_id)
+    assert find_by_name(empty["ratios"], "current_ratio")["value"] is None
+    assert api.get(f"/cases/{case_id}/documents").json() == []
+    again = delete_document(api, case_id, balance_sheet)
+    assert again.status_code == 404
+    assert again.json()["detail"] == "Document not found"
+
+    # The same file can be uploaded again after it was deleted.
+    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 201
+    restored = get_analysis(api, case_id)
+    assert find_by_name(restored["ratios"], "current_ratio")["value"] == "1.10"
+
+
+def story_a_second_document_takes_over_a_figure(api):
+    """When the document a figure came from is deleted, another document with that figure is used."""
+    case_id = create_case(api)
+    trading = upload_sample(api, case_id, "dubai-star-trading-2025.pdf").json()["id"]
+    balance = upload_sample(api, case_id, "dubai-star-balance-sheet-2025.pdf").json()["id"]
+    first = find_by_name(get_analysis(api, case_id)["figures"], "total_current_assets")
+    assert first["document_id"] == trading
+
+    assert delete_document(api, case_id, trading).status_code == 204
+    second = find_by_name(get_analysis(api, case_id)["figures"], "total_current_assets")
+    assert second["document_id"] == balance
+    assert second["page_number"] == 1
+
+
+def story_documents_cannot_be_deleted_through_another_case(api):
+    """A document of one case cannot be deleted through another case's address."""
+    owner_case = create_case(api)
+    other_case = create_case(api)
+    document_id = upload_sample(api, owner_case, "dubai-star-trading-2025.pdf").json()["id"]
+
+    response = delete_document(api, other_case, document_id)
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Document not found"
+    assert len(api.get(f"/cases/{owner_case}/documents").json()) == 1
+
+
+def story_case_list_pages(api):
+    """The case list can be read page by page, newest first."""
+    case_a = create_case(api, "Paging A LLC")
+    case_b = create_case(api, "Paging B LLC")
+    case_c = create_case(api, "Paging C LLC")
+
+    # Other stories share this database, so compare with the full list.
+    full_list = []
+    for case in api.get("/cases?limit=100").json():
+        full_list.append(case["id"])
+    start = full_list.index(case_c)
+    assert full_list[start : start + 3] == [case_c, case_b, case_a]
+
+    for offset in (start, start + 2):
+        page = api.get(f"/cases?limit=2&offset={offset}")
+        assert page.status_code == 200, page.text
+        page_ids = []
+        for case in page.json():
+            page_ids.append(case["id"])
+        assert page_ids == full_list[offset : offset + 2]
+
+    assert api.get("/cases?offset=100000").json() == []
+    assert api.get("/cases?offset=-1").status_code == 422
+    assert api.get("/cases?offset=100001").status_code == 422

@@ -37,15 +37,24 @@ def create_case(new_case: CaseCreate, session: DbSession) -> CaseRow:
     return case
 
 
-# Return the saved cases, newest first. ge and le are the smallest and largest limit
+# Return the saved cases, newest first. ge and le are the smallest and largest value
 # the client may ask for ("greater or equal" and "less or equal").
+# offset skips that many cases, so the web app can show one page at a time.
 @router.get("/cases", response_model=list[Case])
 def list_cases(
-    session: DbSession, limit: int = Query(default=50, ge=1, le=100)
+    session: DbSession,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100_000),
 ) -> list[CaseRow]:
     """The newest cases first, never more than 100 at a time."""
-    # Build the query first. desc() means newest first.
-    query = select(CaseRow).order_by(CaseRow.created_at.desc(), CaseRow.id).limit(limit)
+    # Build the query first. desc() means newest first. The id breaks ties, so the
+    # order is always the same and no case is skipped between pages.
+    query = (
+        select(CaseRow)
+        .order_by(CaseRow.created_at.desc(), CaseRow.id)
+        .offset(offset)
+        .limit(limit)
+    )
     # Then run it. scalars() gives us CaseRow objects.
     return list(session.scalars(query))
 

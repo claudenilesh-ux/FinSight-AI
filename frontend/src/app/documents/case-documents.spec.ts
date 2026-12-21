@@ -222,4 +222,195 @@ describe('CaseDocuments', () => {
     http.expectNone({ method: 'POST', url: LIST });
     expect(page.querySelector('[role=alert]')!.textContent).toContain('Choose a PDF file first.');
   });
+
+  // --- Deleting a document ---
+
+  const CASH: CaseDocument = { ...DOCUMENT, id: 'doc-2', filename: 'cash.pdf' };
+
+  // Find a button by its visible text, such as 'Yes'.
+  function button(text: string) {
+    const buttons = Array.from(page.querySelectorAll<HTMLButtonElement>('button'));
+    return buttons.find((item) => item.textContent!.trim() === text);
+  }
+
+  // The Delete buttons of all rows, in order.
+  function deleteButtons() {
+    return Array.from(page.querySelectorAll<HTMLButtonElement>('button.delete'));
+  }
+
+  // Show two documents, then press Delete on the first one and "Yes".
+  async function deleteFirstOfTwo() {
+    await reply(LIST, [DOCUMENT, CASH]);
+    await reply(ANALYSIS, NOTHING);
+    deleteButtons()[0].click();
+    fixture.detectChanges();
+    button('Yes')!.click();
+    fixture.detectChanges();
+    return http.expectOne({ method: 'DELETE', url: `${LIST}/doc-1` });
+  }
+
+  it('asks "Yes / No" in the row, and "No" deletes nothing', async () => {
+    document.body.append(page); // Only attached elements can take focus.
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+
+    deleteButtons()[0].click();
+    fixture.detectChanges();
+    await render();
+    expect(page.querySelector('li')!.textContent).toContain('Delete this file?');
+    expect(document.activeElement).toBe(button('No'));
+
+    button('No')!.click();
+    fixture.detectChanges();
+    await render();
+    http.expectNone({ method: 'DELETE', url: `${LIST}/doc-1` });
+    expect(page.querySelector('li')!.textContent).not.toContain('Delete this file?');
+    // The focus goes back to the row's Delete button.
+    expect(document.activeElement).toBe(deleteButtons()[0]);
+    page.remove();
+  });
+
+  it('asks in one row at a time', async () => {
+    await reply(LIST, [DOCUMENT, CASH]);
+    await reply(ANALYSIS, NOTHING);
+    deleteButtons()[0].click();
+    fixture.detectChanges();
+    // The second row still has its Delete button. Pressing it moves the question there.
+    deleteButtons()[0].click();
+    fixture.detectChanges();
+    const rows = page.querySelectorAll('li');
+    expect(rows[0].textContent).not.toContain('Delete this file?');
+    expect(rows[1].textContent).toContain('Delete this file?');
+    expect(page.querySelectorAll('.confirm').length).toBe(1);
+  });
+
+  it('forgets the question when another case is opened', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    deleteButtons()[0].click();
+    fixture.detectChanges();
+
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2' });
+    fixture.detectChanges();
+    await reply('/api/cases/case-2/documents', [{ ...DOCUMENT, case_id: 'case-2' }]);
+    await reply('/api/cases/case-2/analysis', NOTHING);
+    expect(page.querySelector('.confirm')).toBeNull();
+  });
+
+  it('deletes after "Yes", then loads the list and the results again', async () => {
+    document.body.append(page);
+    // Open the text of the file that will be deleted.
+    await reply(LIST, [DOCUMENT, CASH]);
+    await reply(ANALYSIS, NOTHING);
+    page.querySelector<HTMLButtonElement>('li button.document')!.click();
+    fixture.detectChanges();
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue' }]);
+    expect(page.querySelector('#source')).not.toBeNull();
+
+    deleteButtons()[0].click();
+    fixture.detectChanges();
+    button('Yes')!.click();
+    fixture.detectChanges();
+    const request = http.expectOne({ method: 'DELETE', url: `${LIST}/doc-1` });
+
+    // While the delete runs, every Delete, Yes and No button and the upload are disabled.
+    expect(button('Yes')!.disabled).toBe(true);
+    expect(button('No')!.disabled).toBe(true);
+    expect(deleteButtons()[0].disabled).toBe(true);
+    expect(button('Upload')!.disabled).toBe(true);
+
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await render();
+    await reply(LIST, [CASH]);
+    await reply(ANALYSIS, NOTHING);
+    expect(page.querySelectorAll('li').length).toBe(1);
+    // The text of the deleted file is gone, and the focus is on the Documents heading.
+    expect(page.querySelector('#source')).toBeNull();
+    expect(document.activeElement!.id).toBe('documents');
+    expect(page.querySelector('[role=status]')!.textContent).toBe('statement.pdf deleted.');
+    expect(button('Upload')!.disabled).toBe(false);
+    page.remove();
+  });
+
+  it('keeps the row and shows an error when the delete fails', async () => {
+    const request = await deleteFirstOfTwo();
+    request.flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    expect(page.querySelector('[role=alert]')!.textContent).toBe(
+      'Could not delete the file. Please try again.',
+    );
+    expect(page.querySelectorAll('li').length).toBe(2);
+    // The list is not loaded again, and the buttons work again.
+    http.expectNone({ method: 'GET', url: LIST });
+    expect(button('Yes')!.disabled).toBe(false);
+  });
+
+  it('keeps the picked file during a delete, and upload() sends nothing until it ends', async () => {
+    pick(new File(['%PDF-'], 'more.pdf'));
+    const request = await deleteFirstOfTwo();
+    // The picked file is still shown while the delete runs.
+    expect(page.querySelector('label[for=pdf]')!.textContent).toContain('more.pdf');
+    // Submitting the form skips the disabled button, so only the guard in upload() stops it.
+    submit();
+    http.expectNone({ method: 'POST', url: LIST });
+
+    request.flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    expect(page.querySelector('label[for=pdf]')!.textContent).toContain('more.pdf');
+  });
+
+  it('reloads the list without an error when the file was already deleted (404)', async () => {
+    const request = await deleteFirstOfTwo();
+    request.flush({ detail: 'Document not found' }, { status: 404, statusText: 'Not Found' });
+    await render();
+    await reply(LIST, [CASH]);
+    await reply(ANALYSIS, NOTHING);
+    expect(page.querySelector('[role=alert]')!.textContent).toBe('');
+    expect(page.querySelectorAll('li').length).toBe(1);
+  });
+
+  it('shows nothing on the new case when the delete ends after switching case', async () => {
+    const request = await deleteFirstOfTwo();
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2' });
+    fixture.detectChanges();
+    await reply('/api/cases/case-2/documents', []);
+
+    request.flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    expect(page.querySelector('[role=alert]')!.textContent).toBe('');
+    expect(page.querySelector('[role=status]')!.textContent).toBe('');
+    // The old case's list is not asked for again.
+    http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('shows nothing on the new case when a delete succeeds after switching case', async () => {
+    const request = await deleteFirstOfTwo();
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2' });
+    fixture.detectChanges();
+    await reply('/api/cases/case-2/documents', []);
+
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await render();
+    expect(page.querySelector('[role=status]')!.textContent).toBe('');
+    http.expectNone({ method: 'GET', url: LIST });
+    http.expectNone({ method: 'GET', url: '/api/cases/case-2/documents' });
+  });
+
+  it('disables every Delete button during an upload', async () => {
+    await reply(LIST, [DOCUMENT, CASH]);
+    await reply(ANALYSIS, NOTHING);
+    choose(new File(['%PDF-'], 'more.pdf'));
+    expect(deleteButtons().length).toBe(2);
+    for (const item of deleteButtons()) {
+      expect(item.disabled).toBe(true);
+    }
+    http.expectOne({ method: 'POST', url: LIST }).flush({ ...DOCUMENT, id: 'doc-3' });
+    await render();
+    await reply(LIST, [DOCUMENT, CASH]);
+    await reply(ANALYSIS, NOTHING);
+    await reply(`${LIST}/doc-3/pages`, []);
+    for (const item of deleteButtons()) {
+      expect(item.disabled).toBe(false);
+    }
+  });
 });

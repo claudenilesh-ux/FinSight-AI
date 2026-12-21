@@ -5,8 +5,12 @@ import { DatePipe, DecimalPipe, TitleCasePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Subscription } from 'rxjs';
 import { CaseDocuments } from './documents/case-documents';
 import { CaseCreate, CasesApi, CreditCase } from './api/cases-api';
+
+// How many cases the list shows at a time.
+const PAGE_SIZE = 20;
 
 @Component({
   imports: [CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule, TitleCasePipe],
@@ -22,6 +26,12 @@ export class App {
   // When we change it with set(), Angular updates the screen by itself.
   protected readonly cases = signal<CreditCase[]>([]);
   protected readonly listState = signal<'loading' | 'ready' | 'failed'>('loading');
+  // How many newer cases come before the shown page. 0 is the first page.
+  protected readonly offset = signal(0);
+  // True when there is at least one case after the shown page.
+  protected readonly hasOlder = signal(false);
+  // The request for the list that is still running, if any.
+  private listRequest: Subscription | undefined;
   protected readonly selected = signal<CreditCase | undefined>(undefined);
   protected readonly saving = signal(false);
   protected readonly saveError = signal('');
@@ -62,21 +72,47 @@ export class App {
     this.loadCases();
   }
 
-  // Get the cases from the API and show them.
+  // Get one page of cases from the API and show it. "Try again" also calls this,
+  // so it loads the same page again.
   // subscribe() waits for the answer: next runs if it worked, error runs if it failed.
   protected loadCases() {
     this.listState.set('loading');
-    this.api.list().subscribe({
+    // Only the newest request counts: stop waiting for an older one that is still running.
+    this.listRequest?.unsubscribe();
+    // Ask for one case more than we show. If it comes back, there is an older page.
+    this.listRequest = this.api.list(PAGE_SIZE + 1, this.offset()).subscribe({
       next: (cases) => {
-        this.cases.set(cases);
+        this.hasOlder.set(cases.length > PAGE_SIZE);
+        this.cases.set(cases.slice(0, PAGE_SIZE));
         this.listState.set('ready');
         // Open the newest case, so the first screen shows results and not an empty page.
         if (this.selected() === undefined) {
           this.selected.set(cases[0]);
         }
       },
-      error: () => this.listState.set('failed'),
+      error: () => {
+        // We do not know what comes next, so "Older" must not skip ahead.
+        this.hasOlder.set(false);
+        this.listState.set('failed');
+      },
     });
+  }
+
+  // "Older": show the next page of cases.
+  protected showOlder() {
+    this.offset.set(this.offset() + PAGE_SIZE);
+    this.loadCases();
+  }
+
+  // "Newer": go back one page, but never before the first one.
+  protected showNewer() {
+    const offset = this.offset() - PAGE_SIZE;
+    if (offset < 0) {
+      this.offset.set(0);
+    } else {
+      this.offset.set(offset);
+    }
+    this.loadCases();
   }
 
   // Should we show an error under this field? Only after typing in it, or pressing "Create case".
@@ -119,7 +155,9 @@ export class App {
         this.savedMessage.set(`Case created for ${created.company_name}.`);
         this.dialog().nativeElement.close();
         this.selected.set(created);
-        // Reload instead of adding the row here, so the list always matches the database.
+        // Go back to the first page, where the new case is. Reload instead of adding the
+        // row here, so the list always matches the database.
+        this.offset.set(0);
         this.loadCases();
       },
       error: (error: HttpErrorResponse) => {

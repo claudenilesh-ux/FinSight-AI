@@ -82,7 +82,10 @@ class DocumentRow(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     # document.pages gives all the pages of this document, in order.
-    pages: Mapped[list["PageRow"]] = relationship(order_by="PageRow.page_number")
+    # cascade: when a document is deleted, its pages are deleted with it.
+    pages: Mapped[list["PageRow"]] = relationship(
+        order_by="PageRow.page_number", cascade="all, delete-orphan"
+    )
 
 
 class PageRow(Base):

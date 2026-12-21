@@ -2,6 +2,7 @@
 # Run all tests from the backend folder with: python -m pytest
 # An "assert" line fails the test if what follows it is not true.
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -33,11 +34,11 @@ def count_cases() -> int:
         return session.scalar(select(func.count()).select_from(CaseRow))
 
 
-# The health check answers OK.
+# The health check answers OK. More health tests are in test_health.py.
 def test_health():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "finsight-ai"}
+    assert response.json() == {"status": "ok", "service": "finsight-ai", "database": "ok"}
 
 
 # 405 means the address exists but not for this kind of request. 404 means not found.
@@ -121,6 +122,75 @@ def test_list_cases_newest_first_and_limited():
 # The limit must be from 1 to 100.
 def test_list_limit_is_bounded(limit):
     assert client.get(f"/cases?limit={limit}").status_code == 422
+
+
+# Create cases with these names, oldest first, and return them newest first.
+def create_cases(*names: str) -> list[str]:
+    for name in names:
+        client.post("/cases", json=VALID_CASE | {"company_name": name})
+    return list(reversed(names))
+
+
+# Get the company names of one page of the case list.
+def names_on_page(address: str) -> list[str]:
+    names = []
+    for case in client.get(address).json():
+        names.append(case["company_name"])
+    return names
+
+
+# offset skips that many cases, in the same newest-first order.
+def test_offset_skips_cases_in_the_same_order():
+    newest_first = create_cases("A LLC", "B LLC", "C LLC", "D LLC", "E LLC")
+    assert names_on_page("/cases?limit=2") == newest_first[0:2]
+    assert names_on_page("/cases?limit=2&offset=2") == newest_first[2:4]
+    assert names_on_page("/cases?limit=2&offset=4") == newest_first[4:5]
+
+
+# Without offset the list starts at the newest case, as before.
+def test_offset_defaults_to_zero():
+    newest_first = create_cases("A LLC", "B LLC")
+    assert names_on_page("/cases") == newest_first
+    assert names_on_page("/cases?offset=0") == newest_first
+
+
+# Cases created in the same moment are still in a fixed order (by id), so pages never
+# overlap. Here all cases get the same created_at on purpose.
+def test_offset_pages_do_not_overlap_when_times_are_equal():
+    same_time = datetime(2026, 1, 1, tzinfo=UTC)
+    with Session(engine) as session:
+        for number in range(6):
+            case = CaseRow(
+                company_name=f"Same time {number}",
+                requested_amount=1,
+                currency="AED",
+                created_at=same_time,
+            )
+            session.add(case)
+        session.commit()
+    all_names = names_on_page("/cases")
+    pages = []
+    for offset in (0, 2, 4):
+        pages.extend(names_on_page(f"/cases?limit=2&offset={offset}"))
+    assert pages == all_names
+    assert len(set(pages)) == 6
+
+
+# An offset past the last case gives an empty list, not an error.
+def test_offset_past_the_end_is_an_empty_list():
+    create_cases("A LLC")
+    response = client.get("/cases?offset=1")
+    assert response.status_code == 200
+    assert response.json() == []
+    assert client.get("/cases?offset=100000").json() == []
+
+
+@pytest.mark.parametrize("offset", ["-1", "100001", "abc", "1.5"])
+# The offset must be a whole number from 0 to 100,000.
+def test_list_offset_is_bounded(offset):
+    response = client.get(f"/cases?offset={offset}")
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "offset"]
 
 
 # An unknown id gives 404. Text that is not an id gives 422.

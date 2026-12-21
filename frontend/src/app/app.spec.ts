@@ -20,6 +20,19 @@ const SAVED: CreditCase = {
 };
 
 const DOCUMENTS = `/api/cases/${SAVED.id}/documents`;
+// The list asks for 21 cases to know if there is an older page, and shows 20.
+const FIRST_PAGE = '/api/cases?limit=21&offset=0';
+const SECOND_PAGE = '/api/cases?limit=21&offset=20';
+
+// Made-up cases named 'Company 1', 'Company 2' and so on, newest first.
+function makeCases(count: number, firstNumber = 1) {
+  const cases: CreditCase[] = [];
+  for (let i = 0; i < count; i++) {
+    const number = firstNumber + i;
+    cases.push({ ...SAVED, id: `case-${number}`, company_name: `Company ${number}` });
+  }
+  return cases;
+}
 
 describe('App', () => {
   let fixture: ComponentFixture<App>;
@@ -55,7 +68,7 @@ describe('App', () => {
       input.value = value;
       input.dispatchEvent(new Event('input'));
     }
-    page.querySelector('form')!.dispatchEvent(new Event('submit'));
+    page.querySelector('dialog form')!.dispatchEvent(new Event('submit'));
     await fixture.whenStable();
   }
 
@@ -66,7 +79,7 @@ describe('App', () => {
   }
 
   it('shows the cases from the API and opens the newest one', async () => {
-    http.expectOne('/api/cases').flush([SAVED, { ...SAVED, id: 'older', company_name: 'Older' }]);
+    http.expectOne(FIRST_PAGE).flush([SAVED, { ...SAVED, id: 'older', company_name: 'Older' }]);
     await render();
     const cases = page.querySelectorAll('nav li');
     expect(cases.length).toBe(2);
@@ -78,14 +91,14 @@ describe('App', () => {
   });
 
   it('opens an older case that has no loan terms', async () => {
-    http.expectOne('/api/cases').flush([{ ...SAVED, loan_months: null, interest_rate: null }]);
+    http.expectOne(FIRST_PAGE).flush([{ ...SAVED, loan_months: null, interest_rate: null }]);
     await render();
     expect(page.querySelector('dl')!.textContent).not.toContain('Loan terms');
     http.expectOne(DOCUMENTS).flush([]);
   });
 
   it('sends the amount as an exact string, then opens the new case', async () => {
-    http.expectOne('/api/cases').flush([]);
+    http.expectOne(FIRST_PAGE).flush([]);
     await fillAndSubmit('Dubai Star Trading LLC', '250000.50');
 
     const post = http.expectOne({ method: 'POST', url: '/api/cases' });
@@ -97,7 +110,7 @@ describe('App', () => {
       interest_rate: '8',
     });
     post.flush(SAVED);
-    http.expectOne({ method: 'GET', url: '/api/cases' }).flush([SAVED]);
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
     await render();
     expect(page.querySelectorAll('nav li').length).toBe(1);
     expect(page.querySelector('h1')!.textContent).toBe('Dubai Star Trading LLC');
@@ -105,7 +118,7 @@ describe('App', () => {
   });
 
   it.each(['0', '-5', '10.555', '250,000', 'abc'])('does not send amount %s', async (amount) => {
-    http.expectOne('/api/cases').flush([]);
+    http.expectOne(FIRST_PAGE).flush([]);
     await fillAndSubmit('Dubai Star Trading LLC', amount);
     http.expectNone({ method: 'POST', url: '/api/cases' });
     expect(page.querySelector('#amount-error')!.textContent).toContain('above zero');
@@ -119,7 +132,7 @@ describe('App', () => {
     ['36', '100.01', '#rate-error'],
     ['36', '8.125', '#rate-error'],
   ])('does not send %s months at %s%', async (months, rate, error) => {
-    http.expectOne('/api/cases').flush([]);
+    http.expectOne(FIRST_PAGE).flush([]);
     await fillAndSubmit('Dubai Star Trading LLC', '100', months, rate);
     http.expectNone({ method: 'POST', url: '/api/cases' });
     expect(page.querySelector(error)!.textContent).toContain('Enter a');
@@ -129,14 +142,14 @@ describe('App', () => {
     ['1', '0'],
     ['360', '100'],
   ])('accepts %s months at %s%', async (months, rate) => {
-    http.expectOne('/api/cases').flush([]);
+    http.expectOne(FIRST_PAGE).flush([]);
     await fillAndSubmit('Dubai Star Trading LLC', '100', months, rate);
     const { body } = http.expectOne({ method: 'POST', url: '/api/cases' }).request;
     expect([body.loan_months, body.interest_rate]).toEqual([Number(months), rate]);
   });
 
   it('sends the chosen currency, and only shows errors after typing or submitting', async () => {
-    http.expectOne('/api/cases').flush([]);
+    http.expectOne(FIRST_PAGE).flush([]);
     page.querySelector('#company')!.dispatchEvent(new Event('blur'));
     await fixture.whenStable();
     expect(page.querySelector('#company-error')!.textContent!.trim()).toBe('');
@@ -149,7 +162,7 @@ describe('App', () => {
   });
 
   it('keeps the typed values when saving fails', async () => {
-    http.expectOne('/api/cases').flush([]);
+    http.expectOne(FIRST_PAGE).flush([]);
     await fillAndSubmit('Dubai Star Trading LLC', '100');
     http
       .expectOne({ method: 'POST', url: '/api/cases' })
@@ -157,5 +170,140 @@ describe('App', () => {
     await fixture.whenStable();
     expect(page.querySelector('form [role=alert]')!.textContent).toContain('was not saved');
     expect(page.querySelector<HTMLInputElement>('#company')!.value).toBe('Dubai Star Trading LLC');
+  });
+
+  // --- Paging through the case list ---
+
+  // Find a button by its visible text, such as 'Older'.
+  function button(text: string) {
+    const buttons = Array.from(page.querySelectorAll<HTMLButtonElement>('button'));
+    return buttons.find((item) => item.textContent!.trim() === text)!;
+  }
+
+  // Click a button and update the screen.
+  function click(text: string) {
+    button(text).click();
+    fixture.detectChanges();
+  }
+
+  it('shows 20 cases and an "Older" page when 21 came back', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    expect(page.querySelectorAll('nav li').length).toBe(20);
+    expect(page.querySelector('.pager')!.textContent).toContain('Cases 1 to 20');
+    expect(button('Newer').disabled).toBe(true);
+    expect(button('Older').disabled).toBe(false);
+
+    click('Older');
+    // Both buttons wait while the page loads, so a double click skips only one page.
+    expect(button('Newer').disabled).toBe(true);
+    expect(button('Older').disabled).toBe(true);
+    http.expectOne(SECOND_PAGE).flush(makeCases(1, 21));
+    await render();
+    expect(page.querySelectorAll('nav li').length).toBe(1);
+    expect(page.querySelector('.pager')!.textContent).toContain('Cases 21 to 21');
+    expect(button('Newer').disabled).toBe(false);
+    expect(button('Older').disabled).toBe(true);
+
+    click('Newer');
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    expect(page.querySelector('.pager')!.textContent).toContain('Cases 1 to 20');
+  });
+
+  it('has no older page when exactly 20 came back', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(20));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    expect(page.querySelectorAll('nav li').length).toBe(20);
+    expect(button('Older').disabled).toBe(true);
+    expect(button('Newer').disabled).toBe(true);
+  });
+
+  it('keeps the open case when it is not on the shown page', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Older');
+    http.expectOne(SECOND_PAGE).flush(makeCases(1, 21));
+    await render();
+    // Company 1 is still open, and no row on page 2 is marked as the open case.
+    expect(page.querySelector('h1')!.textContent).toBe('Company 1');
+    expect(page.querySelector('[aria-current=true]')).toBeNull();
+  });
+
+  it('says "No more cases" on an empty later page, with "Newer" enabled', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Older');
+    http.expectOne(SECOND_PAGE).flush([]);
+    await render();
+    expect(page.querySelector('.rail')!.textContent).toContain('No more cases');
+    expect(page.querySelector('main')!.textContent).not.toContain('No cases yet');
+    expect(button('Newer').disabled).toBe(false);
+    expect(button('Older').disabled).toBe(true);
+  });
+
+  it('says "No cases yet" on an empty first page', async () => {
+    http.expectOne(FIRST_PAGE).flush([]);
+    await render();
+    expect(page.querySelector('main')!.textContent).toContain('No cases yet');
+    expect(page.querySelector('.rail')!.textContent).not.toContain('No more cases');
+    expect(page.querySelector('.pager')).toBeNull();
+  });
+
+  it('"Try again" loads the same page again', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Older');
+    http.expectOne(SECOND_PAGE).flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    expect(page.querySelector('.rail [role=alert]')!.textContent).toContain('could not be loaded');
+    // After a failed load we do not know what comes next, so "Older" cannot skip ahead.
+    expect(button('Older').disabled).toBe(true);
+    expect(button('Newer').disabled).toBe(false);
+
+    click('Try again');
+    http.expectOne(SECOND_PAGE).flush(makeCases(1, 21));
+    await render();
+    expect(page.querySelector('.pager')!.textContent).toContain('Cases 21 to 21');
+  });
+
+  it('stops waiting for an older page when a case is created meanwhile', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Older');
+    const older = http.expectOne(SECOND_PAGE);
+
+    await fillAndSubmit('Dubai Star Trading LLC', '250000.50');
+    http.expectOne({ method: 'POST', url: '/api/cases' }).flush(SAVED);
+    // Only the first page counts now, so a late answer for page 2 cannot replace it.
+    expect(older.cancelled).toBe(true);
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+  });
+
+  it('goes back to the first page after creating a case', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Older');
+    http.expectOne(SECOND_PAGE).flush(makeCases(1, 21));
+    await render();
+
+    await fillAndSubmit('Dubai Star Trading LLC', '250000.50');
+    http.expectOne({ method: 'POST', url: '/api/cases' }).flush(SAVED);
+    http.expectOne(FIRST_PAGE).flush([SAVED, ...makeCases(20)]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+    expect(page.querySelector('.pager')!.textContent).toContain('Cases 1 to 20');
+    expect(page.querySelector('[aria-current=true]')!.textContent).toContain(
+      'Dubai Star Trading LLC',
+    );
   });
 });

@@ -92,6 +92,18 @@ ul {
   background: #2f4275;
 }
 
+/* The "Cases 1 to 20" line and the Newer and Older buttons. */
+.pager {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.pager-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
 /* The work area on the right. */
 main {
   min-width: 0;

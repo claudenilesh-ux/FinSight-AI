@@ -1,6 +1,7 @@
 <!-- The list of uploaded PDFs and the upload area. -->
 <section class="panel documents" aria-labelledby="documents">
-  <h2 id="documents">Documents</h2>
+  <!-- tabindex="-1" lets the code move the focus here after a delete. -->
+  <h2 id="documents" tabindex="-1">Documents</h2>
   @if (documents.error()) {
     <p role="alert" class="error">Documents could not be loaded. Select the case again.</p>
   } @else if (documents.value()?.length) {
@@ -23,6 +24,38 @@
               </small>
             </span>
           </button>
+          <!-- Delete in two steps, inside the page: "Delete", then "Yes" or "No". -->
+          @if (confirming() === document.id) {
+            <div class="confirm" role="group" [attr.aria-label]="'Delete ' + document.filename">
+              <span>Delete this file?</span>
+              <button
+                type="button"
+                [disabled]="deleting() || !!uploading()"
+                (click)="confirmDelete(document)"
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                id="delete-no"
+                [disabled]="deleting()"
+                (click)="cancelDelete(document)"
+              >
+                No
+              </button>
+            </div>
+          } @else {
+            <button
+              type="button"
+              class="link delete"
+              [id]="deleteButtonId(document)"
+              [attr.aria-label]="'Delete ' + document.filename"
+              [disabled]="deleting() || !!uploading()"
+              (click)="askDelete(document)"
+            >
+              Delete
+            </button>
+          }
           @if (document.pages_without_text.length) {
             <p class="error">
               No readable text on page {{ document.pages_without_text.join(', ') }}
@@ -52,7 +85,7 @@
         (change)="choose(picker.files)"
       />
     </div>
-    <button type="submit" class="primary" [disabled]="!!uploading()">
+    <button type="submit" class="primary" [disabled]="!!uploading() || deleting()">
       {{ uploading() || 'Upload' }}
     </button>
   </form>
