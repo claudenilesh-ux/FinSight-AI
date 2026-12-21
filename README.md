@@ -1,6 +1,18 @@
 # FinSight-AI
 FinSight AI
 
+## Screenshots
+
+All companies and figures are fictional.
+
+Each ratio is compared with a sample limit. This weaker company has three results that need review:
+
+![Case page for Al Noor Foods LLC. Debt service coverage, current ratio and overdue share are marked Needs review, with four uploaded PDFs listed on the right.](docs/screenshots/ratios.png)
+
+Every figure links to its source file and page. When two files disagree, the app names both and does not choose one:
+
+![Table of figures with amounts, years and source links. Revenue shows a message that two PDFs contain different amounts.](docs/screenshots/figures-and-sources.png)
+
 
 ## Run locally
 
