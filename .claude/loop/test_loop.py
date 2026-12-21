@@ -167,6 +167,16 @@ CASES = {
             "STOP: DONE",
         ],
     ),
+    "not done before the verifier was clean": (
+        "S",
+        [("judge", "none"), ("review", "none"), ("verifier", "none"), ("review", "none")],
+        [
+            "CONTINUE (judge is clean)",
+            "CONTINUE (review is clean)",
+            "CONTINUE (verifier is clean)",
+            "STOP: DONE",
+        ],
+    ),
     "not done while the judge has an open problem": (
         "S",
         [

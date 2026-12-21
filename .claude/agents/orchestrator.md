@@ -41,7 +41,7 @@ The round log decides when to go on and when to stop. You do not.
 - Give the same problem the same id every time, and leave none out. A renamed problem hides a loop.
 - CONTINUE: fix and check again. For a problem that returned, find out first why the last fix did not hold.
 - Each check has its own budget. A clean verifier does not close the judge's or the review's problems: those checks must run again.
-- STOP with `DONE`: go to step 5. Any other STOP: start no more fixes. Give Nilesh the reason, the output of `rounds.py show NN`, what is still open and your suggestion.
+- STOP with `DONE` (needs a clean verifier, a clean judge and then a clean review): go to step 5. Any other STOP: start no more fixes. Give Nilesh the reason, the output of `rounds.py show NN`, what is still open and your suggestion.
 - If you need a decision, access or a file: `rounds.py stop NN --why "..."`, then ask Nilesh.
 - Only after Nilesh's yes to go on: `rounds.py resume NN --why "..."`.
 - An agent that reached its turn limit gives a partial answer. Resume it once. If it happens again, use `stop`. An answer without a clear PASS or FAIL counts as not passed.

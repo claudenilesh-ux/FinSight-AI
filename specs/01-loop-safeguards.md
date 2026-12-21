@@ -65,7 +65,7 @@ Checked in this order after every round:
 - One problem fixed and a different one found: the number is the same, so this is not progress.
 - A problem returns for the first time: it is shown, and the loop continues. For the 2nd time: `REPEATED`, even if there are fewer open problems.
 - A clean check marks only its own problems as fixed. The judge's problems stay open until the judge has looked again.
-- A check that never ran has no open problems, but it is not clean. A clean review alone is never `DONE`. *(Added on 2026-12-21 after the GitHub review.)*
+- A check that never ran has no open problems, but it is not clean. A clean review alone is never `DONE`. A clean check from before `resume` still counts. *(Added on 2026-12-21 after the GitHub review.)*
 - A problem has returned when it was open before, no check had it open any more, and a check reports it again.
 - The last allowed round makes progress: the budget grows first, then the check for `BUDGET` runs, so the loop continues unless a limit of 6 or 12 is reached.
 - The same problem id twice in one round counts once. Ids are compared without spaces at the ends and without capital letters.
@@ -122,6 +122,7 @@ The product evals check the API, so they do not fit here. These cases are tests 
 | Correctness | Size S: review {a}, verifier clean, review {b}, verifier clean, review {c} | `NO_PROGRESS`: a clean verifier does not restart the review |
 | Correctness | Verifier clean, judge {a}, review clean, judge clean, review clean | CONTINUE four times, then `DONE` |
 | Correctness | Review clean, verifier clean, review clean, judge clean, review clean | CONTINUE four times, then `DONE` |
+| Correctness | Judge clean, review clean, verifier clean, review clean | CONTINUE three times, then `DONE` |
 | Correctness | Size S: a new problem and a clean verifier check, again and again | `BUDGET` after the 12th problem |
 | Edge cases | One test for each line of the edge case list | As written there |
 | Edge cases | Same command 3 times, an edit, then 3 times again | Never blocked |
@@ -140,7 +141,7 @@ The product evals check the API, so they do not fit here. These cases are tests 
 ## Result
 
 - **End to end:** run with the real Claude Code, the real hook and a `worker` agent. A small local program played the AI model, because the command line was signed out. Calls 1 to 3 ran, calls 4 and 5 were blocked, and the agent received the reason. **Still open:** the second half, "the agent reports the reason", because the scripted model only answered "finished".
-- **Evals:** all correctness and edge cases passed, 62 tests in total.
+- **Evals:** all correctness and edge cases passed, 63 tests in total.
 - **Known gaps:** see `docs/workflow.md`, "When agents get stuck". The round log has no file lock, so results are logged one at a time.
 
 The round log is added after the GitHub review.
