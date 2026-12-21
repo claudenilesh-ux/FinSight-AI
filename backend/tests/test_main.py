@@ -10,7 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from db import CaseRow, engine
+from database.connection import engine
+from database.tables import CaseRow
 from main import app
 
 # A pretend browser that calls our API without starting a real server.
@@ -21,6 +22,8 @@ VALID_CASE = {
     "company_name": "Dubai Star Trading LLC",
     "requested_amount": "250000.50",
     "currency": "AED",
+    "loan_months": 36,
+    "interest_rate": "8.00",
 }
 
 
@@ -65,6 +68,12 @@ def test_create_then_get_case():
         {"requested_amount": "-5"},
         {"requested_amount": "10.555"},
         {"currency": "XYZ"},
+        {"loan_months": 0},
+        {"loan_months": 361},
+        {"loan_months": 12.5},
+        {"interest_rate": "-1"},
+        {"interest_rate": "100.01"},
+        {"interest_rate": "8.125"},
         {"status": "approved"},
     ],
 )
@@ -81,6 +90,20 @@ def test_invalid_case_is_rejected_and_not_stored(change):
 def test_missing_field_is_rejected():
     response = client.post("/cases", json={"company_name": "Dubai Star Trading LLC"})
     assert response.status_code == 422
+
+
+# Cases saved before these fields existed must still open, and nothing is made up for them.
+def test_older_case_without_loan_terms_still_opens():
+    with Session(engine) as session:
+        case = CaseRow(company_name="Older LLC", requested_amount=100, currency="AED")
+        session.add(case)
+        session.commit()
+        case_id = case.id
+    body = client.get(f"/cases/{case_id}").json()
+    assert (body["loan_months"], body["interest_rate"]) == (None, None)
+    new_loan = client.get(f"/cases/{case_id}/analysis").json()["figures"][-1]
+    assert (new_loan["status"], new_loan["amount"]) == ("missing", None)
+    assert "without a loan length" in new_loan["problem"]
 
 
 # The newest case comes first, and ?limit=2 returns only two.
@@ -111,4 +134,13 @@ def test_database_rejects_bad_amount_without_the_api():
     with Session(engine) as session:
         session.add(CaseRow(company_name="Direct write", requested_amount=-1, currency="AED"))
         with pytest.raises(IntegrityError, match="ck_credit_cases_amount_positive"):
+            session.commit()
+
+
+# The database also checks the loan length and the interest rate.
+@pytest.mark.parametrize("change", [{"loan_months": 0}, {"interest_rate": 101}])
+def test_database_rejects_bad_loan_terms_without_the_api(change):
+    with Session(engine) as session:
+        session.add(CaseRow(company_name="X", requested_amount=1, currency="AED", **change))
+        with pytest.raises(IntegrityError, match=f"ck_credit_cases_{next(iter(change))}"):
             session.commit()

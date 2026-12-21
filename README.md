@@ -1,27 +1,34 @@
 # FinSight-AI
+
 FinSight AI
 
 ## Screenshots
 
 All companies and figures are fictional.
 
-Each ratio is compared with a sample limit. This weaker company has three results that need review:
+Each ratio is compared with a sample limit. This weaker company has four results that need review:
 
-![Case page for Al Noor Foods LLC. Debt service coverage, current ratio and overdue share are marked Needs review, with four uploaded PDFs listed on the right.](docs/screenshots/ratios.png)
+![Case page for Al Noor Foods LLC. Debt service coverage with and without the new loan, current ratio and overdue share are marked Needs review, with four uploaded PDFs listed on the right.](docs/screenshots/ratios.png)
 
-Every figure links to its source file and page. When two files disagree, the app names both and does not choose one:
+Every figure links to its source file and page. When two files disagree, the app names both and does not choose one. The new loan's payments are calculated from the loan details:
 
 ![Table of figures with amounts, years and source links. Revenue shows a message that two PDFs contain different amounts.](docs/screenshots/figures-and-sources.png)
 
 ## Project folders
 
-| Folder | Contents |
-|---|---|
-| `backend/` | FastAPI app, PDF reading, ratio calculations and database migrations |
-| `backend/tests/` | API tests |
-| `frontend/` | Angular web app |
-| `samples/` | Fictional financial statements to try |
-| `docs/` | Progress tracker and screenshots |
+| Folder                  | Contents                                             |
+| ----------------------- | ---------------------------------------------------- |
+| `backend/main.py`       | Starts the API                                       |
+| `backend/routes/`       | API endpoints                                        |
+| `backend/validations/`  | Checks for incoming data, and the shape of responses |
+| `backend/pdf/`          | Reads PDFs and finds the figures                     |
+| `backend/calculations/` | Loan payments and ratios                             |
+| `backend/database/`     | Database connection and tables                       |
+| `backend/migrations/`   | Database schema history                              |
+| `backend/tests/`        | API tests                                            |
+| `frontend/src/app/`     | Angular web app: `api/`, `documents/` and `results/` |
+| `samples/`              | Fictional financial statements to try                |
+| `docs/`                 | Progress tracker and screenshots                     |
 
 ## Run locally
 
@@ -35,6 +42,7 @@ cd backend
 python -m pip install -r requirements.txt
 alembic upgrade head
 python -m uvicorn main:app --reload
+ ../.venv/bin/python -m uvicorn main:app --reload
 ```
 
 API docs: http://127.0.0.1:8000/docs
@@ -47,6 +55,6 @@ npm install
 npm start
 ```
 
-To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The three other `dubai-star-` files hold the same pages one by one. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree.
+To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The three other `dubai-star-` files hold the same pages one by one. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree. For the loan, try 250000 over 36 months at 8%.
 
 Run the API tests with `python -m pytest` in `backend`. They use a separate `finsight_test` database. Run the web tests with `npm test` in `frontend`.

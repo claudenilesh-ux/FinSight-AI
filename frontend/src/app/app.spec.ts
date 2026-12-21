@@ -5,7 +5,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { App } from './app';
-import { CreditCase } from './cases-api';
+import { CreditCase } from './api/cases-api';
 
 // A made-up case that the pretend API returns.
 const SAVED: CreditCase = {
@@ -13,6 +13,8 @@ const SAVED: CreditCase = {
   company_name: 'Dubai Star Trading LLC',
   requested_amount: '250000.50',
   currency: 'AED',
+  loan_months: 36,
+  interest_rate: '8.00',
   status: 'draft',
   created_at: '2026-12-21T05:20:44Z',
 };
@@ -42,10 +44,12 @@ describe('App', () => {
   afterEach(() => http.verify());
 
   // Type into the form and submit it, like a user would.
-  async function fillAndSubmit(company: string, amount: string) {
+  async function fillAndSubmit(company: string, amount: string, months = '36', rate = '8') {
     for (const [id, value] of [
       ['company', company],
       ['amount', amount],
+      ['months', months],
+      ['rate', rate],
     ]) {
       const input = page.querySelector<HTMLInputElement>(`#${id}`)!;
       input.value = value;
@@ -69,6 +73,14 @@ describe('App', () => {
     expect(cases[0].textContent).toContain('Dubai Star Trading LLC');
     expect(cases[0].textContent).toContain('AED 250,000.50');
     expect(page.querySelector('h1')!.textContent).toBe('Dubai Star Trading LLC');
+    expect(page.querySelector('dl')!.textContent).toMatch(/36\s+months at\s+8% a year/);
+    http.expectOne(DOCUMENTS).flush([]);
+  });
+
+  it('opens an older case that has no loan terms', async () => {
+    http.expectOne('/api/cases').flush([{ ...SAVED, loan_months: null, interest_rate: null }]);
+    await render();
+    expect(page.querySelector('dl')!.textContent).not.toContain('Loan terms');
     http.expectOne(DOCUMENTS).flush([]);
   });
 
@@ -81,6 +93,8 @@ describe('App', () => {
       company_name: 'Dubai Star Trading LLC',
       requested_amount: '250000.50',
       currency: 'AED',
+      loan_months: 36,
+      interest_rate: '8',
     });
     post.flush(SAVED);
     http.expectOne({ method: 'GET', url: '/api/cases' }).flush([SAVED]);
@@ -95,6 +109,30 @@ describe('App', () => {
     await fillAndSubmit('Dubai Star Trading LLC', amount);
     http.expectNone({ method: 'POST', url: '/api/cases' });
     expect(page.querySelector('#amount-error')!.textContent).toContain('above zero');
+  });
+
+  it.each([
+    ['0', '8', '#months-error'],
+    ['361', '8', '#months-error'],
+    ['12.5', '8', '#months-error'],
+    ['36', '-1', '#rate-error'],
+    ['36', '100.01', '#rate-error'],
+    ['36', '8.125', '#rate-error'],
+  ])('does not send %s months at %s%', async (months, rate, error) => {
+    http.expectOne('/api/cases').flush([]);
+    await fillAndSubmit('Dubai Star Trading LLC', '100', months, rate);
+    http.expectNone({ method: 'POST', url: '/api/cases' });
+    expect(page.querySelector(error)!.textContent).toContain('Enter a');
+  });
+
+  it.each([
+    ['1', '0'],
+    ['360', '100'],
+  ])('accepts %s months at %s%', async (months, rate) => {
+    http.expectOne('/api/cases').flush([]);
+    await fillAndSubmit('Dubai Star Trading LLC', '100', months, rate);
+    const { body } = http.expectOne({ method: 'POST', url: '/api/cases' }).request;
+    expect([body.loan_months, body.interest_rate]).toEqual([Number(months), rate]);
   });
 
   it('sends the chosen currency, and only shows errors after typing or submitting', async () => {

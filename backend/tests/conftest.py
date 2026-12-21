@@ -1,4 +1,4 @@
-"""Point the tests at their own database before any test imports db.py."""
+"""Point the tests at their own database before any test imports database/connection.py."""
 
 # Pytest loads this file automatically before it runs any test.
 
@@ -35,7 +35,7 @@ command.upgrade(Config(Path(__file__).parents[1] / "alembic.ini"), "head")
 # so each test starts with empty tables.
 @pytest.fixture(autouse=True)
 def empty_tables():
-    from db import engine
+    from database.connection import engine
 
     # Never wipe anything but the test database.
     assert engine.url.database == "finsight_test"

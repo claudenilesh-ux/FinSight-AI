@@ -43,7 +43,7 @@ Principle: **deterministic core, AI at the edges.** Python owns the numbers and 
 6. Runs as a **background job**. Pages are processed **in parallel** in a process pool (PyMuPDF is not thread-safe, so processes, not threads), and embeddings are sent in batches with bounded concurrency.
 
 ### 2.3 Deterministic analysis engine *(built)*
-`backend/analysis.py`: typed figures with source page and year, conflict detection, five ratios with limits, "Needs review" flags. Exposed to agents as **tools**, so agents ask for numbers instead of computing them. Next: requested loan in coverage, configurable limits per lender or industry, label synonyms.
+`backend/pdf/figures.py` and `backend/calculations/`: typed figures with source page and year, conflict detection, six ratios (four with limits), "Needs review" flags. Exposed to agents as **tools**, so agents ask for numbers instead of computing them. Coverage is also calculated with the requested loan. Next: configurable limits per lender or industry, label synonyms.
 
 ### 2.4 Retrieval (RAG)
 - **Hybrid search**: PostgreSQL full-text search (keyword) plus pgvector similarity (meaning), merged with Reciprocal Rank Fusion.

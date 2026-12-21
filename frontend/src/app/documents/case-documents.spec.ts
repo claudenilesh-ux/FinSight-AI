@@ -4,13 +4,15 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CaseDocuments } from './case-documents';
-import { CaseDocument, CreditCase } from './cases-api';
+import { CaseDocument, CreditCase } from '../api/cases-api';
 
 const CASE: CreditCase = {
   id: 'case-1',
   company_name: 'Dubai Star Trading LLC',
   requested_amount: '250000.50',
   currency: 'AED',
+  loan_months: 36,
+  interest_rate: '8.00',
   status: 'draft',
   created_at: '2026-12-21T05:20:44Z',
 };
