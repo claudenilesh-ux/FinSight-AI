@@ -8,6 +8,8 @@
 #   5. logs one line for the attempt
 # If something went wrong, it tries again, within one budget for the whole call:
 # at most 3 attempts and at most LLM_DEADLINE_SECONDS (60) seconds.
+# After a bad answer, the next attempt's prompt ends with a short note that says
+# what was wrong (a "repair note"), so the model has a reason to answer differently.
 #
 # Later AI features (questions, agents, memo) reuse this, so they all get the same
 # provider switch, prompt files, retries, limits and logging.
@@ -86,6 +88,8 @@ class Attempt:
     detail: str = ""
     # True for a 4xx answer: trying again would not help.
     refused: bool = False
+    # The numbers that failed the check, as the model wrote them.
+    bad_numbers: list[str] | None = None
 
 
 # The kinds of validation errors, such as "json_invalid, string_too_long".
@@ -104,10 +108,11 @@ def try_once(
     output_model: type[BaseModel],
     check: Callable | None,
     timeout: float,
+    number: int,
 ) -> Attempt:
     schema = output_model.model_json_schema()
     try:
-        answer = provider.complete(prompt_text, schema, timeout)
+        answer = provider.complete(prompt_text, schema, timeout, number)
     except ProviderTimeout:
         return Attempt(TIMEOUT, provider.model, detail=f"no answer within {timeout:.1f} s")
     except ProviderUnavailable as error:
@@ -131,10 +136,37 @@ def try_once(
             # The problems name the numbers that are not allowed, never the text.
             attempt.result = NUMBER_CHECK_FAILED
             attempt.detail = "not in the data: " + ", ".join(problems)
+            attempt.bad_numbers = problems
             return attempt
 
     attempt.output = output
     return attempt
+
+
+# The note added to the prompt after a bad answer. It holds no document text:
+# only a fixed sentence and, after a failed check, the numbers the model invented.
+# After a timeout or an error there is no note: the answer was not wrong, it was missing.
+def repair_note(attempt: Attempt) -> str:
+    if attempt.result == INVALID_OUTPUT:
+        problem = "it was not valid JSON of the right shape"
+    elif attempt.result == NUMBER_CHECK_FAILED:
+        numbers_text = ", ".join(attempt.bad_numbers)
+        problem = "it contained numbers that are not in the data: " + numbers_text
+    else:
+        return ""
+    return (
+        f"Your last answer could not be used: {problem}. "
+        "Answer again with only the JSON, and use only numbers from the data."
+    )
+
+
+# The prompt for the next attempt: the original prompt, plus a repair note if needed.
+def prompt_for_next_attempt(prompt_text: str, attempt: Attempt) -> str:
+    note = repair_note(attempt)
+    if note == "":
+        return prompt_text
+    # The prompt already ends with a new line, so one more leaves a blank line.
+    return prompt_text + "\n" + note + "\n"
 
 
 def log_attempt(
@@ -185,6 +217,8 @@ def generate(
     settings = read_settings()
     prompt = load_prompt(prompt_name, version)
     prompt_text = build_prompt(prompt, data)
+    # The prompt for the current attempt. The first attempt uses the plain prompt.
+    attempt_prompt = prompt_text
 
     deadline = now() + settings.deadline_seconds
     tokens_in = 0
@@ -205,7 +239,7 @@ def generate(
             break
 
         started = now()
-        attempt = try_once(provider, prompt_text, output_model, check, timeout)
+        attempt = try_once(provider, attempt_prompt, output_model, check, timeout, number)
         latency_ms = round((now() - started) * 1000)
         log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)
 
@@ -224,6 +258,9 @@ def generate(
         if attempt.refused:
             # A 4xx answer would be the same next time, so stop now.
             raise ModelUnavailableError(attempt.detail)
+
+        # Always built from the original prompt, so notes never pile up.
+        attempt_prompt = prompt_for_next_attempt(prompt_text, attempt)
 
     # Out of attempts or out of time. Say what the last problem was.
     if last_result in (INVALID_OUTPUT, NUMBER_CHECK_FAILED):

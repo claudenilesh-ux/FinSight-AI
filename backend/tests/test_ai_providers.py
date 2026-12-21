@@ -138,6 +138,21 @@ def test_mock_keeps_what_it_received():
 # ---------- Ollama ----------
 
 
+# The mock ignores the attempt number: it invents on every attempt, so the
+# withheld case stays withheld even with retries.
+@pytest.mark.parametrize("attempt", [1, 2, 3])
+def test_mock_invents_on_every_attempt(attempt):
+    answer = MockProvider("invent_number").complete(PROMPT, SCHEMA, timeout=30, attempt=attempt)
+    assert "9999" in json.loads(answer.text)["explanation"]
+
+
+# A retry prompt ends with a repair note after </data>; the mock still reads the data.
+def test_mock_reads_the_data_from_a_retry_prompt():
+    prompt = PROMPT + "\n\nYour last answer could not be used: it contained numbers 9999."
+    answer = MockProvider("normal").complete(prompt, SCHEMA, timeout=30, attempt=2)
+    assert "Al Noor Foods LLC" in json.loads(answer.text)["explanation"]
+
+
 def ollama_with(handler) -> OllamaProvider:
     transport = httpx2.MockTransport(handler)
     return OllamaProvider("http://ollama.test/", "llama3.2:3b", transport=transport)
@@ -172,6 +187,29 @@ def test_ollama_request_has_the_limits():
     assert result.tokens_in == 120
     assert result.tokens_out == 7
     assert result.model == "llama3.2:3b"
+
+
+def options_sent_for(attempt: int) -> dict:
+    requests = []
+
+    def answer(request):
+        requests.append(request)
+        body = {"message": {"role": "assistant", "content": '{"explanation": "Fine."}'}}
+        return httpx2.Response(200, json=body)
+
+    ollama_with(answer).complete(PROMPT, SCHEMA, timeout=30, attempt=attempt)
+    return json.loads(requests[0].content)["options"]
+
+
+# Attempt 1 is fully repeatable. A retry gets a little randomness and its own fixed
+# seed, so it can differ from the failed answer but is still repeatable for evals.
+@pytest.mark.parametrize(
+    "attempt, temperature, seed",
+    [(1, 0, 42), (2, 0.3, 44), (3, 0.3, 45)],
+)
+def test_ollama_options_for_each_attempt(attempt, temperature, seed):
+    options = options_sent_for(attempt)
+    assert options == {"temperature": temperature, "seed": seed, "num_predict": 300}
 
 
 def test_ollama_model_not_downloaded_is_refused():

@@ -207,6 +207,14 @@ def test_invented_number_is_withheld(mock, caplog):
             failed.append(record.getMessage())
     assert len(failed) == 3
     assert "not in the data: 9999" in failed[0]
+    # The 2nd and 3rd prompts end with a repair note naming the invented number,
+    # after the same data as the 1st prompt.
+    first_prompt = mock.prompts_received[0]
+    assert "could not be used" not in first_prompt
+    for retry_prompt in mock.prompts_received[1:]:
+        assert retry_prompt.startswith(first_prompt)
+        note = retry_prompt[len(first_prompt):]
+        assert "numbers that are not in the data: 9999" in note
     # The answer does not name the number.
     assert "9999" not in str(answer)
 

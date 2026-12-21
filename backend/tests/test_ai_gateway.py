@@ -53,9 +53,15 @@ class ScriptedProvider(Provider):
         self.clock = clock
         self.steps = steps
         self.timeouts = []
+        self.prompts = []
+        self.attempts = []
 
-    def complete(self, prompt: str, schema: dict, timeout: float) -> ProviderAnswer:
+    def complete(
+        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+    ) -> ProviderAnswer:
         self.timeouts.append(timeout)
+        self.prompts.append(prompt)
+        self.attempts.append(attempt)
         seconds, answer = self.steps[len(self.timeouts) - 1]
         self.clock.time = self.clock.time + seconds
         if isinstance(answer, Exception):
@@ -182,6 +188,74 @@ def test_last_problem_decides_the_error(clock):
     assert raised.value.problem == "invalid_output"
 
 
+# ---------- The repair note on a retry ----------
+
+INVALID_NOTE = (
+    "Your last answer could not be used: it was not valid JSON of the right shape. "
+    "Answer again with only the JSON, and use only numbers from the data."
+)
+CHECK_NOTE = (
+    "Your last answer could not be used: it contained numbers that are not in the data: "
+    "9999, 880k. Answer again with only the JSON, and use only numbers from the data."
+)
+
+
+def test_first_attempt_gets_the_plain_prompt(clock):
+    provider = ScriptedProvider(clock, [(1, GOOD)])
+    run(provider)
+    assert "could not be used" not in provider.prompts[0]
+    assert provider.prompts[0].rstrip().endswith("</data>")
+    assert provider.attempts == [1]
+
+
+def test_invalid_output_retry_gets_a_note(clock):
+    provider = ScriptedProvider(clock, [(1, "not json"), (1, GOOD)])
+    run(provider)
+    assert provider.prompts[1] == provider.prompts[0] + "\n" + INVALID_NOTE + "\n"
+    assert provider.attempts == [1, 2]
+
+
+def test_failed_check_retry_gets_a_note_with_the_numbers(clock):
+    calls = []
+
+    def fails_once(output):
+        calls.append(output)
+        if len(calls) == 1:
+            return ["9999", "880k"]
+        return []
+
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD)])
+    run(provider, check=fails_once)
+    assert provider.prompts[1] == provider.prompts[0] + "\n" + CHECK_NOTE + "\n"
+
+
+# Each note replaces the last one, so the third prompt has one note, not two.
+def test_notes_do_not_pile_up(clock):
+    provider = ScriptedProvider(clock, [(1, "not json"), (1, "not json"), (1, GOOD)])
+    run(provider)
+    assert provider.prompts[2] == provider.prompts[1]
+    assert provider.prompts[2].count("could not be used") == 1
+    assert provider.attempts == [1, 2, 3]
+
+
+@pytest.mark.parametrize("error", [ProviderTimeout("slow"), ProviderUnavailable("down")])
+def test_timeout_or_error_retry_gets_the_plain_prompt(clock, error):
+    provider = ScriptedProvider(clock, [(1, error), (1, GOOD)])
+    run(provider)
+    assert provider.prompts[1] == provider.prompts[0]
+    assert provider.attempts == [1, 2]
+
+
+# After a bad answer then a timeout, the 3rd attempt has no note: the timeout says nothing
+# about the answer, and the note only ever describes the attempt just before.
+def test_note_only_describes_the_attempt_just_before(clock):
+    steps = [(1, "not json"), (1, ProviderTimeout("slow")), (1, GOOD)]
+    provider = ScriptedProvider(clock, steps)
+    run(provider)
+    assert "could not be used" in provider.prompts[1]
+    assert provider.prompts[2] == provider.prompts[0]
+
+
 # ---------- The model cannot be reached ----------
 
 
@@ -289,9 +363,10 @@ def test_every_attempt_is_logged_without_the_text(clock, caplog):
         assert "prompt=explain_ratio v1" in line
         assert "provider=scripted model=scripted-model" in line
         assert "cost=0 case_id=case-1 trace_id=trace-1" in line
-        # Neither the prompt nor the model's text is ever logged.
+        # Neither the prompt nor the model's text is ever logged, nor the repair note.
         assert "secret" not in line
         assert "Dubai Star" not in line
+        assert "could not be used" not in line
     assert "attempt=1 result=timeout" in lines[0]
     assert "latency_ms=250" in lines[0]
     assert "tokens_in=0 tokens_out=0" in lines[0]

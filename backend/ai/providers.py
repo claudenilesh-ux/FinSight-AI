@@ -1,7 +1,8 @@
 # The language models we can talk to, behind one small interface.
 #
-# A provider has one method: complete(prompt, schema, timeout). It sends the prompt,
-# waits at most `timeout` seconds and returns the model's raw text with token counts.
+# A provider has one method: complete(prompt, schema, timeout, attempt). It sends the
+# prompt, waits at most `timeout` seconds and returns the model's raw text with token
+# counts. `attempt` is 1 for the first try, 2 or 3 for a retry (spec 03, R6).
 # It does not check the text: gateway.py does that.
 #
 # Two providers:
@@ -23,6 +24,13 @@ from ai.settings import read_settings
 
 # The most tokens a model may write in one answer (spec 03, R6).
 MAX_ANSWER_TOKENS = 300
+
+# Ollama settings (spec 03, R6). The first attempt is as repeatable as possible.
+# A retry gets a little randomness and its own seed, so it can give a different
+# answer than the one that failed, but the same retry still gives the same answer.
+FIRST_TEMPERATURE = 0
+RETRY_TEMPERATURE = 0.3
+FIRST_SEED = 42
 
 
 @dataclass
@@ -50,7 +58,9 @@ class Provider:
     name = "provider"
     model = "unknown"
 
-    def complete(self, prompt: str, schema: dict, timeout: float) -> ProviderAnswer:
+    def complete(
+        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+    ) -> ProviderAnswer:
         raise NotImplementedError
 
 
@@ -110,7 +120,11 @@ class MockProvider(Provider):
         # Every prompt the mock received, so tests can check what was sent.
         self.prompts_received = []
 
-    def complete(self, prompt: str, schema: dict, timeout: float) -> ProviderAnswer:
+    # The mock ignores `attempt`: every attempt gets the same kind of answer.
+    # So in invent_number mode it invents a number every time, and the answer is withheld.
+    def complete(
+        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+    ) -> ProviderAnswer:
         self.prompts_received.append(prompt)
 
         if self.mode == "slow":
@@ -150,7 +164,14 @@ class OllamaProvider(Provider):
         self.model = model
         self.transport = transport
 
-    def request_body(self, prompt: str, schema: dict) -> dict:
+    def request_body(self, prompt: str, schema: dict, attempt: int = 1) -> dict:
+        if attempt == 1:
+            temperature = FIRST_TEMPERATURE
+            seed = FIRST_SEED
+        else:
+            # Attempt 2 uses seed 44, attempt 3 uses seed 45.
+            temperature = RETRY_TEMPERATURE
+            seed = FIRST_SEED + attempt
         return {
             "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
@@ -158,15 +179,17 @@ class OllamaProvider(Provider):
             # Ollama makes the model answer JSON that matches this schema.
             "format": schema,
             "options": {
-                # temperature 0 and a fixed seed: the same question gives the same answer.
-                "temperature": 0,
-                "seed": 42,
+                # A fixed seed: the same question and attempt give the same answer.
+                "temperature": temperature,
+                "seed": seed,
                 "num_predict": MAX_ANSWER_TOKENS,
             },
         }
 
-    def complete(self, prompt: str, schema: dict, timeout: float) -> ProviderAnswer:
-        body = self.request_body(prompt, schema)
+    def complete(
+        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+    ) -> ProviderAnswer:
+        body = self.request_body(prompt, schema, attempt)
         try:
             with httpx2.Client(timeout=timeout, transport=self.transport) as client:
                 response = client.post(f"{self.url}/api/chat", json=body)
