@@ -1,3 +1,5 @@
+// Tests for uploading PDFs and showing their text. The API's answers are made up.
+
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -50,11 +52,13 @@ describe('CaseDocuments', () => {
     fixture.detectChanges();
   }
 
+  // Answer one waiting request, then update the screen.
   async function reply(url: string, body: object) {
     http.expectOne({ method: 'GET', url }).flush(body);
     await render();
   }
 
+  // Pretend that the user picked these files and pressed Upload.
   function choose(...files: File[]) {
     const picker = page.querySelector<HTMLInputElement>('#pdf')!;
     Object.defineProperty(picker, 'files', { value: files, configurable: true });

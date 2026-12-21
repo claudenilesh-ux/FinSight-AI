@@ -1,3 +1,6 @@
+# Tests for reading figures and calculating ratios.
+# The expected ratios were worked out by hand, so the code is checked against them.
+
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +12,7 @@ from analysis import PageText, analyse
 from documents import extract_pages
 from test_documents import SAMPLE, SAMPLES, client, make_pdf, new_case, upload
 
+# The same three pages as the main sample, but as three files.
 SEPARATE_FILES = [
     SAMPLES / f"dubai-star-{name}-2025.pdf"
     for name in ("balance-sheet", "profit-and-loss", "cash-flow")
@@ -89,10 +93,12 @@ def test_two_year_pack_uses_the_latest_year_and_the_debt_schedule():
     }
 
 
+# 2025 is in the second column here, and must still be chosen.
 def test_latest_year_is_used_wherever_its_column_is():
     assert run("AED\nItem 2024 2025\nRevenue 100 200").figures["revenue"].amount == 200
 
 
+# Two years in the heading but one or three amounts in the row: do not guess.
 def test_row_that_does_not_match_the_year_columns_is_unclear():
     figures = run("AED\nItem 2025 2024\nRevenue 100\nNet profit 7 50 40").figures
     assert figures["revenue"].status == figures["net_profit"].status == "unclear"
@@ -103,6 +109,7 @@ def test_figures_from_different_years_are_not_combined():
     assert ratio.problem == "The figures are from different years."
 
 
+# A missing number is a problem to report. It is not the same as zero.
 def test_missing_figure_is_reported_and_not_treated_as_zero():
     result = run("Amounts in AED\nTotal current assets 500")
     assert result.figures["total_current_liabilities"].status == "missing"
@@ -111,6 +118,7 @@ def test_missing_figure_is_reported_and_not_treated_as_zero():
     assert ratio.problem == "Needs a clear figure for: total current liabilities."
 
 
+# Two pages disagree about revenue, so no amount is chosen.
 def test_different_amounts_for_one_figure_are_a_conflict():
     revenue = run("AED\nRevenue 100", "AED\nRevenue 200").figures["revenue"]
     assert (revenue.status, revenue.amount) == ("unclear", None)
@@ -140,17 +148,20 @@ def test_unclear_amount_is_never_guessed(line):
         ("No currency here", None),
     ],
 )
+# Runs once for each heading above. None means the unit is not clear.
 def test_currency_unit(header, amount):
     revenue = run(f"{header}\nRevenue 250").figures["revenue"]
     assert revenue.amount == (Decimal(amount) if amount else None)
 
 
+# "Total liabilities and equity" is not "Total liabilities".
 def test_similar_labels_are_not_mixed_up():
     figures = run("AED\nTotal liabilities and equity 900\nRevenue growth 12").figures
     assert figures["total_liabilities"].status == "missing"
     assert figures["revenue"].status == "missing"
 
 
+# Brackets mean a loss, so the margin is below zero.
 def test_loss_gives_a_negative_margin():
     result = run("AED\nRevenue 300\nProfit for the year (100)")
     assert result.ratios["net_profit_margin"].value == Decimal("-33.33")
@@ -193,6 +204,7 @@ def test_results_are_compared_with_the_sample_limits():
     ("assets", "shown", "needs_review"),
     [("1,200", "1.20", False), ("1,199", "1.20", True), ("1,201", "1.20", False)],
 )
+# 1,199 / 1,000 = 1.199. It is shown as 1.20, but it is still below the limit.
 def test_limit_uses_the_exact_value_and_not_the_rounded_one(assets, shown, needs_review):
     text = f"AED\nTotal current assets {assets}\nTotal current liabilities 1,000"
     ratio = run(text).ratios["current_ratio"]
@@ -211,12 +223,14 @@ def test_ratio_without_a_value_is_not_reported_as_within_the_limit():
     assert ratio.needs_review is None
 
 
+# Ask the API for the results of a case.
 def analysis_of(case_id: str) -> dict:
     response = client.get(f"/cases/{case_id}/analysis")
     assert response.status_code == 200
     return response.json()
 
 
+# One PDF or three PDFs: the ratios must be the same.
 def test_separate_files_give_the_same_ratios_as_one_file():
     one_file, separate = new_case(), new_case()
     upload(one_file, SAMPLE)
@@ -291,6 +305,7 @@ def test_balance_check_is_skipped_for_different_years():
     assert not any("do not equal" in warning for warning in result.warnings)
 
 
+# A PDF in one case must not change the results of another case.
 def test_analysis_only_uses_the_documents_of_its_own_case():
     upload(new_case(), SAMPLE)
     figures = analysis_of(new_case())["figures"]

@@ -1,9 +1,13 @@
+// Tests for the main screen. Run them from the frontend folder with: npm test
+// No real API is used. The tests catch each request and send back a made-up answer.
+
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { App } from './app';
 import { CreditCase } from './cases-api';
 
+// A made-up case that the pretend API returns.
 const SAVED: CreditCase = {
   id: 'b35f6d21-4f44-4cfd-9c7d-ba41108c84c8',
   company_name: 'Dubai Star Trading LLC',
@@ -20,6 +24,7 @@ describe('App', () => {
   let http: HttpTestingController;
   let page: HTMLElement;
 
+  // Runs before every test: build a fresh screen.
   beforeEach(async () => {
     // jsdom has no modal dialogs yet.
     HTMLDialogElement.prototype.close ??= () => {};
@@ -33,8 +38,10 @@ describe('App', () => {
     await fixture.whenStable();
   });
 
+  // Runs after every test: fail if a request was sent that we did not expect.
   afterEach(() => http.verify());
 
+  // Type into the form and submit it, like a user would.
   async function fillAndSubmit(company: string, amount: string) {
     for (const [id, value] of [
       ['company', company],

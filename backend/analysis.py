@@ -4,6 +4,12 @@ The rule throughout: a figure that is missing, repeated with different amounts o
 read is reported as a problem. It is never guessed and never treated as zero.
 """
 
+# How this file works, step by step:
+#   1. read_cells   finds every place on a page where a figure appears
+#   2. read_figure  picks one clear amount, or explains why it cannot
+#   3. calculate    uses the figures to work out one ratio
+#   4. analyse      runs all the steps and returns the full result
+
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -33,15 +39,21 @@ FIGURES: dict[str, tuple[str, ...]] = {
     "interest_due": ("interest due",),
 }
 
+# The patterns below are "regular expressions". Each one describes what a piece of
+# text looks like, so we can search for it.
+# YEAR matches a year such as 2025.
 YEAR = re.compile(r"\b20\d\d\b")
 # A heading such as "Position (AED)   2025   2024": each column holds one year.
 YEAR_COLUMNS = re.compile(r"(?:\s+(?:FY\s*)?20\d\d){2,}$", re.IGNORECASE)
 # A row such as "FY 2025   180,000   60,000" under columns named after figures.
 YEAR_ROW = re.compile(r"FY\s*(20\d\d)(?: comparative)?\s+(.+)", re.IGNORECASE)
+# Matches a number such as 1,400,000 or 250.50.
 AMOUNT = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
 # Anything that could be meant as an amount, including a dash for "nil".
 LOOKS_LIKE_AMOUNT = re.compile(r"[(\-–—]*\d[\d.,]*\)?|[-–—]")
+# Matches a currency and its scale, such as "AED" or "AED '000" (thousands).
 UNIT = re.compile(r"\b(AED|USD)\b\s*(['’]000|thousands?|millions?)?", re.IGNORECASE)
+# Matches a scale without a currency, such as "thousands".
 SCALE_WORD = re.compile(r"['’]000|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
 
 
@@ -58,6 +70,8 @@ class PageText:
         return f"{self.filename} page {self.page_number}"
 
 
+# One number from the documents, such as revenue, and where it was found.
+# If it was not found, amount is empty and problem says why.
 class Figure(BaseModel):
     name: str
     status: Literal["found", "missing", "unclear"]
@@ -70,6 +84,7 @@ class Figure(BaseModel):
     problem: str | None = None
 
 
+# One calculated result, such as the current ratio, and how it compares with its limit.
 class Ratio(BaseModel):
     name: str
     question: str
@@ -83,6 +98,7 @@ class Ratio(BaseModel):
     needs_review: bool | None = None
 
 
+# Everything the results screen needs.
 class Analysis(BaseModel):
     figures: list[Figure]
     ratios: list[Ratio]
@@ -91,16 +107,21 @@ class Analysis(BaseModel):
 
 def parse_amount(token: str) -> Decimal | None:
     """'1,400,000' or '(90,000)', where brackets mean a negative amount."""
+    # Accountants write negative numbers in brackets: (90,000) means -90,000.
     negative = token.startswith("(") and token.endswith(")")
     digits = token[1:-1] if negative else token.removeprefix("-")
+    # If the text is not a proper number, return None. We never guess.
     if not AMOUNT.fullmatch(digits):
         return None
+    # Remove the commas, then turn the text into an exact number.
     amount = Decimal(digits.replace(",", ""))
     return -amount if negative or token.startswith("-") else amount
 
 
 def page_unit(text: str) -> tuple[str, int] | None:
     """The currency and multiplier a page states, or None if that is not clear."""
+    # Collect every currency and scale on the page, such as ("AED", 1000).
+    # This is a set, so repeats are stored only once.
     units = {
         (
             currency.upper(),
@@ -108,6 +129,7 @@ def page_unit(text: str) -> tuple[str, int] | None:
         )
         for currency, scale in UNIT.findall(text)
     }
+    # No unit, or more than one? Then we cannot be sure, so return None.
     if len(units) != 1:
         return None
     [(currency, multiplier)] = units
@@ -126,24 +148,37 @@ class Cell:
     amount: Decimal | None
 
 
+# Find every place where one figure appears on one page.
+# It understands three layouts:
+#   - a simple row:           Revenue   4,200,000
+#   - one column per year:    Revenue   4,800,000   4,000,000
+#   - one row per year:       FY 2025   180,000     60,000
 def read_cells(name: str, page: PageText) -> list[Cell]:
     labels = FIGURES[name]
+    # If the page mentions only one year, all of its amounts belong to that year.
     stated_years = {int(year) for year in YEAR.findall(page.text)}
     only_year = stated_years.pop() if len(stated_years) == 1 else None
     year_columns: list[int] = []
     named_columns: list[str] = []
     cells = []
 
+    # Go through the page one line at a time.
     for line in page.text.splitlines():
         line = line.strip()
+        # Is this line a heading with years? Remember the years for the rows below it.
+        # (:= saves the result and checks it in the same step.)
         if header := YEAR_COLUMNS.search(line):
             year_columns = [int(year) for year in YEAR.findall(header.group())]
             continue
+        # Is this line a heading with figure names? Split it where there are 2 or more
+        # spaces, and remember the names for the rows below it.
         columns = [part.lower() for part in re.split(r"\s{2,}", line)][1:]
         if len(columns) > 1 and any(column in labels for column in columns):
             named_columns = columns
             continue
 
+        # Is this a row for one year, under a heading with figure names?
+        # Take the amount that stands in the same position as our figure's name.
         if named_columns and (row := YEAR_ROW.fullmatch(line)):
             amounts = row.group(2).split()
             position = next(i for i, column in enumerate(named_columns) if column in labels)
@@ -152,19 +187,23 @@ def read_cells(name: str, page: PageText) -> list[Cell]:
             cells.append(Cell(page, int(row.group(1)), amount))
             continue
 
+        # Otherwise, check if the line starts with one of our labels, such as "revenue".
         for label in labels:
             if not line.lower().startswith(label):
                 continue
             # A share such as 12.50% beside an amount is not another amount.
             tokens = [token for token in line[len(label) :].split() if token[-1] != "%"]
+            # Skip lines such as "Revenue growth was strong", which hold words, not amounts.
             if not tokens or not all(LOOKS_LIKE_AMOUNT.fullmatch(token) for token in tokens):
                 continue
+            # One amount for each year: pair each year with its amount.
             if year_columns and len(tokens) == len(year_columns):
                 cells += [
                     Cell(page, year, parse_amount(token))
                     for year, token in zip(year_columns, tokens, strict=True)
                 ]
             else:
+                # Exactly one amount is clear. Anything else is saved as None, meaning "unclear".
                 clear = len(tokens) == 1 and not year_columns
                 amount = parse_amount(tokens[0]) if clear else None
                 cells.append(Cell(page, only_year, amount))
@@ -173,14 +212,17 @@ def read_cells(name: str, page: PageText) -> list[Cell]:
 
 def read_figure(name: str, pages: Sequence[PageText]) -> Figure:
     """The figure for the latest year found in any of the pages."""
+    # Search all pages of all documents.
     cells = [cell for page in pages for cell in read_cells(name, page)]
     if not cells:
         return Figure(name=name, status="missing", problem="Not found in the documents.")
+    # Find the newest year. Older years are not used.
     years = [cell.year for cell in cells if cell.year is not None]
     latest = max(years, default=None)
     # Cells without a year are kept, so a possible conflict is reported and not hidden.
     cells = [cell for cell in cells if cell.year in (latest, None)]
 
+    # A small helper, so we do not repeat the source details three times below.
     def result(page: PageText, **fields) -> Figure:
         return Figure(
             name=name,
@@ -190,6 +232,8 @@ def read_figure(name: str, pages: Sequence[PageText]) -> Figure:
             **fields,
         )
 
+    # Collect the different amounts. A set keeps each amount once, so if all places
+    # agree, it ends up with exactly one item.
     values = set()
     for cell in cells:
         if cell.amount is None:
@@ -200,6 +244,7 @@ def read_figure(name: str, pages: Sequence[PageText]) -> Figure:
             problem = f"{cell.page} does not state one clear currency unit."
             return result(cell.page, status="unclear", problem=problem)
         currency, multiplier = unit
+        # "250" on a page in thousands really means 250,000.
         values.add((cell.amount * multiplier, currency))
     if len(values) > 1:
         # Name every place and choose none of them.
@@ -209,6 +254,7 @@ def read_figure(name: str, pages: Sequence[PageText]) -> Figure:
     return result(cells[0].page, status="found", amount=amount, currency=currency, year=latest)
 
 
+# The recipe for one ratio: its name, which figures it needs and how to divide them.
 @dataclass(frozen=True)
 class RatioRule:
     name: str
@@ -280,6 +326,7 @@ RATIOS = (
 )
 
 
+# Work out one ratio, or explain why it cannot be calculated.
 def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
     ratio = Ratio(
         name=rule.name,
@@ -289,6 +336,7 @@ def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
         minimum=rule.minimum,
         maximum=rule.maximum,
     )
+    # Get the figures this ratio needs, then check that they can be used together.
     inputs = [figures[name] for name in rule.inputs]
     unusable = [figure.name.replace("_", " ") for figure in inputs if figure.status != "found"]
     if unusable:
@@ -298,10 +346,12 @@ def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
     elif len({figure.year for figure in inputs} - {None}) > 1:
         ratio.problem = "The figures are from different years."
     else:
+        # All checks passed. A ratio is simply top divided by bottom.
         top, bottom = rule.parts(*(figure.amount for figure in inputs))
         if bottom <= 0:
             ratio.problem = "Cannot be calculated, because the amount to divide by is not above zero."
         else:
+            # Multiply by 100 for a percentage, then round to 2 decimals for display.
             value = top / bottom * (100 if rule.unit == "percent" else 1)
             ratio.value = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             # Compare the exact value: 1.249 is shown as 1.25 but is still below 1.25.
@@ -312,7 +362,9 @@ def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
     return ratio
 
 
+# The main function: read all figures, look for warnings and calculate all ratios.
 def analyse(pages: Sequence[PageText]) -> Analysis:
+    # Read every figure and store it under its name.
     figures = {name: read_figure(name, pages) for name in FIGURES}
     warnings = []
     years = sorted({figure.year for figure in figures.values() if figure.year is not None})
@@ -321,7 +373,10 @@ def analyse(pages: Sequence[PageText]) -> Analysis:
             f"The figures come from different years: {', '.join(map(str, years))}. "
             "Check that all the latest statements are uploaded."
         )
+    # A basic accounting rule: total assets = total liabilities + total equity.
+    # If the numbers break this rule, something in the documents is wrong.
     sheet = [figures[n] for n in ("total_assets", "total_liabilities", "total_equity")]
+    # Only check the rule when all three figures were found, in one currency and one year.
     comparable = (
         all(figure.status == "found" for figure in sheet)
         and len({figure.currency for figure in sheet}) == 1

@@ -1,5 +1,7 @@
 """Point the tests at their own database before any test imports db.py."""
 
+# Pytest loads this file automatically before it runs any test.
+
 import os
 from pathlib import Path
 
@@ -11,6 +13,8 @@ from sqlalchemy import create_engine, make_url, text
 
 load_dotenv()
 
+# Use the same database server, but a separate database called finsight_test.
+# Your real cases are never touched by the tests.
 dev_url = make_url(os.environ["DATABASE_URL"])
 test_url = dev_url.set(database="finsight_test")
 os.environ["DATABASE_URL"] = test_url.render_as_string(hide_password=False)
@@ -27,6 +31,8 @@ with create_engine(dev_url, isolation_level="AUTOCOMMIT").connect() as connectio
 command.upgrade(Config(Path(__file__).parents[1] / "alembic.ini"), "head")
 
 
+# A fixture is code that runs around a test. autouse=True runs it for every test,
+# so each test starts with empty tables.
 @pytest.fixture(autouse=True)
 def empty_tables():
     from db import engine

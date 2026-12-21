@@ -1,3 +1,4 @@
+/* Styles for the results only (case-analysis.html). */
 :host {
   display: grid;
   gap: 2.5rem;
@@ -7,6 +8,7 @@ section {
   min-width: 0;
 }
 
+/* The main finding, in larger text. */
 .summary {
   margin: 0.25rem 0 1rem;
   font-size: 1.25rem;
@@ -119,6 +121,7 @@ td.gauge {
   background: var(--ink);
 }
 
+/* The bar behind the dot: orange on the left, green on the right. */
 .track {
   position: relative;
   display: block;
@@ -127,6 +130,7 @@ td.gauge {
   background: linear-gradient(to right, var(--review-soft) 50%, var(--ok-soft) 50%);
 }
 
+/* The dot that shows the result. */
 .marker {
   position: absolute;
   top: 50%;
@@ -149,6 +153,7 @@ td .question {
   white-space: nowrap;
 }
 
+/* The status label: "Within limit" is green, "Needs review" is orange. */
 .pill {
   background: var(--ok-soft);
   color: var(--ok);
@@ -169,6 +174,7 @@ td .question {
   margin-top: 0.25rem;
 }
 
+/* On phones each table row becomes a small block, so nothing is cut off. */
 @media (max-width: 40rem) {
   .ratios thead {
     display: none;

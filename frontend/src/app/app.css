@@ -1,3 +1,4 @@
+/* Styles for the main screen only (app.html). :host means the component itself. */
 :host {
   display: grid;
   min-height: 100vh;
@@ -13,6 +14,7 @@
   color: #ffffff;
 }
 
+/* Logo and app name. */
 .brand {
   display: flex;
   align-items: center;
@@ -31,6 +33,7 @@
   border-color: #b4bfd8;
 }
 
+/* The white "New case" button. */
 .rail .new-case {
   background: #ffffff;
   border-color: #ffffff;
@@ -61,6 +64,7 @@ ul {
   list-style: none;
 }
 
+/* One case in the list. */
 .rail .case {
   display: grid;
   justify-content: stretch;
@@ -83,10 +87,12 @@ ul {
   border-color: transparent;
 }
 
+/* The case that is open now. */
 .rail .case[aria-current='true'] {
   background: #2f4275;
 }
 
+/* The work area on the right. */
 main {
   min-width: 0;
   width: 100%;
@@ -94,6 +100,7 @@ main {
   padding: 1.5rem 1rem 3rem;
 }
 
+/* Company name, loan amount, status and date. */
 .case-header {
   display: grid;
   gap: 0.75rem;
@@ -122,6 +129,7 @@ dd .pill {
   background: var(--line);
 }
 
+/* The help text when there are no cases. */
 .empty {
   display: grid;
   gap: 0.5rem;
@@ -129,6 +137,7 @@ dd .pill {
   padding: 4rem 0;
 }
 
+/* The "New case" window. */
 dialog {
   width: min(26rem, calc(100vw - 2rem));
   padding: 1.5rem;
@@ -139,6 +148,7 @@ dialog {
   box-shadow: 0 1.5rem 4rem rgb(8 14 30 / 45%);
 }
 
+/* The dark layer behind the window. */
 dialog::backdrop {
   background: rgb(8 14 30 / 55%);
 }
@@ -183,6 +193,7 @@ legend {
   font-weight: 400;
 }
 
+/* The real radio button is invisible but still works. We style the text next to it. */
 .segments input {
   position: absolute;
   inset: 0;
@@ -216,6 +227,7 @@ legend {
   outline-offset: 2px;
 }
 
+/* The amount field with the currency written inside it. */
 .with-prefix {
   position: relative;
 }
@@ -250,6 +262,7 @@ legend {
   }
 }
 
+/* On wide screens the case list sits beside the work area. */
 @media (min-width: 56rem) {
   :host {
     grid-template-columns: 17rem minmax(0, 1fr);

@@ -4,12 +4,15 @@ Dubai Star is healthy. Its three pages are saved as one file and as three separa
 Al Noor Foods is weaker, so its ratios need review. Its fourth file contradicts its second.
 """
 
+# Each statement below is a title and a list of rows. Each row is a label and an amount.
+
 from pathlib import Path
 
 import pymupdf
 
 NOTICE = "FICTIONAL SAMPLE. Not a real company. Amounts in AED. Year ended 31 December 2025."
 
+# A healthy company: all of its checked ratios are within the sample limits.
 DUBAI_STAR = [
     (
         "Statement of financial position",
@@ -54,6 +57,7 @@ DUBAI_STAR = [
     ),
 ]
 
+# A weaker company: three of its ratios need review.
 AL_NOOR = [
     (
         "Statement of financial position",
@@ -103,6 +107,7 @@ AL_NOOR = [
 ]
 
 
+# Create one PDF, with one page for each statement.
 def save(path: Path, company: str, pages) -> None:
     with pymupdf.open() as pdf:
         for title, rows in pages:
@@ -111,12 +116,14 @@ def save(path: Path, company: str, pages) -> None:
             page.insert_text((60, 92), NOTICE, fontsize=9)
             page.insert_text((60, 130), title, fontsize=13)
             for i, (label, amount) in enumerate(rows):
+                # Each row is written 22 points lower than the one before it.
                 y = 160 + i * 22
                 page.insert_text((60, y), label)
                 page.insert_text((420, y), amount)
         pdf.save(path)
 
 
+# Everything below runs when you start this file. It writes the PDFs next to it.
 here = Path(__file__).parent
 save(here / "dubai-star-trading-2025.pdf", "Dubai Star Trading LLC", DUBAI_STAR)
 for name, page in zip(("balance-sheet", "profit-and-loss", "cash-flow"), DUBAI_STAR, strict=True):

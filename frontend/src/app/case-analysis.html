@@ -1,10 +1,12 @@
 @if (analysis.error()) {
   <p role="alert" class="error">The figures and ratios could not be loaded.</p>
 } @else if (analysis.hasValue()) {
+  <!-- Warnings come first, so nobody misses them. -->
   @for (warning of analysis.value().warnings; track warning) {
     <p role="alert" class="warning">{{ warning }}</p>
   }
 
+  <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
   <section aria-labelledby="ratios">
     <h2 id="ratios">Ratios</h2>
     <p class="summary">{{ summary() }}</p>
@@ -33,6 +35,7 @@
             @if (ratio.value !== null) {
               <td class="number result">{{ withUnit(ratio.value, ratio) }}</td>
               @if (position(ratio); as left) {
+                <!-- The small chart. The dot is the result and the line in the middle is the limit. -->
                 <td class="gauge" aria-hidden="true">
                   <span class="track">
                     <span
@@ -73,6 +76,7 @@
     </p>
   </section>
 
+  <!-- Table 2: the figures from the PDFs. Click a source to see its page. -->
   <section aria-labelledby="figures">
     <h2 id="figures">Figures used</h2>
     <div class="table-scroll">

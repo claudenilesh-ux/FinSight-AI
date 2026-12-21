@@ -1,3 +1,4 @@
+<!-- The left side: logo, "New case" button and the list of cases. -->
 <aside class="rail">
   <p class="brand">
     <img src="favicon.svg" alt="" width="28" height="28" />
@@ -15,6 +16,7 @@
   } @else if (cases().length) {
     <nav aria-label="Cases">
       <ul>
+        <!-- Repeat this block for every case. -->
         @for (case of cases(); track case.id) {
           <li>
             <button
@@ -36,6 +38,7 @@
   <p class="fine-print">Practice project. Use fictional companies only.</p>
 </aside>
 
+<!-- The right side: the open case, or a short help text if there are no cases. -->
 <main>
   @if (selected(); as case) {
     <header class="case-header">
@@ -57,6 +60,7 @@
         </div>
       </dl>
     </header>
+    <!-- This tag shows another component: case-documents.ts. -->
     <app-case-documents [case]="case" />
   } @else if (listState() === 'ready') {
     <div class="empty">
@@ -68,6 +72,7 @@
   }
 </main>
 
+<!-- The "New case" window. It stays hidden until showModal() opens it. -->
 <dialog #dialog aria-labelledby="new-case" (close)="resetForm()">
   <header>
     <h2 id="new-case">New case</h2>
@@ -93,6 +98,7 @@
       </p>
     </div>
 
+    <!-- Two buttons to choose the currency. Only one can be active. -->
     <fieldset class="field">
       <legend>Currency</legend>
       <div class="segments">

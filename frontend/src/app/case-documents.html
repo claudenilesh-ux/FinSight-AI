@@ -1,3 +1,4 @@
+<!-- The list of uploaded PDFs and the upload area. -->
 <section class="panel documents" aria-labelledby="documents">
   <h2 id="documents">Documents</h2>
   @if (documents.error()) {
@@ -32,6 +33,7 @@
     </ul>
   }
 
+  <!-- Choose or drop files here, then press Upload. -->
   <form (submit)="$event.preventDefault(); upload(picker)">
     <div class="drop" [class.chosen]="chosen()">
       <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -61,6 +63,7 @@
 @if (documents.hasValue()) {
   <div class="panel results">
     @if (documents.value().length) {
+      <!-- The ratios and figures. This is another component: case-analysis.ts. -->
       <app-case-analysis
         [documents]="documents.value()"
         (showSource)="showSource($event, documents.value())"
@@ -76,6 +79,7 @@
     }
 
     @if (opened(); as document) {
+      <!-- The text we read from the opened PDF, page by page. -->
       <section class="source" aria-labelledby="source">
         <h2 id="source">Text found in {{ document.filename }}</h2>
         @if (pages.error()) {

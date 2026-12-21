@@ -1,5 +1,7 @@
+/* Styles shared by the whole app: colours, text, forms, buttons and tables. */
 :root {
   color-scheme: light dark;
+  /* Colour names used everywhere. light-dark() holds the light and the dark theme colour. */
   --page: light-dark(#eef1f6, #10172a);
   --panel: light-dark(#ffffff, #182138);
   --ink: light-dark(#16213a, #e7ebf5);
@@ -20,6 +22,7 @@
   --ring: 0 0 0 3px light-dark(rgb(43 79 168 / 25%), rgb(157 184 255 / 30%));
 }
 
+/* Count borders and padding as part of an element's width. */
 *,
 ::before,
 ::after {
@@ -57,6 +60,7 @@ h2 {
   font-weight: 600;
 }
 
+/* Message lines take no space while they are empty. */
 p:empty {
   display: none;
 }
@@ -70,6 +74,7 @@ p:empty {
   color: var(--danger);
 }
 
+/* A clear outline for people who use the keyboard. */
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -101,6 +106,7 @@ fieldset {
   border: 0;
 }
 
+/* Text fields and buttons share these basics. */
 input,
 button {
   min-height: 2.75rem;
@@ -156,6 +162,7 @@ button:hover {
   border-color: var(--accent);
 }
 
+/* The main button of a form, filled with colour. */
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -171,6 +178,7 @@ button:active:not(:disabled) {
   transform: translateY(1px);
 }
 
+/* Small buttons that show only an icon. */
 button.icon-only {
   width: 2.25rem;
   min-height: 2.25rem;
@@ -203,6 +211,7 @@ button.icon-only {
   white-space: nowrap;
 }
 
+/* A button that looks like a link. */
 button.link {
   min-height: 1.5rem;
   padding: 0;
@@ -226,6 +235,7 @@ button:disabled {
   cursor: default;
 }
 
+/* No animations for people who turned them off on their computer. */
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
@@ -234,6 +244,7 @@ button:disabled {
 
 /* Tables */
 
+/* Wide tables scroll sideways on small screens. */
 .table-scroll {
   overflow-x: auto;
 }
@@ -260,6 +271,7 @@ thead th {
   font-weight: 500;
 }
 
+/* Numbers line up on the right, with digits of equal width. */
 .number {
   text-align: right;
   white-space: nowrap;

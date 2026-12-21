@@ -1,8 +1,10 @@
+/* Styles for the documents area only (case-documents.html). */
 :host {
   display: grid;
   gap: 1.5rem;
 }
 
+/* A box with its own background. */
 .panel {
   min-width: 0;
   padding: 1.25rem;
@@ -28,6 +30,7 @@ ul {
   list-style: none;
 }
 
+/* One PDF in the list. */
 .document {
   justify-content: flex-start;
   gap: 0.75rem;
@@ -52,11 +55,13 @@ ul {
   font-weight: 400;
 }
 
+/* The PDF that is open now. */
 .document[aria-pressed='true'] {
   background: var(--hover);
   border-color: var(--accent);
 }
 
+/* The area where files can be dropped. */
 .drop {
   position: relative;
   display: grid;
@@ -134,6 +139,7 @@ h3 {
   font-weight: 600;
 }
 
+/* The text from a PDF page. It keeps its original spaces. */
 pre {
   margin: 0;
   padding: 1rem;
@@ -145,6 +151,7 @@ pre {
     monospace;
 }
 
+/* On wide screens the documents sit to the right of the results. */
 @media (min-width: 75rem) {
   :host {
     grid-template-columns: minmax(0, 1fr) 18rem;

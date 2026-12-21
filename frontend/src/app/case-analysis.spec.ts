@@ -1,9 +1,12 @@
+// Test for the results tables. The API's answer is made up.
+
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { CaseAnalysis } from './case-analysis';
 import { Analysis, CaseDocument, Figure } from './cases-api';
 
+// One ratio needs review, one is within its limit and one could not be calculated.
 const ANALYSIS: Analysis = {
   figures: [
     {

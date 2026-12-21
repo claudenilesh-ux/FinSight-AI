@@ -1,3 +1,5 @@
+// Shows the results of one case: the ratios, their limits and the figures used.
+
 import { DecimalPipe } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import { Component, computed, input, output } from '@angular/core';
@@ -12,6 +14,7 @@ import { Analysis, CaseDocument, Figure, Ratio } from './cases-api';
 export class CaseAnalysis {
   /** All documents of one case, at least one. A new list loads the results again. */
   readonly documents = input.required<CaseDocument[]>();
+  // An output sends a message to the parent component. Here: "show me this figure's page".
   readonly showSource = output<Figure>();
 
   // The API does all the arithmetic. This component only shows the results.
@@ -28,6 +31,7 @@ export class CaseAnalysis {
   /** The main finding in one sentence. It counts results and never suggests a decision. */
   protected readonly summary = computed(() => {
     const ratios = this.analysis.hasValue() ? this.analysis.value().ratios : [];
+    // checked: ratios that have a limit. review: the ones outside their limit.
     const checked = ratios.filter((ratio) => ratio.needs_review !== null);
     const review = checked.filter((ratio) => ratio.needs_review);
     const failed = ratios.filter((ratio) => ratio.value === null).length;
@@ -42,10 +46,12 @@ export class CaseAnalysis {
     return parts.join(' ');
   });
 
+  // '1.89' becomes '1.89 times', and '7.50' becomes '7.50%'.
   protected withUnit(value: string, ratio: Ratio) {
     return value + (ratio.unit === 'percent' ? '%' : ' times');
   }
 
+  // The limit as text, such as 'At least 1.25 times'. Empty if there is no limit.
   protected limit(ratio: Ratio) {
     if (ratio.minimum !== null) return `At least ${this.withUnit(ratio.minimum, ratio)}`;
     if (ratio.maximum !== null) return `At most ${this.withUnit(ratio.maximum, ratio)}`;

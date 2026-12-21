@@ -1,7 +1,11 @@
+# This file tells Docker how to run our database.
+# Start it with: docker compose up -d --wait
+
 name: finsight
 
 services:
   db:
+    # The ready-made PostgreSQL version 17.
     image: postgres:17
     environment:
       POSTGRES_USER: finsight
@@ -11,7 +15,9 @@ services:
       # 5432 is used by another local project. 127.0.0.1 keeps it off the network.
       - "127.0.0.1:5433:5432"
     volumes:
+      # Keep the data in a Docker volume, so it survives when the container is replaced.
       - db-data:/var/lib/postgresql/data
+    # Docker asks the database every 2 seconds if it is ready.
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "finsight"]
       interval: 2s
