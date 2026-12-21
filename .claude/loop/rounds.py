@@ -83,7 +83,6 @@ def new_stage(size):
 def reset_limits(log):
     log["feature_rounds"] = 0
     log["returns"] = {}  # How many times each problem came back.
-    log["review_is_clean"] = False
     log["ended"] = False
     # After "resume" the limits are new, but the open problems are still open.
     old_stages = log.get("stages", {})
@@ -175,9 +174,8 @@ def stop_reason(log, stage):
 
 def answer_for_clean_check(log, check):
     log["stages"][check] = new_stage(log["size"])
-    if check == "review":
-        log["review_is_clean"] = True
-    if log["review_is_clean"] and not all_open(log):
+    # The review must come last, so that it has seen every fix.
+    if check == "review" and not all_open(log):
         log["ended"] = True
         return "STOP: DONE"
     return f"CONTINUE ({check} is clean)"
@@ -185,8 +183,6 @@ def answer_for_clean_check(log, check):
 
 def answer_for_round(log, stage):
     count_round(log, stage)
-    # The code will change now, so an earlier clean review no longer counts.
-    log["review_is_clean"] = False
     reason = stop_reason(log, stage)
     if reason:
         log["ended"] = True

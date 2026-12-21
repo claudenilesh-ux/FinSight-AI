@@ -164,7 +164,7 @@ Spec: `specs/01-loop-safeguards.md`. These protect the agents that build the app
 | Repeated action detection | Verified | Tests, and Claude Code itself: a `worker` agent ran the same command 5 times, and calls 4 and 5 were blocked with the reason. A small local program played the AI model, so how a live model reacts to the block is not tested yet |
 | Adaptive budgets and termination conditions | Verified | Tests for every reason |
 | Progress monitoring | Verified | Tests; used for this feature itself, see the Result in the spec |
-| Test totals | Verified | 60 loop tests and 92 API tests passed, evals 19 of 19 |
+| Test totals | Verified | 61 loop tests and 92 API tests passed, evals 19 of 19 |
 
 ## Files
 

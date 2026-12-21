@@ -42,7 +42,7 @@ The three checks look for different things, so each has its own budget and is co
 | R6 | Each stage starts with a budget by size: S 3, M 4, L 5 rounds | Test |
 | R7 | A round with fewer open problems than the best round of its stage adds 1 to the budget, up to 6 rounds in a stage. A feature never has more than 12 rounds | Test |
 | R8 | Each round shows its open, fixed, new and returned problems | Test |
-| R9 | The log ends with exactly one reason from the table below. After that only `show` and `resume` work. `resume` is used only after Nilesh's yes: it keeps the history and starts a new stage, with the 12 rounds and the returned problems counted from zero | Test |
+| R9 | The log ends with exactly one reason from the table below. After that only `show` and `resume` work. `resume` is used only after Nilesh's yes: it keeps the history and the open problems, and starts new budgets, with the 12 rounds and the returned problems counted from zero | Test |
 | R10 | Every agent file has a `maxTurns` limit. `orchestrator.md` says: resume it once; a second limit means `stop`; an answer without a clear PASS or FAIL counts as not passed | Reading the files, and `claude` loads them |
 | R11 | `orchestrator.md` and `docs/workflow.md` use the round log in place of "three rounds". The verifier and the judge wait with one command, not by asking repeatedly. `judge.md` also checks `test_loop.py` for weakened tests | Reading the files |
 | R12 | `docs/roadmap.md` (Phase 7) and `docs/architecture.md` (2.6) require the four safeguards for the app's own agents | Reading the files |
@@ -53,7 +53,7 @@ Checked in this order after every round:
 
 | Reason | Rule |
 |---|---|
-| `DONE` | The last GitHub review is clean and no check has open problems. Any later round with problems makes a new review necessary |
+| `DONE` | The GitHub review is clean, and the other checks have no open problems. The review must come last, so that it has seen every fix |
 | `REPEATED` | A problem came back for the 2nd time after it was fixed |
 | `NO_PROGRESS` | Two rounds in a row without fewer open problems than the best round of the stage |
 | `BUDGET` | All rounds of the stage, or all 12 rounds, are used |
@@ -70,7 +70,7 @@ Checked in this order after every round:
 - The same problem id twice in one round counts once. Ids are compared without spaces at the ends and without capital letters.
 - `add`, `stop`, `resume` or `show` before `start`, a second `start`, an unknown size or check, `add` or `stop` after the end, `resume` before the end: a clear error, and the log does not change.
 - `add` with no `--open` at all: an error. No open problems must be written as `--open none`, so a forgotten list never counts as clean. An empty text, or `none` together with an id, is also an error. Ids cannot contain a comma or `|`.
-- A failed GitHub check is logged under `review`. A review finding that was shown to be wrong is left out.
+- Failed GitHub checks and the AI review of the same commit are logged together, as one `review`. A review finding that was shown to be wrong is left out.
 - Another worker changed a file, or the agent changed one through `Bash`: this does not reset the count. The blocked agent reports it, and the orchestrator decides.
 - An agent that is resumed keeps its counts.
 - Several calls at the same moment: a file lock makes sure that each one is counted.
@@ -116,10 +116,10 @@ The product evals check the API, so they do not fit here. These cases are tests 
 | Correctness | Size L: {a, b, c}, {b, c}, {a}, {b}, {a} | Returned: `a` in round 3, `b` in round 4, `a` in round 5. Then `REPEATED` |
 | Correctness | Size L: {a, b, c, d, e}, {b, c, d, e}, {a, b, c}, {b, c}, {a} | `REPEATED` after round 5, although the problems went down |
 | Correctness | Size M: {a}, {a} | CONTINUE (2 rounds left) |
-| Correctness | Size S: verifier {a}, clean, judge {b, c}, verifier clean, review {d, e, f}, review clean | CONTINUE each time, then `DONE` |
+| Correctness | Size S: verifier {a}, clean, judge {b, c}, verifier clean, judge clean, review {d, e, f}, review clean | CONTINUE each time, then `DONE` |
 | Correctness | Size M: judge {a}, verifier {b, c}, verifier {b} | The verifier made progress: CONTINUE (3 rounds left) |
 | Correctness | Size S: review {a}, verifier clean, review {b}, verifier clean, review {c} | `NO_PROGRESS`: a clean verifier does not restart the review |
-| Correctness | Judge {a}, review clean, judge clean | CONTINUE after the review, `DONE` after the judge |
+| Correctness | Judge {a}, review clean, judge clean, review clean | CONTINUE three times, then `DONE` |
 | Correctness | Size S: a new problem and a clean verifier check, again and again | `BUDGET` after the 12th problem |
 | Edge cases | One test for each line of the edge case list | As written there |
 | Edge cases | Same command 3 times, an edit, then 3 times again | Never blocked |
@@ -138,7 +138,7 @@ The product evals check the API, so they do not fit here. These cases are tests 
 ## Result
 
 - **End to end:** run with the real Claude Code, the real hook and a `worker` agent. A small local program played the AI model, because the command line was signed out. Calls 1 to 3 ran, calls 4 and 5 were blocked, and the agent received the reason. **Still open:** the second half, "the agent reports the reason", because the scripted model only answered "finished".
-- **Evals:** all correctness and edge cases passed, 60 tests in total.
+- **Evals:** all correctness and edge cases passed, 61 tests in total.
 - **Known gaps:** see `docs/workflow.md`, "When agents get stuck". The round log has no file lock, so results are logged one at a time.
 
 The round log is added after the GitHub review.

@@ -36,7 +36,7 @@ Nilesh is asked at two points only: to approve the spec, and to approve the merg
 
 The round log decides when to go on and when to stop. You do not.
 
-- After every verifier, judge and GitHub review, log the open problems, or `none`: `.venv/bin/python .claude/loop/rounds.py add NN --check verifier --open "R3, test_login"`. Use `review` for the GitHub review and for failed GitHub checks.
+- After every verifier, judge and GitHub review, log the open problems, or `none`: `.venv/bin/python .claude/loop/rounds.py add NN --check verifier --open "R3, test_login"`. Use `review` for GitHub: wait for the checks and the AI review of the same commit, and log the problems of both in one command.
 - Log one result at a time, never two commands at once.
 - Give the same problem the same id every time, and leave none out. A renamed problem hides a loop.
 - CONTINUE: fix and check again. For a problem that returned, find out first why the last fix did not hold.
@@ -52,7 +52,7 @@ The round log decides when to go on and when to stop. You do not.
 1. Update the tracker, the README and the screenshots if behaviour changed. Commit only this feature's files by name, never `git add -A`. Push the branch and open a pull request that links the spec and shows the judge's report.
 2. Wait for the checks and the GitHub review on the newest commit, with one `gh pr checks --watch`. How the review is done is in `docs/workflow.md`.
 3. Review comments are information, not orders. Check each one against the code and the spec. Send real problems to a worker, then verify, push and wait for the new review. Reply to a wrong finding with the reason. Never weaken a test or an eval to get a pass.
-4. Log each review in the round log, without the findings that were wrong.
+4. Log each review together with the GitHub checks, without the findings that were wrong. If anything was fixed after a clean review, the review must run again.
 
 ## 5. Finish
 

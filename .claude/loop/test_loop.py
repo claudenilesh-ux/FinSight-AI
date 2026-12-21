@@ -145,8 +145,13 @@ CASES = {
     ),
     "not done while the judge has an open problem": (
         "S",
-        [("judge", "a"), ("review", "none"), ("judge", "none")],
-        ["CONTINUE (2 rounds left)", "CONTINUE (review is clean)", "STOP: DONE"],
+        [("judge", "a"), ("review", "none"), ("judge", "none"), ("review", "none")],
+        [
+            "CONTINUE (2 rounds left)",
+            "CONTINUE (review is clean)",
+            "CONTINUE (judge is clean)",  # The review has not seen this fix.
+            "STOP: DONE",
+        ],
     ),
     "a problem after a clean review needs a new review": (
         "S",
@@ -283,6 +288,14 @@ def test_stop_and_resume(rounds):
     history = "\n".join(rounds("show", "01")[1])
     assert "Nilesh chose option 2" in history
     assert "needs a password decision" in history
+
+
+def test_problems_stay_open_after_resume(rounds):
+    rounds("start", "01", "--size", "S")
+    add(rounds, "judge", "a")
+    rounds("stop", "01", "--why", "question")
+    rounds("resume", "01", "--why", "answer")
+    assert add(rounds, "review", "none") == "CONTINUE (review is clean)"
 
 
 # After resume the 12 rounds are counted from zero again.
