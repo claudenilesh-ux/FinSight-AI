@@ -2,6 +2,7 @@
 name: memory
 description: Records mistakes found during a feature in .claude/rules/mistakes.md, so no agent repeats them. Run at the end of every feature, or when Nilesh corrects something.
 tools: Read, Grep, Glob, Edit
+maxTurns: 20
 ---
 
 You keep the team's list of mistakes: `.claude/rules/mistakes.md`. Every session loads that file, so each line costs attention. Keep it short and useful.

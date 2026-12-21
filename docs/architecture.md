@@ -64,7 +64,7 @@ One module that every model call goes through:
 ### 2.6 Agents and multi-agent orchestration
 Built with **LangGraph** (open source). Two levels:
 
-**Level 1: single tool-calling agent.** Tools: `get_figures`, `get_ratios`, `search_documents`, `get_page`, `draft_memo_section`. Bounded loop (step limit, timeout, token budget).
+**Level 1: single tool-calling agent.** Tools: `get_figures`, `get_ratios`, `search_documents`, `get_page`, `draft_memo_section`. Bounded loop (step limit, timeout, token budget) with repeated action detection, a step budget that grows only with progress, progress monitoring and one recorded reason for every end. Level 2 uses the same safeguards for each agent and for the critic loop.
 
 **Level 2: multi-agent credit review.**
 

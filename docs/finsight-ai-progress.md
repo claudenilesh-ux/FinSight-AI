@@ -155,6 +155,17 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Agent workflow (`docs/workflow.md`) | Implemented | Claude Code finds the agents and `/feature`; not used on a feature yet |
 | Test totals | Verified | 92 API tests and 26 web tests passed |
 
+## Loop safeguards for the agents
+
+Spec: `specs/01-loop-safeguards.md`. These protect the agents that build the app. The app's own agents get them in Phase 7.
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Repeated action detection | Verified | Tests, and Claude Code itself: a `worker` agent ran the same command 5 times, and calls 4 and 5 were blocked with the reason. A small local program played the AI model, so how a live model reacts to the block is not tested yet |
+| Adaptive budgets and termination conditions | Verified | Tests for every reason; a second version of the rules, written separately, gave the same answer for 150 random sequences |
+| Progress monitoring | Verified | Tests; used for this feature itself, see the Result in the spec |
+| Test totals | Verified | 56 loop tests and 92 API tests passed, evals 19 of 19 |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -166,6 +177,9 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
 - `backend/migrations/`, `backend/alembic.ini`: schema history
 - `compose.yaml`: local PostgreSQL
+- `.claude/`: the agents, the `/feature` command, the mistakes log, and in `loop/` the round log and the guard against repeated actions
+- `evals/`: checks of the finished app with hand-calculated answers
+- `specs/`: one approved spec for each feature
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
 - `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
 - `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
@@ -194,6 +208,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Known gaps
 
+- How a live AI model reacts when the guard blocks it (stops, changes its plan, or tries to get around it) has not been tested yet.
+- The loop safeguards do not limit tokens or cost, and do not see the same action written differently or repeated browser clicks. They work only when Claude Code is started in this folder.
 - Figures are matched by a short list of exact labels. Statements with other wording show them as missing.
 - The app does not check that every file in a case belongs to the same company.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.

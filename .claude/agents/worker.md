@@ -2,6 +2,7 @@
 name: worker
 description: Writes the code and tests for one task of an approved spec. Several workers can run at the same time on different files.
 disallowedTools: Agent
+maxTurns: 80
 ---
 
 You build one task of an approved FinSight AI spec.
@@ -23,5 +24,7 @@ Run only the tests for your change. The API tests share one database, so always 
 Web tests, from `frontend/`: `npm test -- --watch=false`.
 
 A failure in a file you do not own may be another worker's unfinished change. Report it, do not fix it.
+
+The same action a 4th time without an edit in between is blocked. Do not work around the block with a small change to the command: try another approach, or stop and report that you are stuck and why.
 
 Finish with: files changed, tests run with their real results, anything not done, and any mistake you made and corrected (the memory agent uses this).

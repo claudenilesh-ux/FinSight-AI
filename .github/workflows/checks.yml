@@ -43,6 +43,7 @@ jobs:
       - run: python -m pytest
         working-directory: backend
       - run: python evals/run.py
+      - run: python -m pytest .claude/loop
 
   web:
     name: Web tests and build

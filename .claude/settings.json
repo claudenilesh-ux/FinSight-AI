@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -r \"$CLAUDE_PROJECT_DIR\"/.claude/loop/guard.py ] || python3 \"$CLAUDE_PROJECT_DIR\"/.claude/loop/guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -r \"$CLAUDE_PROJECT_DIR\"/.claude/loop/guard.py ] || python3 \"$CLAUDE_PROJECT_DIR\"/.claude/loop/guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

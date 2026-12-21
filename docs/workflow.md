@@ -47,6 +47,27 @@ Workers share one folder and one branch, so there is nothing to merge between th
 1. **The spec.** A yes also allows commits and pushes on that feature's branch, and its pull request.
 2. **The merge.** Always a separate yes, after the verifier, the judge, the checks and the review have passed.
 
+## When agents get stuck
+
+Agents can run in circles: the same command again, or a fix that breaks something else. Two small Python programs in `.claude/loop/` prevent this. They follow fixed rules, so no agent decides for itself that it may go on.
+
+| Safeguard | How it works |
+|---|---|
+| Repeated action detection | `guard.py` runs before every command, read, search and edit of an agent. The same action a 4th time is blocked. A successful edit resets the count for commands, reads and searches, so testing again after a fix is fine. The same edit is not reset. Your own session is never blocked |
+| Adaptive budgets | A check that finds problems uses one round. A small feature has 3 rounds, a medium one 4 and a large one 5. Fewer open problems than in every earlier round earns one more, up to 6. A clean check starts a new budget and a new comparison. No feature gets more than 12, unless Nilesh says to go on |
+| Progress monitoring | `rounds.py` logs each round: open, fixed, new and returned problems |
+| Termination conditions | The loop ends with one reason: `DONE`, `REPEATED` (a problem came back twice), `NO_PROGRESS` (two rounds without fewer problems), `BUDGET` (no rounds left) or `BLOCKED` (you must decide) |
+
+Look at a feature's rounds at any time:
+
+```bash
+.venv/bin/python .claude/loop/rounds.py show 01
+```
+
+Each agent also has a limit on its number of steps (`maxTurns` in its file).
+
+What this does not catch: the same action written a little differently, repeated browser clicks, and the use of tokens or money. The block works only when Claude Code was started in the `FinSightAI` folder. The round log is only as honest as the orchestrator that fills it in: compare it with the verifier's and the judge's reports if a result looks too good.
+
 ## GitHub review
 
 Two things look at every pull request:
@@ -54,6 +75,6 @@ Two things look at every pull request:
 1. **Checks** (`.github/workflows/checks.yml`): all tests, the build and the evals. No AI.
 2. **AI review.** Until a GitHub reviewer is connected, the orchestrator runs `/code-review` with `--comment` on the pull request, which posts the findings there. A connected reviewer replaces this step.
 
-Every new push needs a new review, because a review only covers the commit it looked at. The one exception is the memory agent's commit, which changes only `mistakes.md` and needs green checks but no new review. After three rounds the orchestrator stops and asks.
+Every new push needs a new review, because a review only covers the commit it looked at. The one exception is the memory agent's commit, which changes only `mistakes.md` and needs green checks but no new review. The round log decides when to stop.
 
 GitHub cannot block a merge on this private repository without a paid plan, so the merge rule depends on the agents and on Nilesh.

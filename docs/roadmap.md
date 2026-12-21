@@ -45,9 +45,10 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 ## Phase 7: Tool-calling agent and memo
 - One agent with tools `get_figures`, `get_ratios`, `search_documents`, `get_page`, `draft_memo_section`.
 - Step limit, timeout, token budget; trace of every step stored and shown.
+- Loop safeguards, as in the development workflow (`docs/workflow.md`): repeated tool calls are detected, the step budget grows only with progress, progress is measured after every step, and every run ends with one recorded reason.
 - Draft credit memo; human approves, edits or rejects; only approved memos are saved as final.
 - **Concepts:** function calling, tool schemas, agent loops, bounded autonomy, human in the loop.
-- **Done when:** memo numbers all match the engine, every sentence is cited, and the agent stops within its limits on every sample.
+- **Done when:** memo numbers all match the engine, every sentence is cited, the agent stops within its limits on every sample, and a test agent that repeats itself is stopped with the right reason.
 
 ## Phase 8: Multi-agent orchestration
 - LangGraph graph: supervisor, three statement analysts **in parallel**, risk analyst, writer, critic loop, human approval.
