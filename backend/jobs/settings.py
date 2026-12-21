@@ -6,6 +6,8 @@
 import os
 from dataclasses import dataclass
 
+import redis
+from arq.connections import RedisSettings
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -24,9 +26,44 @@ class JobSettings:
     processing_delay_seconds: float  # evals only: an extra wait inside each job (0 to 30)
 
 
+# What a wrong REDIS_URL says. The value itself is not repeated: it can hold a password.
+REDIS_URL_HELP = "REDIS_URL must be a Redis address like redis://127.0.0.1:6379/0 (redis:// or rediss://)."
+
+
 # The Redis address. The API needs only this setting.
+# Raises SettingsError for an address that is not a usable redis:// or rediss:// one,
+# for example "localhost:6379" without the scheme, or a port that is not a number.
 def read_redis_url() -> str:
-    return os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
+    url = os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
+    if not url.startswith("redis://") and not url.startswith("rediss://"):
+        raise SettingsError(REDIS_URL_HELP)
+    # arq reads the address the same way when it connects, so this finds a bad port too.
+    try:
+        RedisSettings.from_dsn(url)
+    except (RuntimeError, ValueError):
+        raise SettingsError(REDIS_URL_HELP) from None
+    # arq ignores options after "?", but the health check's Redis client uses them.
+    if not redis_client_accepts(url):
+        raise SettingsError(REDIS_URL_HELP)
+    return url
+
+
+# True when the Redis client (the one the health check uses) accepts the address,
+# including its options after "?", for example ?socket_timeout=5.
+# An unknown option like ?foo=bar raises TypeError, a wrong value raises ValueError.
+# Nothing connects here: make_connection only builds the connection object.
+def redis_client_accepts(url: str) -> bool:
+    try:
+        client = redis.Redis.from_url(url)
+    except (TypeError, ValueError):
+        return False
+    try:
+        client.connection_pool.make_connection()
+    except (TypeError, ValueError):
+        return False
+    finally:
+        client.close()
+    return True
 
 
 # Read a number of seconds and check that it is between lowest and highest.

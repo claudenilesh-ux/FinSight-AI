@@ -253,14 +253,15 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 |---|---|---|
 | Dubai Star as three separate files, read by a real worker: same 6 ratios, `documents_processing` 0 | Verified | Correctness eval 4 of 4 |
 | Upload answers 202 at once with `status: "queued"`; quick checks (size, PDF, password, damage, page count, duplicate) stay in the request | Verified | API tests; evals |
-| Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 412 API tests; job tests in both delete orders |
-| Pages read in a process pool (spawn, 4 processes, parent watch) | Verified | Benchmark, 50 pages: 0.58 s one by one, 0.23 s in the pool (2.5x); earlier runs 2.6x to 3.5x |
+| Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 464 API tests; job tests in both delete orders |
+| Pages read in a process pool (spawn, 4 processes, parent watch) | Verified | Benchmark, 50 pages: 2.5x to 4.3x faster in the pool across 6 runs (latest 0.79 s one by one, 0.18 s in the pool) |
 | No lost job: worker stopped, killed (SIGKILL) or stopped (SIGTERM) mid-job, and Redis down at upload | Verified | Jobs eval suite 7 of 7, with a real worker and real signals; no pool process left after SIGKILL |
 | Sweep at start and every minute re-queues waiting documents | Verified | Job tests just under and over each limit; eval with Redis down at upload |
 | Analysis uses only ready documents and reports `documents_processing` | Verified | API tests with mixed statuses and two cases |
-| `/health` reports `"queue"`; stays 200 when only the queue is down | Verified | API tests with a closed Redis port |
+| `/health` reports `"queue"`; stays 200 when only the queue is down, also with a malformed `REDIS_URL` | Verified | API tests with a closed Redis port and a bad address |
+| Analysis reports `documents_failed`, and the results say a failed file is not included | Verified | API and web tests |
 | One `jobs` log line per job, never page text | Verified | Real worker output read by the evals |
-| Web: "Processing…", polling every 2 s, analysis reloads only on ready or failed, page viewer waits for ready, keeps polling after a failed refresh | Verified | 69 web tests; browser by the verifier at 375 px, light and dark |
+| Web: "Processing…", polling every 2 s, analysis reloads only on ready or failed, page viewer waits for ready, keeps polling after a failed refresh | Verified | 71 web tests; browser by the verifier and judge at 375 px, light and dark |
 
 ## Files
 
@@ -329,8 +330,7 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 - While "Newer" or "Older" loads, the button is disabled, so keyboard focus can be lost until the page arrives.
 - A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
 - A read stuck inside the PDF library can only be ended by replacing the whole process pool, which also restarts other jobs' reads (they get their try back).
-- If starting a new page-reading pool fails (for example when the machine runs out of resources), the worker keeps the stopped pool and files fail until the worker is restarted; the pool warm-up also has no time limit (verifier note V-8).
-- A PDF that opens but breaks on one page while its text is read ends with the general "Processing failed" message after 3 tries, not the reader's own message.
+- If no page-reading pool can be started at all, each waiting job tries to start one in turn (up to 30 s each); such tries are not counted, so they are limited only by arq's 5 runs and then the sweep.
 - The job queue has no screen of its own: no list of jobs and no way to cancel one.
 - The README run steps need three terminals: API, worker and web app.
 - The number check ignores signs and percent signs, and does not see numbers written as words ("two times").

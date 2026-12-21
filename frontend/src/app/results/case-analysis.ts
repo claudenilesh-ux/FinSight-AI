@@ -125,6 +125,22 @@ export class CaseAnalysis {
     return `${count} documents still processing. Their figures are not included yet.`;
   });
 
+  // The note about documents that failed, or '' when there are none.
+  // Without it, the ratios would look as if the file was never uploaded.
+  protected readonly failedNote = computed(() => {
+    if (!this.analysis.hasValue()) {
+      return '';
+    }
+    const count = this.analysis.value().documents_failed;
+    if (count === 0) {
+      return '';
+    }
+    if (count === 1) {
+      return '1 document could not be processed and is not included.';
+    }
+    return `${count} documents could not be processed and are not included.`;
+  });
+
   // Runs when the user clicks "Explain" on a ratio row.
   protected async explain(ratio: Ratio) {
     // The buttons are disabled while one runs. This is a second guard.

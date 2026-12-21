@@ -453,6 +453,7 @@ def test_only_ready_documents_are_used_and_unfinished_ones_are_counted(process_n
 
     result = analysis_of(case_id)
     assert result["documents_processing"] == 2
+    assert result["documents_failed"] == 1
     assert checked_ids(result) == [ready["id"]]
     for figure in result["figures"]:
         assert figure["document_id"] in (None, ready["id"])
@@ -477,3 +478,42 @@ def test_two_cases_each_count_and_use_only_their_own_documents(process_now):
     assert checked_ids(second_result) == [second_ready["id"]]
     assert ratio_values(second_result) == [None, None, "2.33", None, "0.88", None]
     assert ratio_values(first_result) == ["1.89", "1.40", "2.33", "7.50", "0.88", "13.33"]
+
+
+# A failed document is counted, so the analyst knows a file was left out.
+# The ratios come from the ready document only.
+def test_a_failed_document_is_counted_and_not_used(process_now):
+    case_id = new_case()
+    balance_sheet = SEPARATE_FILES[0]
+    ready = upload_ready(process_now, case_id, balance_sheet.read_bytes(), "ready.pdf")
+    failed = upload_ready(process_now, case_id, SAMPLE, "failed.pdf")
+    set_status(failed["id"], "failed")
+
+    result = analysis_of(case_id)
+    assert result["documents_failed"] == 1
+    assert result["documents_processing"] == 0
+    assert checked_ids(result) == [ready["id"]]
+    # The balance sheet alone gives the current ratio and debt to equity, nothing more.
+    assert ratio_values(result) == [None, None, "2.33", None, "0.88", None]
+
+
+# With no failed document the count is 0, not missing.
+def test_no_failed_document_gives_zero(process_now):
+    case_id = new_case()
+    upload_ready(process_now, case_id, SAMPLE)
+    assert analysis_of(case_id)["documents_failed"] == 0
+
+
+# Case isolation: one case's failed documents are never counted in another case.
+def test_two_cases_each_count_only_their_own_failed_documents(process_now):
+    first, second = new_case(), new_case()
+    # The same file cannot be uploaded twice to one case, so each upload is a different file.
+    for path in (SEPARATE_FILES[0], SEPARATE_FILES[1]):
+        document = upload_ready(process_now, first, path.read_bytes(), path.name)
+        set_status(document["id"], "failed")
+    upload_ready(process_now, second, SAMPLE)
+    document = upload_ready(process_now, second, SEPARATE_FILES[2].read_bytes(), "bad.pdf")
+    set_status(document["id"], "failed")
+
+    assert analysis_of(first)["documents_failed"] == 2
+    assert analysis_of(second)["documents_failed"] == 1

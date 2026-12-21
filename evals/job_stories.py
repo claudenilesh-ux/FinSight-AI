@@ -221,6 +221,7 @@ def story_a_file_that_failed_three_times_stops(api, lab):
     assert api.get(f"/cases/{case_id}/documents/{document_id}/pages").json() == []
     analysis = api.get(f"/cases/{case_id}/analysis").json()
     assert analysis["documents_processing"] == 0
+    assert analysis["documents_failed"] == 1
     assert find_by_name(analysis["ratios"], "current_ratio")["value"] is None
 
 

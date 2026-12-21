@@ -16,12 +16,18 @@ from concurrent.futures.process import BrokenProcessPool
 
 import pymupdf
 
-from pdf.reader import check_pdf, page_text, pdf_lock
+from pdf.reader import DAMAGED, check_pdf, page_text, pdf_lock
 
 # A file with fewer pages is read as one range: splitting it costs more than it saves.
 FEWEST_PAGES_FOR_POOL = 8
 # The most parts one file is split into, and the most processes in the pool.
 MOST_PARTS = 4
+# The most a new pool may take to start and warm up. It normally takes about a second.
+WARM_UP_SECONDS = 30
+
+
+class PoolNotReady(Exception):
+    """A new pool did not start in time, or one of its processes died while starting."""
 
 
 # ---------- Runs inside each pool process ----------
@@ -52,12 +58,17 @@ def warm_up() -> int:
 
 
 # Read pages start to end - 1 (counted from 0, like Python's range).
+# A page the PDF library cannot read gives the same ValueError as extract_pages,
+# so a damaged file fails at once with its message instead of being tried again.
 def read_range(content: bytes, start: int, end: int) -> list[str]:
     texts = []
     with pdf_lock:
-        with pymupdf.open(stream=content, filetype="pdf") as pdf:
-            for number in range(start, end):
-                texts.append(page_text(pdf[number]))
+        try:
+            with pymupdf.open(stream=content, filetype="pdf") as pdf:
+                for number in range(start, end):
+                    texts.append(page_text(pdf[number]))
+        except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase) as error:
+            raise ValueError(DAMAGED) from error
     return texts
 
 
@@ -74,6 +85,8 @@ def pool_size() -> int:
 
 # Start a pool of processes and wait until every process is ready.
 # "spawn" starts each process fresh, which is safe with the threads the worker uses.
+# Raises PoolNotReady if the pool is not warm within WARM_UP_SECONDS; the half-started
+# pool is stopped, so no process is left behind.
 def new_pool() -> ProcessPoolExecutor:
     size = pool_size()
     pool = ProcessPoolExecutor(
@@ -82,13 +95,27 @@ def new_pool() -> ProcessPoolExecutor:
         initializer=watch_parent,
         initargs=(os.getpid(),),
     )
-    # One tiny task per process, so the first real file does not wait for processes to start.
+    try:
+        warm_up_pool(pool, size)
+    except Exception as error:
+        stop_pool(pool)
+        raise PoolNotReady(f"The page-reading pool did not start: {type(error).__name__}.") from error
+    return pool
+
+
+# One tiny task per process, so the first real file does not wait for processes to start.
+# All the tasks together may take at most WARM_UP_SECONDS.
+def warm_up_pool(pool: ProcessPoolExecutor, size: int) -> None:
+    deadline = time.monotonic() + WARM_UP_SECONDS
     warm_ups = []
     for _ in range(size):
         warm_ups.append(pool.submit(warm_up))
     for task in warm_ups:
-        task.result()
-    return pool
+        seconds_left = deadline - time.monotonic()
+        if seconds_left < 0:
+            seconds_left = 0
+        # Raises TimeoutError when the time is up.
+        task.result(timeout=seconds_left)
 
 
 # The pool's processes. Read them before shutdown, which forgets them.
@@ -102,7 +129,10 @@ def pool_processes(pool: ProcessPoolExecutor) -> list:
 
 # Stop a pool without waiting for its work: cancel what has not started and
 # stop every process, also one that is stuck on a page.
-def stop_pool(pool: ProcessPoolExecutor) -> None:
+# None (no pool) is allowed and does nothing.
+def stop_pool(pool: ProcessPoolExecutor | None) -> None:
+    if pool is None:
+        return
     processes = pool_processes(pool)
     pool.shutdown(wait=False, cancel_futures=True)
     for process in processes:

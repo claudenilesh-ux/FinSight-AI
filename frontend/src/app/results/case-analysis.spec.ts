@@ -111,6 +111,7 @@ const ANALYSIS: Analysis = {
   ],
   warnings: ['Check the documents before using these ratios.'],
   documents_processing: 0,
+  documents_failed: 0,
 };
 
 it('shows results with their source page, and the reason when there is no result', async () => {
@@ -491,4 +492,32 @@ it('says how many documents are still processing, in singular or plural', async 
   const none = await showResults(ANALYSIS);
   expect(note(none.page)).toBeNull();
   expect(none.page.textContent).not.toContain('still processing');
+});
+
+it('says how many documents could not be processed, in singular or plural', async () => {
+  const note = (page: HTMLElement) => page.querySelector('p.failed');
+
+  const one = await showResults({ ...ANALYSIS, documents_failed: 1 });
+  expect(note(one.page)!.textContent!.trim()).toBe(
+    '1 document could not be processed and is not included.',
+  );
+  TestBed.resetTestingModule();
+
+  const two = await showResults({ ...ANALYSIS, documents_failed: 2 });
+  expect(note(two.page)!.textContent!.trim()).toBe(
+    '2 documents could not be processed and are not included.',
+  );
+  TestBed.resetTestingModule();
+
+  const none = await showResults(ANALYSIS);
+  expect(note(none.page)).toBeNull();
+  expect(none.page.textContent).not.toContain('could not be processed');
+});
+
+it('shows the processing note and the failed note together', async () => {
+  const { page } = await showResults({ ...ANALYSIS, documents_processing: 1, documents_failed: 1 });
+  expect(page.querySelector('p.processing')!.textContent).toContain('1 document still processing');
+  expect(page.querySelector('p.failed')!.textContent).toContain(
+    '1 document could not be processed',
+  );
 });

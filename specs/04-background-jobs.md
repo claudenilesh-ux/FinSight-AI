@@ -72,7 +72,7 @@ An upload answers at once, and reading the pages runs as a background job in a s
 
 **`GET /cases/{id}/documents/{doc}/pages`:** unchanged. It returns `[]` for a document that is not ready.
 
-**`GET /cases/{id}/analysis`** adds `documents_processing: int`.
+**`GET /cases/{id}/analysis`** adds `documents_processing: int` and `documents_failed: int` (added after the GitHub review, R-3: a failed file is never left out silently; the web app says "N document(s) could not be processed and are not included.").
 
 **`GET /health`:** 200 `{"status":"ok","service":"finsight-ai","database":"ok","queue":"ok"|"unreachable"}`. It answers 503 only when the database is down, and still reports `queue`.
 

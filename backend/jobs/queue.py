@@ -13,7 +13,7 @@ import redis
 from arq.connections import RedisSettings, create_pool
 from fastapi import Depends
 
-from jobs.settings import read_redis_url
+from jobs.settings import SettingsError, read_redis_url
 
 logger = logging.getLogger("jobs")
 
@@ -40,8 +40,8 @@ def api_redis_settings() -> RedisSettings:
 
 
 # Open a short-lived connection, put the job on the queue, close the connection.
-async def put_job(document_id: UUID) -> None:
-    connection = await create_pool(api_redis_settings())
+async def put_job(document_id: UUID, settings: RedisSettings) -> None:
+    connection = await create_pool(settings)
     try:
         await connection.enqueue_job(
             PROCESS_DOCUMENT, str(document_id), _job_id=job_id_for(document_id)
@@ -55,8 +55,21 @@ async def put_job(document_id: UUID) -> None:
 # Sync, for the routes: FastAPI runs a sync route in a thread with no event loop,
 # so asyncio.run can start one here.
 def enqueue_document(document_id: UUID) -> bool:
+    # Step 1: read REDIS_URL and build the connection settings.
     try:
-        asyncio.run(asyncio.wait_for(put_job(document_id), ENQUEUE_DEADLINE_SECONDS))
+        settings = api_redis_settings()
+    except SettingsError as error:
+        # A wrong REDIS_URL. The upload still answers; the message says what to fix.
+        logger.warning("Could not queue document %s: %s", document_id, error)
+        return False
+    except (RuntimeError, ValueError) as error:
+        # Anything else arq refuses in the address.
+        logger.warning("Could not queue document %s: %s", document_id, type(error).__name__)
+        return False
+
+    # Step 2: connect and put the job on the queue, within the deadline.
+    try:
+        asyncio.run(asyncio.wait_for(put_job(document_id, settings), ENQUEUE_DEADLINE_SECONDS))
     except (OSError, redis.RedisError, TimeoutError) as error:
         # Only the id and the kind of error: never anything from the file.
         logger.warning(
@@ -70,14 +83,24 @@ def enqueue_document(document_id: UUID) -> bool:
 
 # The health check: a Redis PING on its own connection, with a 3 second timeout.
 def queue_is_reachable() -> bool:
-    client = redis.Redis.from_url(
-        read_redis_url(),
-        socket_connect_timeout=HEALTH_TIMEOUT_SECONDS,
-        socket_timeout=HEALTH_TIMEOUT_SECONDS,
-    )
+    try:
+        client = redis.Redis.from_url(
+            read_redis_url(),
+            socket_connect_timeout=HEALTH_TIMEOUT_SECONDS,
+            socket_timeout=HEALTH_TIMEOUT_SECONDS,
+        )
+    except SettingsError as error:
+        # A wrong REDIS_URL: the message says what to fix.
+        logger.warning("The queue is not reachable: %s", error)
+        return False
+    except (RuntimeError, ValueError) as error:
+        logger.warning("The queue is not reachable: %s", type(error).__name__)
+        return False
     try:
         client.ping()
-    except (OSError, redis.RedisError) as error:
+    except (OSError, redis.RedisError, TypeError) as error:
+        # TypeError is the last guard: an option the client does not know.
+        # read_redis_url already refuses those, so this should not happen.
         logger.warning("The queue is not reachable: %s", type(error).__name__)
         return False
     finally:

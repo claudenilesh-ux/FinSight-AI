@@ -14,7 +14,15 @@ import pytest
 import pdf.parallel
 from concurrent.futures.process import BrokenProcessPool
 
-from pdf.parallel import page_ranges, pool_processes, pool_size, ranges_for, read_pages, stop_pool
+from pdf.parallel import (
+    PoolNotReady,
+    page_ranges,
+    pool_processes,
+    pool_size,
+    ranges_for,
+    read_pages,
+    stop_pool,
+)
 from pdf.reader import check_pdf, extract_pages, pdf_lock
 
 BACKEND = Path(__file__).parents[1]
@@ -28,6 +36,26 @@ def make_pdf(page_count: int) -> bytes:
             if number % 3 != 0:
                 page.insert_text((60, 60), f"Page {number} of the test file")
         return pdf.tobytes()
+
+
+# A real PDF with one broken page. The page count says 3, so check_pdf accepts it, but
+# the page tree holds "null" in place of page 2, so the library fails on that page only.
+def make_pdf_with_a_broken_page() -> bytes:
+    with pymupdf.open(stream=make_pdf(3), filetype="pdf") as pdf:
+        # The catalog points to the page tree: "Pages" is for example "2 0 R".
+        page_tree_link = pdf.xref_get_key(pdf.pdf_catalog(), "Pages")[1]
+        page_tree = int(page_tree_link.split()[0])
+        first_page = pdf[0].xref
+        third_page = pdf[2].xref
+        pdf.xref_set_key(page_tree, "Kids", f"[{first_page} 0 R null {third_page} 0 R]")
+        return pdf.tobytes()
+
+
+# A warm-up that never finishes in time. It runs in a pool process, which finds it
+# by its name in this file.
+def warm_up_that_hangs() -> int:
+    time.sleep(60)
+    return os.getpid()
 
 
 # One warm pool for the whole file: starting one takes about a second.
@@ -104,6 +132,52 @@ def test_a_file_that_cannot_be_used_raises_value_error(pool, worker_lock_held):
         asyncio.run(asyncio.wait_for(read_pages(b"hello", pool), 10))
     with pytest.raises(ValueError, match="1 to 200 pages"):
         asyncio.run(asyncio.wait_for(read_pages(make_pdf(201), pool), 10))
+
+
+# A page the library cannot read fails like extract_pages does: a ValueError with the
+# reader's message, so the job fails at once instead of trying 3 times (GitHub review R-2).
+def test_a_broken_page_raises_the_damaged_message(pool, worker_lock_held):
+    content = make_pdf_with_a_broken_page()
+    with pytest.raises(ValueError, match="The PDF is damaged and cannot be read."):
+        asyncio.run(asyncio.wait_for(read_pages(content, pool), 10))
+    # The pool still works after it.
+    assert len(asyncio.run(asyncio.wait_for(read_pages(make_pdf(3), pool), 10))) == 3
+
+
+def test_the_broken_page_test_file_passes_the_quick_check():
+    content = make_pdf_with_a_broken_page()
+    assert check_pdf(content) == 3
+    with pytest.raises(ValueError, match="damaged"):
+        extract_pages(content)
+
+
+# A pool whose warm-up hangs gives up after WARM_UP_SECONDS instead of waiting for ever,
+# and stops its processes (verifier V-8).
+def test_a_warm_up_that_hangs_gives_pool_not_ready(monkeypatch):
+    monkeypatch.setattr(pdf.parallel, "WARM_UP_SECONDS", 2)
+    monkeypatch.setattr(pdf.parallel, "warm_up", warm_up_that_hangs)
+    stopped = []
+    real_stop_pool = pdf.parallel.stop_pool
+
+    def record_stop(pool):
+        stopped.append(pool_processes(pool))
+        real_stop_pool(pool)
+
+    monkeypatch.setattr(pdf.parallel, "stop_pool", record_stop)
+    started = time.monotonic()
+    with pytest.raises(PoolNotReady):
+        pdf.parallel.new_pool()
+    assert time.monotonic() - started < 10
+    # The half-started pool was stopped, with every process it had.
+    assert len(stopped) == 1
+    pids = []
+    for process in stopped[0]:
+        pids.append(process.pid)
+    assert processes_still_running(pids, 5) == []
+
+
+def test_stop_pool_with_no_pool_does_nothing():
+    stop_pool(None)
 
 
 def test_reading_with_a_stopped_pool_raises_at_once():

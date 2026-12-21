@@ -30,7 +30,7 @@ from database.connection import engine
 from database.tables import DocumentRow, PageRow
 from jobs.queue import PROCESS_DOCUMENT, job_id_for
 from jobs.settings import JobSettings, read_job_settings
-from pdf.parallel import new_pool, read_pages, stop_pool
+from pdf.parallel import PoolNotReady, new_pool, read_pages, stop_pool
 
 logger = logging.getLogger("jobs")
 
@@ -165,20 +165,52 @@ class SharedPool:
     new generation are seen by every job.
     """
 
-    def __init__(self, pool: ProcessPoolExecutor) -> None:
-        self.pool = pool
+    def __init__(self, pool: ProcessPoolExecutor | None) -> None:
+        # None means "no usable pool": the old one was stopped and no new one
+        # started yet. The next job that asks for the pool starts one.
+        self.pool: ProcessPoolExecutor | None = pool
         # Goes up by 1 each time the pool is replaced.
         self.generation = 0
         # Only one job replaces the pool at a time; readers wait meanwhile.
         self.lock = asyncio.Lock()
 
 
-# The pool and its generation, read together. Waits while another job replaces the pool.
+# Stop a pool that was started for a job that was stopped before it could use it.
+# Runs when the start finishes, so its processes are never left running.
+def stop_unused_pool(starting: asyncio.Future) -> None:
+    if starting.cancelled():
+        return
+    if starting.exception() is not None:
+        return
+    stop_pool(starting.result())
+
+
+# Start a new pool and store it in shared.pool. The caller holds shared.lock.
+#
+# Starting new processes takes about a second, so it runs in a thread. The start is
+# shielded: if this job is stopped meanwhile (arq's own timeout, or SIGTERM), the
+# thread goes on, and the pool it starts is stopped as soon as it is ready. shared.pool
+# then stays None, so the next job starts a fresh pool. A stopped pool is never kept.
+# Raises PoolNotReady when the pool does not start in time (pdf/parallel.py).
+async def start_new_pool(shared: SharedPool) -> None:
+    starting = asyncio.ensure_future(asyncio.to_thread(new_pool))
+    try:
+        shared.pool = await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        starting.add_done_callback(stop_unused_pool)
+        raise
+
+
+# The pool and its generation, read together. Waits while another job replaces the pool,
+# and starts a new pool when the last start failed or was stopped.
+# Raises PoolNotReady when that start fails too.
 async def current_pool(ctx: dict) -> tuple[ProcessPoolExecutor | None, int | None]:
     shared = ctx.get("shared_pool")
     if shared is None:
         return None, None
     async with shared.lock:
+        if shared.pool is None:
+            await start_new_pool(shared)
         return shared.pool, shared.generation
 
 
@@ -195,11 +227,27 @@ async def replace_pool(ctx: dict, generation_seen: int | None) -> bool:
         # while the new one starts must already see that the pool was replaced.
         # Jobs asking for the pool still wait for the new one, because of the lock.
         shared.generation = generation_seen + 1
-        stop_pool(shared.pool)
-        # Starting new processes takes about a second, so it runs in a thread.
-        shared.pool = await asyncio.to_thread(new_pool)
+        old_pool = shared.pool
+        # Marked "no usable pool" before it is stopped: if the start below fails or
+        # this job is stopped, the next job starts a new pool instead of using the old one.
+        shared.pool = None
+        if old_pool is not None:
+            stop_pool(old_pool)
+        try:
+            await start_new_pool(shared)
+        except PoolNotReady as error:
+            logger.warning("A new page-reading pool did not start: %s The next job tries again.", error)
+            return True
     logger.warning("Replaced the page-reading pool (generation %s).", shared.generation)
     return True
+
+
+# True for the error a pool gives when it was already stopped:
+# "cannot schedule new futures after shutdown".
+def is_stopped_pool_error(error: Exception) -> bool:
+    if not isinstance(error, RuntimeError):
+        return False
+    return "after shutdown" in str(error)
 
 
 # True when another job replaced the pool since this job read the generation.
@@ -250,6 +298,12 @@ async def after_failed_read(ctx, document_id: UUID, tries: int, generation_seen,
         if pool_was_replaced(ctx, generation_seen):
             return await retry_without_counting(document_id)
 
+    # The shared pool was stopped but not replaced. That should not happen, but a
+    # stopped pool must never stay for ever: replace it now. Not this file's fault.
+    if is_stopped_pool_error(error):
+        await replace_pool(ctx, generation_seen)
+        return await retry_without_counting(document_id)
+
     if isinstance(error, (TimeoutError, BrokenProcessPool)):
         replaced_here = await replace_pool(ctx, generation_seen)
         # A broken pool that another job replaced just before us: also not our fault.
@@ -298,7 +352,12 @@ async def prepare(document_id: UUID, report: JobReport) -> tuple[DocumentToRead 
 
 # Steps 4 and 5, with the failure rules of R7.
 async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport) -> str:
-    pool, generation_seen = await current_pool(ctx)
+    try:
+        pool, generation_seen = await current_pool(ctx)
+    except PoolNotReady as error:
+        # No pool could be started. Not this file's fault: give the try back.
+        logger.warning("No page-reading pool for document %s: %s", document_id, error)
+        return await retry_without_counting(document_id)
     try:
         page_texts = await read_with_timeout(ctx, document.content, pool)
     except ValueError as error:

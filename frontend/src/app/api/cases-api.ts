@@ -121,6 +121,8 @@ export interface Analysis {
   warnings: string[];
   /** Documents still waiting or being read. Their figures are not included yet. */
   documents_processing: number;
+  /** Documents that failed. They are left out of the results. */
+  documents_failed: number;
 }
 
 // One source of an explanation: a PDF page that holds a figure the ratio uses.

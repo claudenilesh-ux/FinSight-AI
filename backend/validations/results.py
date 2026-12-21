@@ -85,3 +85,5 @@ class Analysis(BaseModel):
     # Documents still "queued" or "processing". Their figures are not included yet.
     # The default 0 lets code that builds an Analysis without it keep working.
     documents_processing: int = 0
+    # Documents that "failed". They are left out, and the screen must say so.
+    documents_failed: int = 0

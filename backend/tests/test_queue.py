@@ -15,9 +15,11 @@ import pytest
 import redis
 from arq.connections import RedisSettings, create_pool
 from arq.worker import Worker, create_worker
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+import jobs.queue as queue_module
 import worker
 from database.connection import engine
 from database.tables import CaseRow, DocumentRow
@@ -32,11 +34,14 @@ from jobs.queue import (
     queue_is_reachable,
 )
 from jobs.settings import JobSettings, SettingsError, read_job_settings
+from main import app
+from pdf.parallel import PoolNotReady
 from pdf.reader import extract_pages
 
 BACKEND = Path(__file__).parents[1]
 SAMPLE = (Path(__file__).parents[2] / "samples" / "dubai-star-trading-2025.pdf").read_bytes()
 CLOSED_PORT_URL = "redis://127.0.0.1:1/3"
+api_client = TestClient(app)
 
 
 # An empty Redis database 3 for one test. Never touches any other database.
@@ -129,6 +134,64 @@ def test_the_worker_does_not_start_with_a_wrong_setting():
     assert "Traceback" not in result.stderr
 
 
+# A REDIS_URL that is not a usable Redis address (GitHub review R-4).
+WRONG_REDIS_URLS = [
+    "localhost:6379",
+    "127.0.0.1:6379/0",
+    "http://127.0.0.1:6379/0",
+    "redis://127.0.0.1:abc/0",
+    "redis:/127.0.0.1:6379/0",
+    "",
+    # An option the Redis client does not know (GitHub review R-4, still open).
+    "redis://127.0.0.1:6379/0?foo=bar",
+    "redis://127.0.0.1:6379/0?foo=bar&socket_timeout=5",
+    # A known option with a value that is not a number.
+    "redis://127.0.0.1:6379/0?socket_timeout=abc",
+]
+
+
+GOOD_REDIS_URLS = [
+    "redis://127.0.0.1:6379/0",
+    "rediss://example.com:6380/1",
+    "redis://:pw@127.0.0.1:6379/3",
+    # An option the Redis client knows.
+    "redis://127.0.0.1:6379/0?socket_timeout=5",
+]
+
+
+@pytest.mark.parametrize("value", GOOD_REDIS_URLS)
+def test_a_redis_url_with_redis_or_rediss_is_accepted(monkeypatch, value):
+    monkeypatch.setenv("REDIS_URL", value)
+    assert read_job_settings().redis_url == value
+
+
+@pytest.mark.parametrize("value", WRONG_REDIS_URLS)
+def test_a_wrong_redis_url_gives_a_clear_error(monkeypatch, value):
+    monkeypatch.setenv("REDIS_URL", value)
+    with pytest.raises(SettingsError, match="REDIS_URL must be a Redis address"):
+        read_job_settings()
+
+
+# The address can hold a password, so the message never repeats it.
+@pytest.mark.parametrize("value", ["redis://:secret-word@127.0.0.1:abc/0", "redis://:secret-word@127.0.0.1:6379/0?foo=bar"])
+def test_a_wrong_redis_url_is_not_repeated_in_the_error(monkeypatch, value):
+    monkeypatch.setenv("REDIS_URL", value)
+    with pytest.raises(SettingsError) as error:
+        read_job_settings()
+    assert "secret-word" not in str(error.value)
+
+
+@pytest.mark.parametrize("value", ["localhost:6379", "redis://127.0.0.1:6379/0?foo=bar"])
+def test_the_worker_does_not_start_with_a_wrong_redis_url(value):
+    env = {**os.environ, "REDIS_URL": value}
+    result = subprocess.run(
+        [sys.executable, "-c", "import worker"], cwd=BACKEND, env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert "REDIS_URL must be a Redis address" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 # ---------- Worker settings (R8) ----------
 
 
@@ -170,13 +233,16 @@ def test_arqs_lock_on_a_running_job_lasts_the_timeout_plus_15_seconds():
 class StartupFakes:
     """Replaces the slow parts of startup: no real pool and no real sweep."""
 
-    def __init__(self, monkeypatch, sweep_fails: bool = False):
+    def __init__(self, monkeypatch, sweep_fails: bool = False, pool_fails: bool = False):
         self.sweeps = 0
         self.sweep_fails = sweep_fails
+        self.pool_fails = pool_fails
         monkeypatch.setattr(worker, "new_pool", self.new_pool)
         monkeypatch.setattr(worker, "sweep_documents", self.sweep)
 
     def new_pool(self):
+        if self.pool_fails:
+            raise PoolNotReady("The page-reading processes did not start in time.")
         return "a pool"
 
     async def sweep(self, ctx):
@@ -203,6 +269,22 @@ def test_startup_creates_the_pool_and_sweeps(monkeypatch):
     # Running startup again adds no second handler (no doubled lines).
     asyncio.run(worker.startup({}))
     assert len(job_logger.handlers) == 1
+
+
+# A pool that does not start in time must not stop the worker (GitHub review N-2).
+# The worker starts with no pool, and the first job tries to start one again.
+def test_a_pool_that_does_not_start_does_not_stop_the_worker(monkeypatch, caplog):
+    fakes = StartupFakes(monkeypatch, pool_fails=True)
+    ctx = {}
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        asyncio.run(worker.startup(ctx))
+    assert isinstance(ctx["shared_pool"], SharedPool)
+    assert ctx["shared_pool"].pool is None
+    assert "The first job tries again" in caplog.text
+    # The sweep still runs.
+    assert fakes.sweeps == 1
+    # Stopping a worker that has no pool is fine too.
+    asyncio.run(worker.shutdown(ctx))
 
 
 def test_a_failed_startup_sweep_does_not_stop_the_worker(monkeypatch):
@@ -289,6 +371,77 @@ def test_queue_is_reachable(test_redis, monkeypatch):
     started = time.monotonic()
     assert queue_is_reachable() is False
     assert time.monotonic() - started < 3.5
+
+
+# A wrong REDIS_URL is like a Redis that is down: False, never an error (GitHub review R-4).
+@pytest.mark.parametrize("value", WRONG_REDIS_URLS)
+def test_enqueue_with_a_wrong_redis_url_answers_false(monkeypatch, caplog, value):
+    monkeypatch.setenv("REDIS_URL", value)
+    document_id = uuid4()
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        assert enqueue_document(document_id) is False
+    assert str(document_id) in caplog.text
+    assert "REDIS_URL must be a Redis address" in caplog.text
+
+
+@pytest.mark.parametrize("value", WRONG_REDIS_URLS)
+def test_queue_is_not_reachable_with_a_wrong_redis_url(monkeypatch, caplog, value):
+    monkeypatch.setenv("REDIS_URL", value)
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        assert queue_is_reachable() is False
+    assert "REDIS_URL must be a Redis address" in caplog.text
+
+
+# Only reading REDIS_URL is guarded against RuntimeError and ValueError (GitHub review N-3).
+# A bug inside the queue call itself is not hidden as "Redis is down".
+def test_an_unexpected_error_while_queuing_is_not_hidden(monkeypatch):
+    monkeypatch.setattr(queue_module, "put_job", put_job_with_a_bug)
+    with pytest.raises(RuntimeError, match="a bug"):
+        enqueue_document(uuid4())
+
+
+async def put_job_with_a_bug(document_id, settings):
+    raise RuntimeError("a bug")
+
+
+# The last guard of the health check: a Redis client that refuses an option
+# when it builds the connection gives False, never an error (GitHub review R-4).
+def test_queue_is_not_reachable_when_the_client_refuses_an_option(monkeypatch, caplog):
+    monkeypatch.setattr(queue_module, "read_redis_url", unchecked_url_with_unknown_option)
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        assert queue_is_reachable() is False
+    assert "TypeError" in caplog.text
+
+
+def unchecked_url_with_unknown_option() -> str:
+    return "redis://127.0.0.1:6379/0?foo=bar"
+
+
+# Through the API: the upload still answers 202 and waits as "queued", and the
+# health check answers 200 with "queue": "unreachable", never a 500.
+@pytest.mark.parametrize("value", ["localhost:6379", "redis://127.0.0.1:6379/0?foo=bar"])
+def test_the_api_works_with_a_wrong_redis_url(monkeypatch, value):
+    app.dependency_overrides.pop(get_queue)
+    monkeypatch.setenv("REDIS_URL", value)
+    with Session(engine) as session:
+        case = CaseRow(
+            company_name="Dubai Star Trading LLC",
+            requested_amount=Decimal("250000"),
+            currency="AED",
+            loan_months=36,
+            interest_rate=Decimal("8"),
+        )
+        session.add(case)
+        session.commit()
+        case_id = case.id
+
+    response = api_client.post(f"/cases/{case_id}/documents", files={"file": ("statement.pdf", SAMPLE)})
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued"
+
+    health = api_client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["queue"] == "unreachable"
 
 
 # ---------- The real arq worker, in this process ----------

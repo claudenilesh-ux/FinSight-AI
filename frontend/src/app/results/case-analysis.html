@@ -5,6 +5,10 @@
   @if (processingNote(); as note) {
     <p role="status" class="processing">{{ note }}</p>
   }
+  <!-- Documents that failed: they are left out, so the analyst must know. -->
+  @if (failedNote(); as note) {
+    <p role="status" class="failed">{{ note }}</p>
+  }
   <!-- Warnings come first, so nobody misses them. -->
   @for (warning of analysis.value().warnings; track warning) {
     <p role="alert" class="warning">{{ warning }}</p>

@@ -32,7 +32,8 @@ from jobs.documents import (
     sweep_documents,
 )
 from jobs.settings import JobSettings
-from pdf.parallel import new_pool, pool_processes, read_pages, stop_pool
+from pdf.parallel import PoolNotReady, new_pool, pool_processes, read_pages, stop_pool
+from pdf.reader import DAMAGED
 from pdf.reader import extract_pages
 
 SAMPLES = Path(__file__).parents[2] / "samples"
@@ -491,6 +492,110 @@ def test_four_jobs_that_time_out_together_rebuild_the_pool_once(shared_pool, mon
         assert isinstance(result, Retry)
     assert len(pools_started) == 1
     assert shared_pool.generation == 1
+
+
+# The job is stopped (arq's own timeout, or SIGTERM) while it starts the new pool.
+# The old, stopped pool must not stay: the next job starts a new one and reads the
+# file, and the pool started for the stopped job is stopped too (GitHub review R-1).
+def test_a_job_stopped_while_it_replaces_the_pool_leaves_no_stopped_pool(shared_pool, monkeypatch):
+    started_processes = []
+    # The test keeps each started pool, so only an explicit stop can end its processes
+    # (a pool nobody refers to any more would also be ended by garbage collection).
+    started_pools = []
+
+    def slow_new_pool():
+        time.sleep(1)
+        pool = new_pool()
+        started_pools.append(pool)
+        started_processes.append(pool_processes(pool))
+        return pool
+
+    monkeypatch.setattr(jobs.documents, "new_pool", slow_new_pool)
+    old_pool = shared_pool.pool
+
+    async def stop_the_job_during_the_replace():
+        replacing = asyncio.create_task(jobs.documents.replace_pool({"shared_pool": shared_pool}, 0))
+        await asyncio.sleep(0.2)
+        replacing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await replacing
+        # Wait until the start that was going on in a thread has finished.
+        for _ in range(100):
+            if started_processes:
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(0.2)
+
+    asyncio.run(stop_the_job_during_the_replace())
+    assert shared_pool.generation == 1
+    assert shared_pool.pool is not old_pool
+    # The pool started for the stopped job was stopped, not left running.
+    assert len(started_processes) == 1
+    for process in started_processes[0]:
+        process.join(timeout=5)
+        assert not process.is_alive()
+
+    # The next job starts a fresh pool and reads the file.
+    monkeypatch.setattr(jobs.documents, "new_pool", new_pool)
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+    assert run_job(pool_ctx(shared_pool), document_id) == "ready"
+    assert get_document(document_id).tries == 1
+
+
+# A stopped pool that was somehow not replaced gives "cannot schedule new futures
+# after shutdown". That is replaced like a broken pool, and the try is given back,
+# so a stopped pool can never stay for ever (GitHub review R-1).
+def test_a_stopped_pool_that_was_not_replaced_is_replaced_by_the_next_job(shared_pool):
+    stop_pool(shared_pool.pool)
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+    with pytest.raises(Retry):
+        run_job(pool_ctx(shared_pool), document_id)
+    assert shared_pool.generation == 1
+    assert get_document(document_id).tries == 0
+
+    assert run_job(pool_ctx(shared_pool), document_id) == "ready"
+    assert get_document(document_id).tries == 1
+
+
+# A new pool that does not start (its warm-up hung, verifier V-8) leaves the pool
+# marked "none", so the next job tries to start one again. Not the file's fault.
+def test_a_pool_that_does_not_start_is_started_by_the_next_job(shared_pool, monkeypatch):
+    def pool_that_does_not_start():
+        raise PoolNotReady("The page-reading pool did not start: TimeoutError.")
+
+    monkeypatch.setattr(jobs.documents, "new_pool", pool_that_does_not_start)
+    assert asyncio.run(jobs.documents.replace_pool({"shared_pool": shared_pool}, 0)) is True
+    assert shared_pool.generation == 1
+    assert shared_pool.pool is None
+
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(20))
+    with pytest.raises(Retry):
+        run_job(pool_ctx(shared_pool), document_id)
+    assert get_document(document_id).tries == 0
+    assert shared_pool.pool is None
+
+    monkeypatch.setattr(jobs.documents, "new_pool", new_pool)
+    assert run_job(pool_ctx(shared_pool), document_id) == "ready"
+    assert get_document(document_id).tries == 1
+
+
+# A page the library cannot read, in the real pool: the job fails at once with the
+# reader's message, on the first try (GitHub review R-2).
+def test_a_broken_page_fails_at_once_in_the_pool(shared_pool):
+    with pymupdf.open(stream=make_pdf(3), filetype="pdf") as pdf:
+        page_tree = int(pdf.xref_get_key(pdf.pdf_catalog(), "Pages")[1].split()[0])
+        # "null" in place of page 2: the page count is still 3, but page 2 cannot be read.
+        pdf.xref_set_key(page_tree, "Kids", f"[{pdf[0].xref} 0 R null {pdf[2].xref} 0 R]")
+        content = pdf.tobytes()
+    case_id = new_case()
+    document_id = new_document(case_id, content)
+    assert run_job(pool_ctx(shared_pool), document_id) == "failed"
+    document = get_document(document_id)
+    assert document.error == DAMAGED
+    assert document.tries == 1
 
 
 # ---------- Delete during a job (R11) ----------

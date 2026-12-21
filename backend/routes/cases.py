@@ -84,6 +84,17 @@ def count_documents_processing(session: DbSession, case_id: UUID) -> int:
     return session.scalar(query)
 
 
+# Count the failed documents of one case, so the screen can say they are left out.
+def count_documents_failed(session: DbSession, case_id: UUID) -> int:
+    query = (
+        select(func.count())
+        .select_from(DocumentRow)
+        .where(DocumentRow.case_id == case_id)
+        .where(DocumentRow.status == "failed")
+    )
+    return session.scalar(query)
+
+
 # Return the figures and ratios for one case.
 @router.get("/cases/{case_id}/analysis")
 def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
@@ -139,6 +150,8 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
     # We do this on every request, so the results are never out of date.
     analysis = analyse(usable_pages, new_loan, checks)
 
-    # Step 6: say how many documents are not included yet, because they are still read.
+    # Step 6: say how many documents are not included, and why:
+    # still being read, or failed (an analyst must know a file was left out).
     analysis.documents_processing = count_documents_processing(session, case_id)
+    analysis.documents_failed = count_documents_failed(session, case_id)
     return analysis

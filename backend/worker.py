@@ -8,13 +8,14 @@
 
 import asyncio
 import logging
+from concurrent.futures import ProcessPoolExecutor
 
 from arq import cron
 from arq.connections import RedisSettings
 
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.settings import SettingsError, read_job_settings
-from pdf.parallel import new_pool, stop_pool
+from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
 
@@ -38,6 +39,18 @@ def set_up_job_logging() -> None:
     job_logger.propagate = False
 
 
+# Start the page-reading pool, or return None when it does not start in time.
+# None means "no usable pool": the first job tries to start one again
+# (jobs/documents.py, current_pool), so a slow start never stops the worker.
+async def start_first_pool() -> ProcessPoolExecutor | None:
+    try:
+        # Starting the processes takes about a second, so it runs in a thread.
+        return await asyncio.to_thread(new_pool)
+    except PoolNotReady as error:
+        logger.warning("The page-reading pool did not start: %s The first job tries again.", error)
+        return None
+
+
 # Runs once when the worker starts: logging, the process pool, then the first sweep.
 async def startup(ctx: dict) -> None:
     set_up_job_logging()
@@ -48,10 +61,8 @@ async def startup(ctx: dict) -> None:
             SETTINGS.processing_delay_seconds,
         )
 
-    # Starting the processes takes about a second, so it runs in a thread.
     # One shared object, because arq gives each job its own copy of ctx.
-    pool = await asyncio.to_thread(new_pool)
-    ctx["shared_pool"] = SharedPool(pool)
+    ctx["shared_pool"] = SharedPool(await start_first_pool())
 
     # Pick up documents uploaded while no worker ran (or while Redis was down).
     # A failed sweep must not stop the worker: the next one runs within a minute.
