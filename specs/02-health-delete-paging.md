@@ -112,4 +112,18 @@ The orchestrator writes the evals (`evals/end_to_end.py`) before the workers sta
 
 ## Result
 
-Filled in at the end.
+- **Pull request:** https://github.com/claudenilesh-ux/FinSight-AI/pull/4
+- **Tests:** 160 API tests, 46 web tests, evals 30 of 30 (5 new end-to-end stories, written first and seen failing).
+- **Judge:** PASS, 13 of 13 requirements.
+- **Review:** `/code-review` found 3 problems. Two were real and fixed: the health check could wait on a pooled connection (it now has its own engine with no pool and a 3-second statement limit), and a retry after a failed delete kept the old error. The third (two deletes at once give a 500) was shown wrong by a test: when two deletes race, the losing one answers 204 (a delete after the first one has finished answers 404). It was logged by mistake in round 3; it should have been left out. CodeRabbit gave no findings on the first commit and was rate limited on the later ones.
+- **Quick path:** Nilesh chose the quick path for small features during this feature. It is written into `docs/workflow.md`.
+- **Known gaps:** see the tracker. The real 3-second hang could not be reproduced in the build container.
+
+| Round | Step | Details | Answer |
+|---|---|---|---|
+| 1 | verifier | Open: chosen-during-delete; Fixed: none; New: chosen-during-delete; Returned: none | CONTINUE (3 rounds left) |
+| - | verifier | Open: none; Fixed: chosen-during-delete; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (judge is clean) |
+| 2 | review | Open: health-pool-hang, delete-retry-error; Fixed: none; New: health-pool-hang, delete-retry-error; Returned: none | CONTINUE (3 rounds left) |
+| 3 | review | Open: delete-race-500; Fixed: health-pool-hang, delete-retry-error; New: delete-race-500; Returned: none | CONTINUE (3 rounds left) |
+| - | review | Open: none; Fixed: delete-race-500; New: none; Returned: none | STOP: DONE |

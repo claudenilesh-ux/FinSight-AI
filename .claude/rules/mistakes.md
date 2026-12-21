@@ -4,10 +4,15 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Put guards (busy, already running) in the action method; keep values that are only shown free of guards.** A displayed value returned nothing during a delete as a "second guard", so a picked file looked forgotten. Found by the verifier (2026-12-21).
+- **Clear old errors and messages at the start of every attempt, not only when a dialog opens.** A successful retry still showed the error from the failed try. Found by the GitHub review (2026-12-21).
+- **Give each health check of an outside service its own unpooled connection with a connect timeout and a query timeout.** The check reused a pooled connection, so `connect_timeout` did not apply and it could hang for minutes. Found by the GitHub review (2026-12-21).
+- **In UI tests, find elements inside a named container or by their text, never "the first form" or "the first button".** A helper broke when the screen gained a second form. Found by a worker (2026-12-21).
+- **Run `alembic check` against the `finsight_test` database, not the default `.env` one.** The dev database may not be at head, so the check gives a false result there. Found by a worker (2026-12-21).
 - **Before combining two figures, check that they come from the same company, the same kind of financial document and the same period.** A balance sheet of one company was combined with another's cash flow, a quarter's profit with a year's revenue, and a policy's example profit with real revenue, all without a warning. Found by Nilesh's review (2026-12-21).
 
 - **Treat "never checked" and "checked, nothing found" as two different results.** The round log said `DONE` although the verifier and the judge had never run. Found by the GitHub review (2026-12-21).
-- **Give every part of a condition its own test, and break each part once to see that test fail.** The verifier half of the `DONE` rule could be deleted and all tests still passed. Found by the verifier (2026-12-21).
+- **See a test fail before trusting it: break each part of a condition once, and reproduce a reported bug with a failing test before fixing it.** The verifier half of the `DONE` rule could be deleted and all tests still passed (verifier). Again: a review reported a 500 on double delete, but a test showed 204 then 404, so there was nothing to fix (GitHub review) (2026-12-21, again 2026-12-21).
 - **When adding amounts from two sources, check that both use the same unit.** Statements headed `AED 000` were read as plain AED, so the new loan ratio was 1,000 times too low. Found by code review (2026-12-21).
 - **Run API tests through the lock in `.claude/agents/worker.md`.** All API tests empty the same `finsight_test` database, so two runs at the same time break each other. Found while designing this workflow (2026-12-21).
 - **Write simple code, not only commented code.** Compact code with lambdas and nested conditions was too hard to follow and had to be rewritten. Reported by Nilesh (2026-12-21).
