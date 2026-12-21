@@ -40,6 +40,7 @@ The round log decides when to go on and when to stop. You do not.
 - Log one result at a time, never two commands at once.
 - Give the same problem the same id every time, and leave none out. A renamed problem hides a loop.
 - CONTINUE: fix and check again. For a problem that returned, find out first why the last fix did not hold.
+- Each check has its own budget. A clean verifier does not close the judge's or the review's problems: those checks must run again.
 - STOP with `DONE`: go to step 5. Any other STOP: start no more fixes. Give Nilesh the reason, the output of `rounds.py show NN`, what is still open and your suggestion.
 - If you need a decision, access or a file: `rounds.py stop NN --why "..."`, then ask Nilesh.
 - Only after Nilesh's yes to go on: `rounds.py resume NN --why "..."`.
@@ -55,8 +56,8 @@ The round log decides when to go on and when to stop. You do not.
 
 ## 5. Finish
 
-1. Start `memory` with the list of problems found by the verifier, the judge and the GitHub review. Commit its change to the same branch, push it and wait for green checks. A commit that changes only `mistakes.md` needs no new review. The round log is already closed then, so if a check fails, tell Nilesh instead of starting more fixes.
-2. Copy the table from `rounds.py show NN` into the spec's Result.
+1. Copy the table from `rounds.py show NN` into the spec's Result.
+2. Start `memory` with the list of problems found by the verifier, the judge and the GitHub review. Commit both changes together to the same branch, push and wait for green checks. A commit that changes only `mistakes.md` and the spec's Result needs no new review. The round log is already closed then, so if a check fails, tell Nilesh instead of starting more fixes.
 3. Report to Nilesh: what works, the judge's table, the review result, known gaps and the pull request link. Ask for the merge. Merge only after a clear yes for this pull request, and only if the checks are green on the newest commit.
 4. After the merge, set the spec's status to Merged as part of the next feature's branch.
 

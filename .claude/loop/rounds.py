@@ -18,6 +18,7 @@ MAX_STAGE_ROUNDS = 6
 MAX_FEATURE_ROUNDS = 12
 MAX_ROUNDS_WITHOUT_PROGRESS = 2
 MAX_RETURNS = 2
+CHECKS = ("verifier", "judge", "review")
 
 RUNS = Path(os.environ.get("LOOP_RUNS_DIR") or Path(__file__).parent / "runs")
 
@@ -67,29 +68,39 @@ def save(feature, log):
 # ---------- The rules ----------
 
 
-def start_stage(log):
-    log["budget"] = START_BUDGET[log["size"]]
-    log["stage_rounds"] = 0
-    log["best"] = None  # The lowest number of open problems in this stage.
-    log["without_progress"] = 0
+# Each check has its own stage, because the checks look for different things.
+def new_stage(size):
+    return {
+        "open": [],
+        "budget": START_BUDGET[size],
+        "rounds": 0,
+        "best": None,  # The lowest number of open problems in this stage.
+        "without_progress": 0,
+    }
 
 
 # Used by "start" and "resume".
 def reset_limits(log):
     log["feature_rounds"] = 0
     log["returns"] = {}  # How many times each problem came back.
+    log["review_is_clean"] = False
     log["ended"] = False
-    start_stage(log)
+    # After "resume" the limits are new, but the open problems are still open.
+    old_stages = log.get("stages", {})
+    log["stages"] = {}
+    for check in CHECKS:
+        log["stages"][check] = new_stage(log["size"])
+        if check in old_stages:
+            log["stages"][check]["open"] = old_stages[check]["open"]
 
 
-def rounds_left(log):
-    left_in_stage = log["budget"] - log["stage_rounds"]
+def rounds_left(log, stage):
+    left_in_stage = stage["budget"] - stage["rounds"]
     left_in_feature = MAX_FEATURE_ROUNDS - log["feature_rounds"]
     return min(left_in_stage, left_in_feature)
 
 
-def continue_answer(log):
-    left = rounds_left(log)
+def continue_answer(left):
     word = "round" if left == 1 else "rounds"
     return f"CONTINUE ({left} {word} left)"
 
@@ -111,63 +122,76 @@ def read_problems(text):
     return problems
 
 
-# Compare with the check before, and remember the problems for the next one.
-def compare(log, problems):
-    fixed = [problem for problem in log["open"] if problem not in problems]
+# The open problems of all checks together.
+def all_open(log):
+    problems = []
+    for check in CHECKS:
+        problems += log["stages"][check]["open"]
+    return problems
+
+
+# Compare with the last time this check ran, and remember the problems for the next time.
+def compare(log, stage, problems):
+    fixed = [problem for problem in stage["open"] if problem not in problems]
+    open_before = all_open(log)
     new = []
     returned = []
     for problem in problems:
         if problem not in log["seen"]:
             new.append(problem)
             log["seen"].append(problem)
-        elif problem not in log["open"]:
+        elif problem not in open_before:
             returned.append(problem)
             log["returns"][problem] = log["returns"].get(problem, 0) + 1
-    log["open"] = problems
+    stage["open"] = problems
     return {"Open": problems, "Fixed": fixed, "New": new, "Returned": returned}
 
 
-def count_round(log):
-    log["stage_rounds"] += 1
+def count_round(log, stage):
+    stage["rounds"] += 1
     log["feature_rounds"] += 1
-    number = len(log["open"])
-    if log["best"] is None:  # The first round has nothing to compare with.
-        log["best"] = number
-    elif number < log["best"]:
-        log["best"] = number
-        log["without_progress"] = 0
-        log["budget"] = min(log["budget"] + 1, MAX_STAGE_ROUNDS)
+    number = len(stage["open"])
+    if stage["best"] is None:  # The first round has nothing to compare with.
+        stage["best"] = number
+    elif number < stage["best"]:
+        stage["best"] = number
+        stage["without_progress"] = 0
+        stage["budget"] = min(stage["budget"] + 1, MAX_STAGE_ROUNDS)
     else:
-        log["without_progress"] += 1
+        stage["without_progress"] += 1
 
 
 # The order matters: the first rule that fits is the reason. None means go on.
-def stop_reason(log):
+def stop_reason(log, stage):
     for times in log["returns"].values():
         if times >= MAX_RETURNS:
             return "REPEATED"
-    if log["without_progress"] >= MAX_ROUNDS_WITHOUT_PROGRESS:
+    if stage["without_progress"] >= MAX_ROUNDS_WITHOUT_PROGRESS:
         return "NO_PROGRESS"
-    if rounds_left(log) <= 0:
+    if rounds_left(log, stage) <= 0:
         return "BUDGET"
     return None
 
 
 def answer_for_clean_check(log, check):
+    log["stages"][check] = new_stage(log["size"])
     if check == "review":
+        log["review_is_clean"] = True
+    if log["review_is_clean"] and not all_open(log):
         log["ended"] = True
         return "STOP: DONE"
-    start_stage(log)
     return f"CONTINUE ({check} is clean)"
 
 
-def answer_for_round(log):
-    count_round(log)
-    reason = stop_reason(log)
+def answer_for_round(log, stage):
+    count_round(log, stage)
+    # The code will change now, so an earlier clean review no longer counts.
+    log["review_is_clean"] = False
+    reason = stop_reason(log, stage)
     if reason:
         log["ended"] = True
         return f"STOP: {reason}"
-    return continue_answer(log)
+    return continue_answer(rounds_left(log, stage))
 
 
 # ---------- Printing ----------
@@ -210,9 +234,9 @@ def read_why(text):
 def start(words):
     if log_path(words.feature).exists():
         fail(f"feature {words.feature} was already started")
-    log = {"size": words.size, "open": [], "seen": [], "history": []}
+    log = {"size": words.size, "seen": [], "history": []}
     reset_limits(log)
-    log["answer"] = continue_answer(log)
+    log["answer"] = continue_answer(START_BUDGET[log["size"]])
     save(words.feature, log)
     print_rows(log, [])
 
@@ -220,9 +244,10 @@ def start(words):
 def add(words):
     log = load_running(words.feature)
     problems = read_problems(words.open)
-    changes = compare(log, problems)
+    stage = log["stages"][words.check]
+    changes = compare(log, stage, problems)
     if problems:
-        answer = answer_for_round(log)
+        answer = answer_for_round(log, stage)
         number = log["feature_rounds"]
     else:
         answer = answer_for_clean_check(log, words.check)
@@ -245,7 +270,8 @@ def resume(words):
     if not log["ended"]:
         fail("this log has not ended, so there is nothing to resume")
     reset_limits(log)
-    add_row(log, "-", "resume", read_why(words.why), continue_answer(log))
+    answer = continue_answer(START_BUDGET[log["size"]])
+    add_row(log, "-", "resume", read_why(words.why), answer)
     save(words.feature, log)
     print_rows(log, log["history"][-1:])
 
@@ -267,7 +293,7 @@ def read_words():
         options[name] = commands.add_parser(name)
         options[name].add_argument("feature")
     options["start"].add_argument("--size", required=True, choices=list(START_BUDGET))
-    options["add"].add_argument("--check", required=True, choices=["verifier", "judge", "review"])
+    options["add"].add_argument("--check", required=True, choices=CHECKS)
     options["add"].add_argument("--open", required=True, help="problem ids with commas, or none")
     options["stop"].add_argument("--why", required=True)
     options["resume"].add_argument("--why", required=True)

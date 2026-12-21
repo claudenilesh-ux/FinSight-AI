@@ -21,7 +21,7 @@ This spec covers the agents that **build** FinSight. The agents **inside** FinSi
 
 One **round** is a check (verifier, judge or GitHub review) that found problems. A check that finds nothing is **clean** and uses no round. All checks of a feature share one log.
 
-A **stage** is the rounds between two clean checks. The three checks look for different things, so after a clean check the budget and the comparison start again.
+The three checks look for different things, so each has its own budget and is compared only with itself. A **stage** is one check's rounds until that check is clean. Then its budget and comparison start again. *(Changed on 2026-12-21 after the GitHub review: before, any clean check restarted everything, so the limits hardly ever applied to the judge and the review.)*
 
 ## User steps
 
@@ -53,7 +53,7 @@ Checked in this order after every round:
 
 | Reason | Rule |
 |---|---|
-| `DONE` | The GitHub review is clean. A clean verifier or judge check gives CONTINUE |
+| `DONE` | The last GitHub review is clean and no check has open problems. Any later round with problems makes a new review necessary |
 | `REPEATED` | A problem came back for the 2nd time after it was fixed |
 | `NO_PROGRESS` | Two rounds in a row without fewer open problems than the best round of the stage |
 | `BUDGET` | All rounds of the stage, or all 12 rounds, are used |
@@ -64,7 +64,8 @@ Checked in this order after every round:
 - First round of a stage: there is nothing to compare with. It is the first "best round" and does not add to the budget.
 - One problem fixed and a different one found: the number is the same, so this is not progress.
 - A problem returns for the first time: it is shown, and the loop continues. For the 2nd time: `REPEATED`, even if there are fewer open problems.
-- A clean check marks every open problem as fixed. If another check reports one again, it has returned.
+- A clean check marks only its own problems as fixed. The judge's problems stay open until the judge has looked again.
+- A problem has returned when it was open before, no check had it open any more, and a check reports it again.
 - The last allowed round makes progress: the budget grows first, then the check for `BUDGET` runs, so the loop continues unless a limit of 6 or 12 is reached.
 - The same problem id twice in one round counts once. Ids are compared without spaces at the ends and without capital letters.
 - `add`, `stop`, `resume` or `show` before `start`, a second `start`, an unknown size or check, `add` or `stop` after the end, `resume` before the end: a clear error, and the log does not change.
@@ -109,13 +110,16 @@ The product evals check the API, so they do not fit here. These cases are tests 
 
 | Suite | Case | Expected result |
 |---|---|---|
-| Correctness | Size M: verifier {a, b, c}, verifier {a}, review clean | 3 left, 3 left (budget now 5), `DONE` |
+| Correctness | Size M: verifier {a, b, c}, verifier {a}, verifier clean, review clean | 3 left, 3 left (budget now 5), CONTINUE, `DONE` |
 | Correctness | Size S: {a, b, c, d, e}, {b, c, d, e}, {c, d, e}, {d, e}, {e}, {e} | Budget grows from 3 to 6, then `BUDGET` after round 6 |
 | Correctness | Size S: {a}, {b}, {c} | `NO_PROGRESS` after round 3. It comes before `BUDGET` |
 | Correctness | Size L: {a, b, c}, {b, c}, {a}, {b}, {a} | Returned: `a` in round 3, `b` in round 4, `a` in round 5. Then `REPEATED` |
 | Correctness | Size L: {a, b, c, d, e}, {b, c, d, e}, {a, b, c}, {b, c}, {a} | `REPEATED` after round 5, although the problems went down |
 | Correctness | Size M: {a}, {a} | CONTINUE (2 rounds left) |
 | Correctness | Size S: verifier {a}, clean, judge {b, c}, verifier clean, review {d, e, f}, review clean | CONTINUE each time, then `DONE` |
+| Correctness | Size M: judge {a}, verifier {b, c}, verifier {b} | The verifier made progress: CONTINUE (3 rounds left) |
+| Correctness | Size S: review {a}, verifier clean, review {b}, verifier clean, review {c} | `NO_PROGRESS`: a clean verifier does not restart the review |
+| Correctness | Judge {a}, review clean, judge clean | CONTINUE after the review, `DONE` after the judge |
 | Correctness | Size S: a new problem and a clean verifier check, again and again | `BUDGET` after the 12th problem |
 | Edge cases | One test for each line of the edge case list | As written there |
 | Edge cases | Same command 3 times, an edit, then 3 times again | Never blocked |
@@ -134,7 +138,7 @@ The product evals check the API, so they do not fit here. These cases are tests 
 ## Result
 
 - **End to end:** run with the real Claude Code, the real hook and a `worker` agent. A small local program played the AI model, because the command line was signed out. Calls 1 to 3 ran, calls 4 and 5 were blocked, and the agent received the reason. **Still open:** the second half, "the agent reports the reason", because the scripted model only answered "finished".
-- **Evals:** correctness 8 of 8, edge cases all passed, 56 tests in total.
+- **Evals:** all correctness and edge cases passed, 60 tests in total.
 - **Known gaps:** see `docs/workflow.md`, "When agents get stuck". The round log has no file lock, so results are logged one at a time.
 
 The round log is added after the GitHub review.

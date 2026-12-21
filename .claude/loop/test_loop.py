@@ -57,8 +57,13 @@ def add(rounds, check, problems):
 CASES = {
     "progress until done": (
         "M",
-        [("verifier", "a,b,c"), ("verifier", "a"), ("review", "none")],
-        ["CONTINUE (3 rounds left)", "CONTINUE (3 rounds left)", "STOP: DONE"],
+        [("verifier", "a,b,c"), ("verifier", "a"), ("verifier", "none"), ("review", "none")],
+        [
+            "CONTINUE (3 rounds left)",
+            "CONTINUE (3 rounds left)",
+            "CONTINUE (verifier is clean)",
+            "STOP: DONE",
+        ],
     ),
     "budget grows to 6 and is then used up": (
         "S",
@@ -110,6 +115,55 @@ CASES = {
         "M",
         [("verifier", "a"), ("verifier", "a")],
         ["CONTINUE (3 rounds left)", "CONTINUE (2 rounds left)"],
+    ),
+    "each check is compared only with itself": (
+        "M",
+        [("verifier", "none"), ("judge", "a"), ("verifier", "b,c"), ("verifier", "b")],
+        [
+            "CONTINUE (verifier is clean)",
+            "CONTINUE (3 rounds left)",
+            "CONTINUE (3 rounds left)",
+            "CONTINUE (3 rounds left)",
+        ],
+    ),
+    "a clean verifier does not restart the review": (
+        "S",
+        [
+            ("review", "a"),
+            ("verifier", "none"),
+            ("review", "b"),
+            ("verifier", "none"),
+            ("review", "c"),
+        ],
+        [
+            "CONTINUE (2 rounds left)",
+            "CONTINUE (verifier is clean)",
+            "CONTINUE (1 round left)",
+            "CONTINUE (verifier is clean)",
+            "STOP: NO_PROGRESS",
+        ],
+    ),
+    "not done while the judge has an open problem": (
+        "S",
+        [("judge", "a"), ("review", "none"), ("judge", "none")],
+        ["CONTINUE (2 rounds left)", "CONTINUE (review is clean)", "STOP: DONE"],
+    ),
+    "a problem after a clean review needs a new review": (
+        "S",
+        [
+            ("judge", "a"),
+            ("review", "none"),
+            ("judge", "b"),
+            ("judge", "none"),
+            ("review", "none"),
+        ],
+        [
+            "CONTINUE (2 rounds left)",
+            "CONTINUE (review is clean)",
+            "CONTINUE (1 round left)",
+            "CONTINUE (judge is clean)",
+            "STOP: DONE",
+        ],
     ),
     "each clean check starts a new stage": (
         "S",
@@ -177,12 +231,16 @@ def test_each_round_shows_open_fixed_new_and_returned(rounds):
     assert "\n".join(history).lower().count("open:") == 3
 
 
-# A clean check marks everything as fixed, so the same problem afterwards has returned.
-def test_problem_after_a_clean_check_has_returned(rounds):
-    rounds("start", "01", "--size", "S")
+# Only the judge can say that the judge's problem is fixed.
+def test_a_problem_returns_only_after_its_own_check_was_clean(rounds):
+    rounds("start", "01", "--size", "M")
     add(rounds, "judge", "a")
     add(rounds, "verifier", "none")
     lines = rounds("add", "01", "--check", "judge", "--open", "a")[1]
+    assert "returned: none" in "\n".join(lines).lower()
+    add(rounds, "judge", "none")
+    # Another check may find it again.
+    lines = rounds("add", "01", "--check", "verifier", "--open", "a")[1]
     assert "returned: a" in "\n".join(lines).lower()
 
 

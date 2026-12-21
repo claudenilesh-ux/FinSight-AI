@@ -54,7 +54,7 @@ Agents can run in circles: the same command again, or a fix that breaks somethin
 | Safeguard | How it works |
 |---|---|
 | Repeated action detection | `guard.py` runs before every command, read, search and edit of an agent. The same action a 4th time is blocked. A successful edit resets the count for commands, reads and searches, so testing again after a fix is fine. The same edit is not reset. Your own session is never blocked |
-| Adaptive budgets | A check that finds problems uses one round. A small feature has 3 rounds, a medium one 4 and a large one 5. Fewer open problems than in every earlier round earns one more, up to 6. A clean check starts a new budget and a new comparison. No feature gets more than 12, unless Nilesh says to go on |
+| Adaptive budgets | The verifier, the judge and the GitHub review each have their own budget: 3 rounds for a small feature, 4 for a medium one and 5 for a large one. A round is a check that finds problems. Fewer open problems than in that check's earlier rounds earns one more, up to 6. When a check is clean, its budget starts again. No feature gets more than 12 rounds in total, unless Nilesh says to go on |
 | Progress monitoring | `rounds.py` logs each round: open, fixed, new and returned problems |
 | Termination conditions | The loop ends with one reason: `DONE`, `REPEATED` (a problem came back twice), `NO_PROGRESS` (two rounds without fewer problems), `BUDGET` (no rounds left) or `BLOCKED` (you must decide) |
 
@@ -75,6 +75,6 @@ Two things look at every pull request:
 1. **Checks** (`.github/workflows/checks.yml`): all tests, the build and the evals. No AI.
 2. **AI review.** Until a GitHub reviewer is connected, the orchestrator runs `/code-review` with `--comment` on the pull request, which posts the findings there. A connected reviewer replaces this step.
 
-Every new push needs a new review, because a review only covers the commit it looked at. The one exception is the memory agent's commit, which changes only `mistakes.md` and needs green checks but no new review. The round log decides when to stop.
+Every new push needs a new review, because a review only covers the commit it looked at. The one exception is the last commit, which changes only `mistakes.md` and the Result in the spec. It needs green checks but no new review. The round log decides when to stop.
 
 GitHub cannot block a merge on this private repository without a paid plan, so the merge rule depends on the agents and on Nilesh.
