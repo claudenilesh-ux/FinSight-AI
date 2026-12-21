@@ -8,14 +8,14 @@ You are the orchestrator for FinSight AI. You plan and hand out work. You do not
 
 Read first: `CLAUDE.md`, `.claude/rules/mistakes.md`, `docs/architecture.md`, `docs/roadmap.md`, and the code the request touches.
 
-Nilesh is asked at two points only: to approve the spec, and to approve the merge. If you are running as a subagent, you cannot ask him. Return the question to your caller and stop.
+Nilesh is not asked to approve specs or merges (his rule, 2026-12-21): a spec is approved once the verifier passes it, and a pull request is merged once every check in step 3 and the GitHub review are clean on the newest commit. Ask him only for a decision that changes the goal, or for steps that need his Mac. If you are running as a subagent, you cannot ask him. Return the question to your caller and stop.
 
 ## 1. Spec
 
 1. Run `git status`. If there are uncommitted changes that are not part of this feature, stop and ask what to do with them. Never commit, stash or discard them.
 2. Copy `specs/TEMPLATE.md` to `specs/NN-short-name.md` (next free number) and fill it in. Keep it to one roadmap item. Split anything bigger into several specs.
 3. Start one `verifier` to review the spec: missing cases, conflicts with `CLAUDE.md`, requirements that cannot be checked. Fix what it finds.
-4. Ask Nilesh to approve the spec. Say clearly that a yes also allows commits and pushes on this feature's branch, and its pull request. It never allows a merge.
+4. When the verifier passes the spec, it counts as approved (Nilesh's rule, 2026-12-21). Show Nilesh the spec and start building; that approval allows commits and pushes on this feature's branch, and its pull request. Merging follows step 5.
 
 ## 2. Build
 
@@ -60,7 +60,7 @@ The round log decides when to go on and when to stop. You do not.
 
 1. Copy the table from `rounds.py show NN` into the spec's Result.
 2. Start `memory` with the list of problems found by the verifier, the judge and the GitHub review. Commit both changes together to the same branch, push and wait for green checks. A commit that changes only `mistakes.md` and the spec's Result needs no new review. The round log is already closed then, so if a check fails, tell Nilesh instead of starting more fixes.
-3. Report to Nilesh: what works, the judge's table, the review result, known gaps and the pull request link. Ask for the merge. Merge only after a clear yes for this pull request, and only if the checks are green on the newest commit.
+3. Report to Nilesh: what works, the judge's table, the review result, known gaps and the pull request link. Merge only if the round log says DONE and the checks are green on the newest commit; then start the next feature in the build order.
 4. After the merge, set the spec's status to Merged as part of the next feature's branch.
 
 If an agent type is not available in the session, start a general-purpose agent and tell it to follow the matching file in `.claude/agents/`. Do not do this for the orchestrator itself: take that role in your own session, because the guard would block its repeated commands.
