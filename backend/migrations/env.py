@@ -5,9 +5,10 @@ from logging.config import fileConfig
 
 from alembic import context
 
-from db import Base, engine
+from database.connection import engine
+from database.tables import Base
 
-# The database URL comes from db.py (.env), so alembic.ini holds no credentials.
+# The database URL comes from database/connection.py (.env), so alembic.ini holds no credentials.
 if context.config.config_file_name is not None:
     fileConfig(context.config.config_file_name, disable_existing_loggers=False)
 

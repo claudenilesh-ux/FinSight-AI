@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { CaseAnalysis } from './case-analysis';
-import { Analysis, CaseDocument, Figure } from './cases-api';
+import { Analysis, CaseDocument, Figure } from '../api/cases-api';
 
 // One ratio needs review, one is within its limit and one could not be calculated.
 const ANALYSIS: Analysis = {
@@ -30,6 +30,17 @@ const ANALYSIS: Analysis = {
       filename: null,
       page_number: null,
       problem: 'Not found in the documents.',
+    },
+    {
+      name: 'new_loan_payments',
+      status: 'found',
+      amount: '94009.08',
+      currency: 'AED',
+      year: null,
+      document_id: null,
+      filename: null,
+      page_number: null,
+      problem: null,
     },
   ],
   ratios: [
@@ -107,5 +118,8 @@ it('shows results with their source page, and the reason when there is no result
   source.click();
   expect(shown).toEqual(ANALYSIS.figures[0]);
   expect(figures.rows[1].textContent).toContain('Not found in the documents.');
+  expect(figures.rows[2].textContent).toContain('AED 94,009.08');
+  expect(figures.rows[2].textContent).toContain('Calculated from the loan amount');
+  expect(figures.rows[2].querySelector('button')).toBeNull();
   expect(page.querySelector('[role=alert]')!.textContent).toContain('Check the documents');
 });

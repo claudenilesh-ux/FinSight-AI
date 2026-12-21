@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** One analysis per case, shown in a redesigned web app
-- **Next step:** include the requested loan in debt service coverage
+- **Position:** Debt service coverage also includes the requested loan (roadmap Phase 2, first item)
+- **Next step:** login and case ownership (roadmap Phase 2)
 - **Still open from Phase 1:** authentication and data ownership design
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -115,18 +115,60 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Desktop, 1024 px and phone widths | Verified | No page overflow at 375 px |
 | Test totals | Verified | 64 API tests and 17 web tests passed |
 
+## New loan in debt service coverage
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Loan length and interest rate on a case | Verified | Migration `9c41d7be2a50` applied to the local database; `alembic check` clean; undo and redo tried on the test database |
+| Bad loan terms are refused | Verified | API tests (422), database checks, web tests, and in the browser |
+| First-year payments | Verified | API tests against amounts worked out separately: normal loan, no interest, exactly one year and shorter than a year |
+| Dubai Star, 250,000 over 36 months at 8% | Verified | 94,009.08 in the first year; coverage falls from 1.89 to 1.40, within limit; API test and browser |
+| Al Noor Foods, same loan | Verified | Coverage falls from 0.80 to 0.65, needs review; API test and browser |
+| Large loan fails while existing loans pass | Verified | API test: 500,000 gives 1.11 |
+| Older cases without loan terms | Verified | API test and browser: the case opens, this ratio is withheld and the reason is shown |
+| Phone-width form | Verified | No page overflow at 375 px |
+| Test totals | Verified | 79 API tests and 26 web tests passed |
+
+## Code split into folders
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Backend folders: routes, validations, pdf, calculations, database | Verified | The generated API description is identical before and after; `alembic check` clean |
+| Frontend folders: api, documents, results | Verified | Web tests passed |
+| Test totals | Verified | 79 API tests and 26 web tests passed |
+
+## Simpler code for beginners
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Backend and Angular code rewritten in small steps, with no shortcuts that are hard to read | Verified | Same API description before and after |
+| Results did not change | Verified | One-off run: old and new code gave identical results for 6,000 made-up cases and 38 input checks |
+| Test totals | Verified | 79 API tests and 26 web tests passed, with no test changed |
+
+## Units in thousands, and the agent workflow
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| `AED 000`, `AED '000s`, `AED (000)` and a curly quote are read as thousands | Verified | API tests, and an eval: coverage with the new loan is 1.40, as in the full-amount sample |
+| Short forms such as `AED k` or `USD mn` are not guessed | Verified | API tests and an eval: the figures are unclear |
+| Evals: correctness, edge cases, end to end | Verified | 3 of 3, 13 of 13 and 3 of 3; three planted bugs were caught |
+| Agent workflow (`docs/workflow.md`) | Implemented | Claude Code finds the agents and `/feature`; not used on a feature yet |
+| Test totals | Verified | 92 API tests and 26 web tests passed |
+
 ## Files
 
-- `backend/main.py`: the API and its request and response models
-- `backend/db.py`: database connection, `credit_cases` table and per-request session
-- `backend/analysis.py`: reads figures from page text and calculates ratios, with no AI
-- `backend/documents.py`: PDF upload, text extraction and document endpoints
+- `backend/main.py`: starts the API and adds the routes
+- `backend/routes/`: endpoints. `cases.py` for cases and their analysis, `documents.py` for PDF upload and page text
+- `backend/validations/`: Pydantic request and response models for cases, documents and results
+- `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures and `amounts.py` reads amounts and currencies, with no AI
+- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation
+- `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
 - `backend/migrations/`, `backend/alembic.ini`: schema history
 - `compose.yaml`: local PostgreSQL
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
 - `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
-- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the main screen, `case-documents.ts` is the documents panel, `case-analysis.ts` shows ratios and figures, `proxy.conf.json` forwards `/api` to FastAPI
+- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
 - `backend/requirements.txt`: pinned direct dependencies
 
 ## Decisions
@@ -147,6 +189,7 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - Screenshots in `docs/screenshots/` are shown in the README. Update them when the screens change, and crop out the browser bar.
 - Limits are sample values: coverage at least 1.25, current ratio at least 1.20, overdue share at most 10%. Debt to equity and net profit margin have none.
 - A result outside a limit is marked "Needs review", never "rejected". A ratio with no value is not marked as within limit.
+- The new loan's payments are calculated from the case, not read from a PDF, so the figures table shows "Calculated" as their source.
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
@@ -155,8 +198,9 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - The app does not check that every file in a case belongs to the same company.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
 - Rounded amounts in one file and exact amounts in another are reported as a conflict.
-- Limits are fixed in `analysis.py`. They cannot be changed per lender or industry.
-- Coverage uses existing loan payments only. The newly requested loan is not included.
+- Limits are fixed in `backend/calculations/ratio_rules.py`. They cannot be changed per lender or industry.
+- Loan terms cannot be edited. Cases created before 2026-12-21 15:35 have none, so create a new case to see coverage with the new loan.
+- The new loan is assumed to have equal monthly payments and a fixed rate, with no fees. It is added to existing payments, even if it would replace an old loan.
 - PyMuPDF is pinned to 1.28.2, the last release with a build for Intel Macs, so it will not get fixes on this Mac. `pypdf` is the likely replacement.
 - PyMuPDF is licensed under AGPL or a paid licence. Check this before sharing the app as closed source.
 - Scanned pages are flagged but not read, because there is no OCR.

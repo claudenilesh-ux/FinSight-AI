@@ -1,0 +1,74 @@
+[
+  {
+    "name": "no documents: every ratio is empty, none is within limit",
+    "upload": [],
+    "ratios": {"current_ratio": null, "overdue_share": null, "debt_service_coverage": null},
+    "needs_review": []
+  },
+  {
+    "name": "just below the limit: 1.199 is shown as 1.20 and still needs review",
+    "upload": [{"text": "AED\nTotal current assets 1,199\nTotal current liabilities 1,000"}],
+    "ratios": {"current_ratio": "1.20"},
+    "needs_review": ["current_ratio"]
+  },
+  {
+    "name": "exactly on the limit is allowed",
+    "upload": [{"text": "AED\nTotal current assets 1,200\nTotal current liabilities 1,000"}],
+    "ratios": {"current_ratio": "1.20"},
+    "needs_review": []
+  },
+  {
+    "name": "two files disagree: no amount is chosen",
+    "upload": [{"text": "AED 2025\nRevenue 100\nNet profit 10"}, {"text": "AED 2025\nRevenue 200"}],
+    "ratios": {"net_profit_margin": null},
+    "figures": {"revenue": null}
+  },
+  {
+    "name": "two currencies are not mixed",
+    "upload": [{"text": "AED\nNet profit 10"}, {"text": "USD\nRevenue 100"}],
+    "ratios": {"net_profit_margin": null}
+  },
+  {
+    "name": "AED 000 means thousands: the new loan is compared in the same unit",
+    "upload": [{"text": "AED 000\nNet cash from operating activities 480\nInterest paid (90)\nMaintenance capital expenditure (60)\nPrincipal due 180\nInterest due 90"}],
+    "ratios": {"debt_service_coverage": "1.89", "debt_service_coverage_with_new_loan": "1.40"},
+    "needs_review": []
+  },
+  {
+    "name": "an unknown scale is not guessed",
+    "upload": [{"text": "AED k\nRevenue 300\nNet profit 30"}],
+    "ratios": {"net_profit_margin": null},
+    "figures": {"revenue": null}
+  },
+  {
+    "name": "dividing by zero gives no ratio",
+    "upload": [{"text": "AED\nTotal current assets 500\nTotal current liabilities 0"}],
+    "ratios": {"current_ratio": null}
+  },
+  {
+    "name": "a loss gives a negative margin",
+    "upload": [{"text": "AED\nRevenue 300\nProfit for the year (100)"}],
+    "ratios": {"net_profit_margin": "-33.33"}
+  },
+  {
+    "name": "a balance sheet that does not balance gives a warning",
+    "upload": [{"text": "AED\nTotal assets 100\nTotal liabilities 60\nTotal equity 30"}],
+    "warnings": 1
+  },
+  {
+    "name": "a page without text gives no figures",
+    "upload": [{"text": ""}],
+    "ratios": {"current_ratio": null},
+    "figures": {"revenue": null}
+  },
+  {
+    "name": "a negative loan is refused",
+    "case": {"requested_amount": "-5"},
+    "create_status": 422
+  },
+  {
+    "name": "the client cannot set the case status",
+    "case": {"status": "approved"},
+    "create_status": 422
+  }
+]

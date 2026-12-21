@@ -11,10 +11,16 @@ export interface CaseCreate {
   /** A string, because a JavaScript number cannot hold every money value exactly. */
   requested_amount: string;
   currency: 'AED' | 'USD';
+  loan_months: number;
+  /** Percent per year, as a string for the same reason as the amount. */
+  interest_rate: string;
 }
 
 // A saved case: the same fields plus the ones the server adds.
-export interface CreditCase extends CaseCreate {
+export interface CreditCase extends Omit<CaseCreate, 'loan_months' | 'interest_rate'> {
+  /** null for older cases, which were saved without these two. */
+  loan_months: number | null;
+  interest_rate: string | null;
   id: string;
   status: 'draft';
   created_at: string;

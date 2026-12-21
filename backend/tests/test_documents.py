@@ -7,8 +7,9 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-import documents
+import pdf.reader
 from main import app
+from routes.documents import MAX_UPLOAD_BYTES
 
 client = TestClient(app)
 
@@ -29,7 +30,13 @@ def make_pdf(*page_texts: str, **save_options) -> bytes:
 
 # Create a case and return its id.
 def new_case() -> str:
-    case = {"company_name": "Dubai Star Trading LLC", "requested_amount": "1", "currency": "AED"}
+    case = {
+        "company_name": "Dubai Star Trading LLC",
+        "requested_amount": "250000",
+        "currency": "AED",
+        "loan_months": 36,
+        "interest_rate": "8",
+    }
     return client.post("/cases", json=case).json()["id"]
 
 
@@ -90,10 +97,10 @@ def test_unreadable_file_is_rejected_and_not_stored(case_id, content, message):
 
 # Files that are too large or have too many pages are refused.
 def test_size_and_page_limits(case_id, monkeypatch):
-    too_big = SAMPLE + b" " * documents.MAX_UPLOAD_BYTES
+    too_big = SAMPLE + b" " * MAX_UPLOAD_BYTES
     assert upload(case_id, too_big).status_code == 413
 
-    monkeypatch.setattr(documents, "MAX_PAGES", 1)
+    monkeypatch.setattr(pdf.reader, "MAX_PAGES", 1)
     assert upload(case_id, make_pdf("One", "Two")).status_code == 422
 
 

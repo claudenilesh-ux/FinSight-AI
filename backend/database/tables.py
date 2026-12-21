@@ -1,16 +1,11 @@
-# This file connects to the PostgreSQL database and describes its tables.
+# Describes the database tables.
 # Each class below is one table, and each attribute is one column.
 # SQLAlchemy lets us work with Python objects instead of writing SQL by hand.
 
-import os
-from collections.abc import Iterator
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
 from uuid import UUID, uuid4
 
-from dotenv import load_dotenv
-from fastapi import Depends
 from sqlalchemy import (
     ARRAY,
     CheckConstraint,
@@ -22,16 +17,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    create_engine,
     func,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
-
-# Read settings, such as the database password, from the .env file.
-load_dotenv()
-
-# pool_pre_ping replaces connections that died, for example when the container restarted.
-engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 # Every table class is built on Base, so SQLAlchemy knows about all of them.
@@ -47,6 +35,8 @@ class CaseRow(Base):
         CheckConstraint("requested_amount > 0", name="ck_credit_cases_amount_positive"),
         CheckConstraint("currency IN ('AED', 'USD')", name="ck_credit_cases_currency"),
         CheckConstraint("status IN ('draft')", name="ck_credit_cases_status"),
+        CheckConstraint("loan_months BETWEEN 1 AND 360", name="ck_credit_cases_loan_months"),
+        CheckConstraint("interest_rate BETWEEN 0 AND 100", name="ck_credit_cases_interest_rate"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -54,6 +44,10 @@ class CaseRow(Base):
     # Numeric(14, 2) means up to 14 digits, 2 of them after the decimal point.
     requested_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     currency: Mapped[str] = mapped_column(String(3))
+    # Both are empty for cases created before these columns existed. The API requires them.
+    loan_months: Mapped[int | None]
+    # Percent per year: 8.00 means 8%.
+    interest_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     # Every new case starts as a draft.
     status: Mapped[str] = mapped_column(String(20), default="draft")
     # The database fills in the current time by itself.
@@ -102,13 +96,3 @@ class PageRow(Base):
     )
     page_number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     text: Mapped[str] = mapped_column(Text)
-
-
-def get_session() -> Iterator[Session]:
-    """One session per request, always closed when the request ends."""
-    with Session(engine) as session:
-        yield session
-
-
-# FastAPI calls get_session for each request and passes the result in.
-DbSession = Annotated[Session, Depends(get_session)]

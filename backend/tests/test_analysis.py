@@ -8,8 +8,10 @@ from uuid import uuid4
 
 import pytest
 
-from analysis import PageText, analyse
-from documents import extract_pages
+from calculations.loan import loan_payments
+from calculations.ratios import analyse
+from pdf.figures import PageText
+from pdf.reader import extract_pages
 from test_documents import SAMPLE, SAMPLES, client, make_pdf, new_case, upload
 
 # The same three pages as the main sample, but as three files.
@@ -51,11 +53,15 @@ TWO_YEAR_PACK = (
 )
 
 
-def run(*texts: str):
+# AED 250,000 over 36 months at 8% a year: 7,834.09 a month, so 94,009.08 in the first year.
+NEW_LOAN = loan_payments(Decimal("250000"), "AED", 36, Decimal("8"))
+
+
+def run(*texts: str, new_loan=NEW_LOAN):
     """Analyse the pages of one file and return the figures and ratios by name."""
     document_id = uuid4()
     pages = [PageText(document_id, "a.pdf", n, text) for n, text in enumerate(texts, start=1)]
-    result = analyse(pages)
+    result = analyse(pages, new_loan)
     return SimpleNamespace(
         figures={figure.name: figure for figure in result.figures},
         ratios={ratio.name: ratio for ratio in result.ratios},
@@ -72,6 +78,7 @@ def test_sample_statement_matches_hand_calculation():
     assert result.warnings == []
     assert {name: str(ratio.value) for name, ratio in result.ratios.items()} == {
         "debt_service_coverage": "1.89",  # (480,000 + 90,000 - 60,000) / 270,000
+        "debt_service_coverage_with_new_loan": "1.40",  # 510,000 / (270,000 + 94,009.08)
         "current_ratio": "2.33",  # 1,400,000 / 600,000
         "overdue_share": "7.50",  # 48,000 / 640,000
         "debt_to_equity": "0.88",  # (180,000 + 700,000) / 1,000,000
@@ -81,11 +88,13 @@ def test_sample_statement_matches_hand_calculation():
 
 def test_two_year_pack_uses_the_latest_year_and_the_debt_schedule():
     result = run(*TWO_YEAR_PACK)
-    assert {(figure.status, figure.year) for figure in result.figures.values()} == {("found", 2025)}
+    found = {(f.status, f.year) for f in result.figures.values() if f is not NEW_LOAN}
+    assert found == {("found", 2025)}
     assert result.figures["principal_due"].page_number == 4
     assert result.warnings == []
     assert {name: str(ratio.value) for name, ratio in result.ratios.items()} == {
         "debt_service_coverage": "0.67",  # (140,000 + 60,000 - 40,000) / 240,000
+        "debt_service_coverage_with_new_loan": "0.48",  # 160,000 / (240,000 + 94,009.08)
         "current_ratio": "2.16",  # 1,750,000 / 810,000
         "overdue_share": "12.50",  # 100,000 / 800,000
         "debt_to_equity": "0.52",  # (200,000 + 400,000) / 1,150,000
@@ -141,7 +150,20 @@ def test_unclear_amount_is_never_guessed(line):
     [
         ("Amounts in AED", "250"),
         ("Amounts in AED '000", "250000"),
+        ("AED ‘000", "250000"),  # The other curly quote.
+        ("AED 000", "250000"),
+        ("AED (000)", "250000"),
+        ("AED ('000)", "250000"),
+        ("AED '000s", "250000"),
+        ("AED 000's", "250000"),
+        ("Amounts in '000s of AED", None),
         ("AED thousands", "250000"),
+        ("AED k", None),
+        ("AED (k)", None),
+        ("AEDm", None),
+        ("USD mn", None),
+        ("AED billion", None),
+        ("AED, minimum order 1,000", "250"),  # 1,000 is a number, not a scale.
         ("USD millions", "250000000"),
         ("In thousands of AED", None),
         ("AED and USD", None),
@@ -189,6 +211,7 @@ def test_results_are_compared_with_the_sample_limits():
     sample = run(*extract_pages(SAMPLE)).ratios
     assert {name: ratio.needs_review for name, ratio in sample.items()} == {
         "debt_service_coverage": False,
+        "debt_service_coverage_with_new_loan": False,
         "current_ratio": False,
         "overdue_share": False,
         "debt_to_equity": None,  # no limit set
@@ -223,6 +246,41 @@ def test_ratio_without_a_value_is_not_reported_as_within_the_limit():
     assert ratio.needs_review is None
 
 
+# The expected amounts were worked out separately with the standard loan formula.
+@pytest.mark.parametrize(
+    ("amount", "months", "rate", "first_year"),
+    [
+        ("250000", 36, "8", "94009.08"),
+        ("100000", 36, "0", "33333.36"),  # No interest: 2,777.78 a month.
+        ("60000", 12, "6", "61967.88"),  # 5,163.99 a month
+        ("60000", 6, "6", "61054.38"),  # Only 6 payments of 10,175.73, as the loan ends sooner.
+    ],
+)
+def test_new_loan_payments_in_the_first_year(amount, months, rate, first_year):
+    loan = loan_payments(Decimal(amount), "AED", months, Decimal(rate))
+    assert (loan.status, loan.amount, loan.currency) == ("found", Decimal(first_year), "AED")
+
+
+# A large loan can fail the limit even when the company can pay its existing loans.
+def test_large_new_loan_needs_review():
+    large = loan_payments(Decimal("500000"), "AED", 36, Decimal("8"))
+    ratios = run(*extract_pages(SAMPLE), new_loan=large).ratios
+    assert ratios["debt_service_coverage"].needs_review is False
+    new = ratios["debt_service_coverage_with_new_loan"]
+    assert (str(new.value), new.needs_review) == ("1.11", True)  # 510,000 / 458,018.16
+
+
+def test_new_loan_is_never_guessed_or_mixed_with_another_currency():
+    name = "debt_service_coverage_with_new_loan"
+    pages = extract_pages(SAMPLE)
+    no_terms = run(*pages, new_loan=loan_payments(Decimal("250000"), "AED", None, None))
+    assert no_terms.ratios[name].value is None
+    assert no_terms.ratios[name].problem == "Needs a clear figure for: new loan payments."
+    assert str(no_terms.ratios["debt_service_coverage"].value) == "1.89"
+    dollars = run(*pages, new_loan=loan_payments(Decimal("250000"), "USD", 36, Decimal("8")))
+    assert dollars.ratios[name].problem == "The figures are in different currencies."
+
+
 # Ask the API for the results of a case.
 def analysis_of(case_id: str) -> dict:
     response = client.get(f"/cases/{case_id}/analysis")
@@ -243,7 +301,7 @@ def test_separate_files_give_the_same_ratios_as_one_file():
     result = analysis_of(separate)
     assert result["ratios"] == analysis_of(one_file)["ratios"]
     assert [ratio["value"] for ratio in result["ratios"]] == [
-        "1.89", "2.33", "7.50", "0.88", "13.33"
+        "1.89", "1.40", "2.33", "7.50", "0.88", "13.33"
     ]  # fmt: skip
     assert result["warnings"] == []
     # Each figure names its own file. These two are used in the same ratio.
@@ -260,17 +318,18 @@ def test_weaker_sample_step_by_step():
     """The values a person should see after each upload of the Al Noor Foods files."""
     case_id = new_case()
     expected = [
-        [None, "1.10", None, "1.55", None],
-        [None, "1.10", None, "1.55", "4.00"],
-        ["0.80", "1.10", "15.00", "1.55", "4.00"],
-        ["0.80", "1.10", "15.00", "1.55", None],  # The draft shows another revenue.
+        [None, None, "1.10", None, "1.55", None],
+        [None, None, "1.10", None, "1.55", "4.00"],
+        ["0.80", "0.65", "1.10", "15.00", "1.55", "4.00"],
+        ["0.80", "0.65", "1.10", "15.00", "1.55", None],  # The draft shows another revenue.
     ]
     files = sorted(SAMPLES.glob("[1-4]-*.pdf"))
     for path, values in zip(files, expected, strict=True):
         assert upload(case_id, path.read_bytes(), path.name).status_code == 201
         result = analysis_of(case_id)
         assert [ratio["value"] for ratio in result["ratios"]] == values
-    assert [ratio["needs_review"] for ratio in result["ratios"]] == [True, True, True, None, None]
+    review = [ratio["needs_review"] for ratio in result["ratios"]]
+    assert review == [True, True, True, True, None, None]
     assert result["figures"][0]["problem"] == (
         "Different amounts in 2-profit-and-loss.pdf page 1, 4-draft-summary.pdf page 1."
     )
@@ -284,7 +343,7 @@ def test_files_that_disagree_are_named_and_no_amount_is_chosen():
     revenue = result["figures"][0]
     assert (revenue["status"], revenue["amount"]) == ("unclear", None)
     assert revenue["problem"] == "Different amounts in audited.pdf page 1, draft.pdf page 1."
-    assert result["ratios"][4]["value"] is None
+    assert result["ratios"][-1]["value"] is None
 
 
 def test_newer_file_replaces_older_figures_and_mixed_years_give_a_warning():
@@ -309,5 +368,6 @@ def test_balance_check_is_skipped_for_different_years():
 def test_analysis_only_uses_the_documents_of_its_own_case():
     upload(new_case(), SAMPLE)
     figures = analysis_of(new_case())["figures"]
-    assert {figure["status"] for figure in figures} == {"missing"}
+    # The last figure is the new loan. It comes from the case and not from a document.
+    assert {figure["status"] for figure in figures[:-1]} == {"missing"}
     assert client.get(f"/cases/{uuid4()}/analysis").status_code == 404

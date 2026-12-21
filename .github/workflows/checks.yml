@@ -1,0 +1,65 @@
+# Runs the tests and the evals on every pull request. No AI and no secrets are used.
+name: Checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push cancels the run of the older commit.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API tests and evals
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: finsight
+          POSTGRES_DB: finsight
+          # Only for this temporary database. It is deleted after the run.
+          POSTGRES_PASSWORD: throwaway
+        ports: ["5433:5432"]
+        options: >-
+          --health-cmd "pg_isready -U finsight" --health-interval 2s --health-retries 15
+    env:
+      DATABASE_URL: postgresql+psycopg://finsight:throwaway@127.0.0.1:5433/finsight
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - run: python -m pytest
+        working-directory: backend
+      - run: python evals/run.py
+
+  web:
+    name: Web tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: npm run build

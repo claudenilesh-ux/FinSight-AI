@@ -95,12 +95,18 @@
               <th scope="row">{{ title(figure.name) }}</th>
               @if (figure.amount !== null) {
                 <td class="number">{{ figure.currency }} {{ figure.amount | number: '1.2-2' }}</td>
-                <td>{{ figure.year ?? 'Not stated' }}</td>
-                <td>
-                  <button type="button" class="link" (click)="showSource.emit(figure)">
-                    {{ figure.filename }}, page&nbsp;{{ figure.page_number }}
-                  </button>
-                </td>
+                @if (figure.document_id) {
+                  <td>{{ figure.year ?? 'Not stated' }}</td>
+                  <td>
+                    <button type="button" class="link" (click)="showSource.emit(figure)">
+                      {{ figure.filename }}, page&nbsp;{{ figure.page_number }}
+                    </button>
+                  </td>
+                } @else {
+                  <!-- The new loan is the only figure that does not come from a PDF. -->
+                  <td>First year</td>
+                  <td>Calculated from the loan amount, length and interest rate</td>
+                }
               } @else {
                 <td colspan="3" class="problem">{{ figure.problem }}</td>
               }
