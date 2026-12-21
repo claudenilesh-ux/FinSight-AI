@@ -125,4 +125,19 @@ The orchestrator writes `evals/explanations.py` and the changes to `evals/run.py
 
 ## Result
 
-Filled in at the end.
+- **Pull request:** https://github.com/claudenilesh-ux/FinSight-AI/pull/5
+- **Tests:** 300 API tests, 51 web tests; evals correctness 3/3, edge cases 18/18, end to end 9/9, explanations 6/6 (mock, written first and seen failing).
+- **Judge:** PASS on R1 to R16. **R17 (real Ollama model) not run yet**: run `.venv/bin/python evals/run.py --provider ollama` on Nilesh's Mac. Until it passes, the tracker says Implemented, not Verified.
+- **Verifier:** round 1 found 5 problems (log lines not shown in a running API, missing scale words, a request body was accepted, duplicated markup, the browser-check server did not force the mock); round 2 found one missing test. All fixed.
+- **Review (`/code-review`):** round 1: retries sent the same prompt with the same settings, so they could not recover (now a repair note and different settings per retry). Round 2: the model compared the value with the limit itself, which could contradict the screen and broke hard rule 2 (now it repeats the engine's result in words), and the 600-character limit was not in the prompt. Round 3: clean. CodeRabbit (free plan) gave summaries only.
+- **Known gaps:** see the tracker.
+
+| Round | Step | Details | Answer |
+|---|---|---|---|
+| 1 | verifier | Open: r7-log, nc-scale, body, tpl-dup, serve-mock; Fixed: none; New: r7-log, nc-scale, body, tpl-dup, serve-mock; Returned: none | CONTINUE (3 rounds left) |
+| 2 | verifier | Open: nc-scale-test; Fixed: r7-log, nc-scale, body, tpl-dup, serve-mock; New: nc-scale-test; Returned: none | CONTINUE (3 rounds left) |
+| - | verifier | Open: none; Fixed: nc-scale-test; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (judge is clean) |
+| 3 | review | Open: same-retry; Fixed: none; New: same-retry; Returned: none | CONTINUE (3 rounds left) |
+| 4 | review | Open: model-compares-limit, length-limit-unstated; Fixed: same-retry; New: model-compares-limit, length-limit-unstated; Returned: none | CONTINUE (2 rounds left) |
+| - | review | Open: none; Fixed: model-compares-limit, length-limit-unstated; New: none; Returned: none | STOP: DONE |
