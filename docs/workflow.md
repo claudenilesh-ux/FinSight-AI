@@ -56,7 +56,7 @@ Agents can run in circles: the same command again, or a fix that breaks somethin
 | Repeated action detection | `guard.py` runs before every command, read, search and edit of an agent. The same action a 4th time is blocked. A successful edit resets the count for commands, reads and searches, so testing again after a fix is fine. The same edit is not reset. Your own session is never blocked |
 | Adaptive budgets | The verifier, the judge and the GitHub review each have their own budget: 3 rounds for a small feature, 4 for a medium one and 5 for a large one. A round is a check that finds problems. Fewer open problems than in that check's earlier rounds earns one more, up to 6. When a check is clean, its budget starts again. No feature gets more than 12 rounds in total, unless Nilesh says to go on |
 | Progress monitoring | `rounds.py` logs each round: open, fixed, new and returned problems |
-| Termination conditions | The loop ends with one reason: `DONE`, `REPEATED` (a problem came back twice), `NO_PROGRESS` (two rounds without fewer problems), `BUDGET` (no rounds left) or `BLOCKED` (you must decide) |
+| Termination conditions | The loop ends with one reason: `DONE` (all three checks are clean, the GitHub review last), `REPEATED` (a problem came back twice), `NO_PROGRESS` (two rounds without fewer problems), `BUDGET` (no rounds left) or `BLOCKED` (you must decide) |
 
 Look at a feature's rounds at any time:
 

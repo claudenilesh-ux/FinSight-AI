@@ -57,11 +57,18 @@ def add(rounds, check, problems):
 CASES = {
     "progress until done": (
         "M",
-        [("verifier", "a,b,c"), ("verifier", "a"), ("verifier", "none"), ("review", "none")],
+        [
+            ("verifier", "a,b,c"),
+            ("verifier", "a"),
+            ("verifier", "none"),
+            ("judge", "none"),
+            ("review", "none"),
+        ],
         [
             "CONTINUE (3 rounds left)",
             "CONTINUE (3 rounds left)",
             "CONTINUE (verifier is clean)",
+            "CONTINUE (judge is clean)",
             "STOP: DONE",
         ],
     ),
@@ -143,10 +150,34 @@ CASES = {
             "STOP: NO_PROGRESS",
         ],
     ),
+    "not done before the verifier and the judge were clean": (
+        "S",
+        [
+            ("review", "none"),
+            ("verifier", "none"),
+            ("review", "none"),
+            ("judge", "none"),
+            ("review", "none"),
+        ],
+        [
+            "CONTINUE (review is clean)",
+            "CONTINUE (verifier is clean)",
+            "CONTINUE (review is clean)",
+            "CONTINUE (judge is clean)",
+            "STOP: DONE",
+        ],
+    ),
     "not done while the judge has an open problem": (
         "S",
-        [("judge", "a"), ("review", "none"), ("judge", "none"), ("review", "none")],
         [
+            ("verifier", "none"),
+            ("judge", "a"),
+            ("review", "none"),
+            ("judge", "none"),
+            ("review", "none"),
+        ],
+        [
+            "CONTINUE (verifier is clean)",
             "CONTINUE (2 rounds left)",
             "CONTINUE (review is clean)",
             "CONTINUE (judge is clean)",  # The review has not seen this fix.
@@ -156,6 +187,7 @@ CASES = {
     "a problem after a clean review needs a new review": (
         "S",
         [
+            ("verifier", "none"),
             ("judge", "a"),
             ("review", "none"),
             ("judge", "b"),
@@ -163,6 +195,7 @@ CASES = {
             ("review", "none"),
         ],
         [
+            "CONTINUE (verifier is clean)",
             "CONTINUE (2 rounds left)",
             "CONTINUE (review is clean)",
             "CONTINUE (1 round left)",
@@ -292,10 +325,15 @@ def test_stop_and_resume(rounds):
 
 def test_problems_stay_open_after_resume(rounds):
     rounds("start", "01", "--size", "S")
+    add(rounds, "verifier", "none")
+    add(rounds, "judge", "none")
     add(rounds, "judge", "a")
     rounds("stop", "01", "--why", "question")
     rounds("resume", "01", "--why", "answer")
     assert add(rounds, "review", "none") == "CONTINUE (review is clean)"
+    # The clean verifier check from before the stop still counts.
+    add(rounds, "judge", "none")
+    assert add(rounds, "review", "none") == "STOP: DONE"
 
 
 # After resume the 12 rounds are counted from zero again.

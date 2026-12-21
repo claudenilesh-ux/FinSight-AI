@@ -172,10 +172,25 @@ def stop_reason(log, stage):
     return None
 
 
+# A clean check has "-" as its round number in the history.
+def was_clean_before(log, check):
+    for row in log["history"]:
+        if row["step"] == check and row["round"] == "-":
+            return True
+    return False
+
+
+def everything_is_clean(log):
+    # A check that never ran also has no open problems, so that alone is not enough.
+    if not was_clean_before(log, "verifier") or not was_clean_before(log, "judge"):
+        return False
+    return not all_open(log)
+
+
 def answer_for_clean_check(log, check):
     log["stages"][check] = new_stage(log["size"])
     # The review must come last, so that it has seen every fix.
-    if check == "review" and not all_open(log):
+    if check == "review" and everything_is_clean(log):
         log["ended"] = True
         return "STOP: DONE"
     return f"CONTINUE ({check} is clean)"
