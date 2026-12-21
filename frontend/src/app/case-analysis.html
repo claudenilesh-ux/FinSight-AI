@@ -1,0 +1,111 @@
+@if (analysis.error()) {
+  <p role="alert" class="error">The figures and ratios could not be loaded.</p>
+} @else if (analysis.hasValue()) {
+  @for (warning of analysis.value().warnings; track warning) {
+    <p role="alert" class="warning">{{ warning }}</p>
+  }
+
+  <section aria-labelledby="ratios">
+    <h2 id="ratios">Ratios</h2>
+    <p class="summary">{{ summary() }}</p>
+    <table class="ratios">
+      <thead>
+        <tr>
+          <th scope="col">Ratio</th>
+          <th scope="col" class="number">Result</th>
+          <th scope="col">
+            <span class="ends"><span>Needs review</span><span>Within limit</span></span>
+          </th>
+          <th scope="col">Sample limit</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (ratio of analysis.value().ratios; track ratio.name) {
+          <tr>
+            <th scope="row">
+              {{ title(ratio.name) }}
+              <span class="question">{{ ratio.question }}</span>
+              <details>
+                <summary>Formula</summary>
+                {{ ratio.formula }}
+              </details>
+            </th>
+            @if (ratio.value !== null) {
+              <td class="number result">{{ withUnit(ratio.value, ratio) }}</td>
+              @if (position(ratio); as left) {
+                <td class="gauge" aria-hidden="true">
+                  <span class="track">
+                    <span
+                      class="marker"
+                      [class.review]="ratio.needs_review"
+                      [style.left.%]="left"
+                    ></span>
+                  </span>
+                </td>
+                <td>
+                  <span class="pill" [class.review]="ratio.needs_review">
+                    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                      @if (ratio.needs_review) {
+                        <path d="M8 4v4.5m0 3v.01" />
+                      } @else {
+                        <path d="m3.5 8.5 3 3 6-7" />
+                      }
+                    </svg>
+                    {{ ratio.needs_review ? 'Needs review' : 'Within limit' }}
+                  </span>
+                  <span class="question">{{ limit(ratio) }}</span>
+                </td>
+              } @else {
+                <td class="blank"></td>
+                <td class="question">None set</td>
+              }
+            } @else {
+              <td colspan="2" class="problem">{{ ratio.problem }}</td>
+              <td class="question">{{ limit(ratio) ?? 'None set' }}</td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+    <p class="note">
+      Sample formulas and limits to support a review. Not a lending decision, and not a real bank's
+      policy.
+    </p>
+  </section>
+
+  <section aria-labelledby="figures">
+    <h2 id="figures">Figures used</h2>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Figure</th>
+            <th scope="col" class="number">Amount</th>
+            <th scope="col">Year</th>
+            <th scope="col">Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (figure of analysis.value().figures; track figure.name) {
+            <tr>
+              <th scope="row">{{ title(figure.name) }}</th>
+              @if (figure.amount !== null) {
+                <td class="number">{{ figure.currency }} {{ figure.amount | number: '1.2-2' }}</td>
+                <td>{{ figure.year ?? 'Not stated' }}</td>
+                <td>
+                  <button type="button" class="link" (click)="showSource.emit(figure)">
+                    {{ figure.filename }}, page&nbsp;{{ figure.page_number }}
+                  </button>
+                </td>
+              } @else {
+                <td colspan="3" class="problem">{{ figure.problem }}</td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+} @else {
+  <p>Loading figures and ratios…</p>
+}

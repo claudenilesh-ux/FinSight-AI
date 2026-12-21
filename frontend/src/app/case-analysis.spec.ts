@@ -1,8 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Analysis, CaseDocument } from './cases-api';
-import { DocumentAnalysis } from './document-analysis';
+import { CaseAnalysis } from './case-analysis';
+import { Analysis, CaseDocument, Figure } from './cases-api';
 
 const ANALYSIS: Analysis = {
   figures: [
@@ -12,6 +12,8 @@ const ANALYSIS: Analysis = {
       amount: '4200000',
       currency: 'AED',
       year: 2025,
+      document_id: 'doc-1',
+      filename: 'profit.pdf',
       page_number: 2,
       problem: null,
     },
@@ -21,8 +23,10 @@ const ANALYSIS: Analysis = {
       amount: null,
       currency: null,
       year: null,
+      document_id: null,
+      filename: null,
       page_number: null,
-      problem: 'Not found in this document.',
+      problem: 'Not found in the documents.',
     },
   ],
   ratios: [
@@ -33,7 +37,8 @@ const ANALYSIS: Analysis = {
       unit: 'percent',
       value: '12.50',
       problem: null,
-      limit: 'At most 10%',
+      minimum: null,
+      maximum: '10',
       needs_review: true,
     },
     {
@@ -43,7 +48,8 @@ const ANALYSIS: Analysis = {
       unit: 'times',
       value: '2.33',
       problem: null,
-      limit: 'At least 1.20 times',
+      minimum: '1.20',
+      maximum: null,
       needs_review: false,
     },
     {
@@ -53,24 +59,23 @@ const ANALYSIS: Analysis = {
       unit: 'times',
       value: null,
       problem: 'Needs a clear figure for: total equity.',
-      limit: null,
+      minimum: null,
+      maximum: null,
       needs_review: null,
     },
   ],
-  warnings: ['Check the document before using these ratios.'],
+  warnings: ['Check the documents before using these ratios.'],
 };
 
 it('shows results with their source page, and the reason when there is no result', async () => {
   TestBed.configureTestingModule({
-    imports: [DocumentAnalysis],
+    imports: [CaseAnalysis],
     providers: [provideHttpClient(), provideHttpClientTesting()],
   });
-  const fixture = TestBed.createComponent(DocumentAnalysis);
-  fixture.componentRef.setInput('document', { id: 'doc-1', case_id: 'case-1' } as CaseDocument);
+  const fixture = TestBed.createComponent(CaseAnalysis);
+  fixture.componentRef.setInput('documents', [{ id: 'doc-1', case_id: 'case-1' } as CaseDocument]);
   fixture.detectChanges();
-  TestBed.inject(HttpTestingController)
-    .expectOne('/api/cases/case-1/documents/doc-1/analysis')
-    .flush(ANALYSIS);
+  TestBed.inject(HttpTestingController).expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
   await fixture.whenStable();
   fixture.detectChanges();
 
@@ -79,11 +84,25 @@ it('shows results with their source page, and the reason when there is no result
   expect(ratios.rows[0].textContent).toContain('Are its customers paying late?');
   expect(ratios.rows[0].textContent).toContain('12.50%');
   expect(ratios.rows[0].textContent).toContain('Needs review');
+  expect(ratios.rows[0].textContent).toContain('At most 10%');
   expect(ratios.rows[1].textContent).toContain('Within limit');
+  expect(ratios.rows[1].textContent).toContain('At least 1.20 times');
+  // The limit is at 50%. Results that need review are drawn to its left.
+  const [late, current] = page.querySelectorAll<HTMLElement>('.marker');
+  expect(parseFloat(late.style.left)).toBe(37.5); // 12.50 against a maximum of 10
+  expect(parseFloat(current.style.left)).toBeGreaterThan(50);
+  expect(page.querySelector('.summary')!.textContent).toBe(
+    'Outside the sample limit: Overdue share. Not calculated: 1 of 3 ratios.',
+  );
   expect(ratios.rows[2].textContent).toContain('Needs a clear figure for: total equity.');
   expect(ratios.rows[2].textContent).not.toMatch(/Within limit|Needs review/);
   expect(figures.rows[0].textContent).toContain('AED 4,200,000.00');
-  expect(figures.rows[0].querySelector('a')!.getAttribute('href')).toBe('#page-2');
-  expect(figures.rows[1].textContent).toContain('Not found in this document.');
-  expect(page.querySelector('[role=alert]')!.textContent).toContain('Check the document');
+  const source = figures.rows[0].querySelector('button')!;
+  expect(source.textContent).toMatch(/profit\.pdf, page\s2/);
+  let shown: Figure | undefined;
+  fixture.componentInstance.showSource.subscribe((figure) => (shown = figure));
+  source.click();
+  expect(shown).toEqual(ANALYSIS.figures[0]);
+  expect(figures.rows[1].textContent).toContain('Not found in the documents.');
+  expect(page.querySelector('[role=alert]')!.textContent).toContain('Check the documents');
 });

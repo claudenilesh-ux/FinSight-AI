@@ -1,11 +1,18 @@
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
-from analysis import analyse
+from analysis import PageText, analyse
 from documents import extract_pages
-from test_documents import SAMPLE, client, new_case, upload
+from test_documents import SAMPLE, SAMPLES, client, make_pdf, new_case, upload
+
+SEPARATE_FILES = [
+    SAMPLES / f"dubai-star-{name}-2025.pdf"
+    for name in ("balance-sheet", "profit-and-loss", "cash-flow")
+]
 
 
 # The layout of a fuller statement: two years side by side, then a payment schedule.
@@ -41,8 +48,9 @@ TWO_YEAR_PACK = (
 
 
 def run(*texts: str):
-    """Analyse page texts and return the result with figures and ratios by name."""
-    pages = [SimpleNamespace(page_number=n, text=t) for n, t in enumerate(texts, start=1)]
+    """Analyse the pages of one file and return the figures and ratios by name."""
+    document_id = uuid4()
+    pages = [PageText(document_id, "a.pdf", n, text) for n, text in enumerate(texts, start=1)]
     result = analyse(pages)
     return SimpleNamespace(
         figures={figure.name: figure for figure in result.figures},
@@ -106,7 +114,7 @@ def test_missing_figure_is_reported_and_not_treated_as_zero():
 def test_different_amounts_for_one_figure_are_a_conflict():
     revenue = run("AED\nRevenue 100", "AED\nRevenue 200").figures["revenue"]
     assert (revenue.status, revenue.amount) == ("unclear", None)
-    assert revenue.problem == "Different amounts on pages 1, 2."
+    assert revenue.problem == "Different amounts in a.pdf page 1, a.pdf page 2."
     assert run("AED\nRevenue 100", "AED\nRevenue 100").figures["revenue"].status == "found"
 
 
@@ -199,14 +207,92 @@ def test_overdue_share_exactly_at_the_limit_is_allowed(late, needs_review):
 
 def test_ratio_without_a_value_is_not_reported_as_within_the_limit():
     ratio = run("AED\nTotal current assets 500").ratios["current_ratio"]
-    assert ratio.limit == "At least 1.20 times"
+    assert (ratio.minimum, ratio.maximum) == (Decimal("1.20"), None)
     assert ratio.needs_review is None
 
 
-def test_analysis_endpoint():
-    case_id = new_case()
-    document_id = upload(case_id, SAMPLE).json()["id"]
-    response = client.get(f"/cases/{case_id}/documents/{document_id}/analysis")
+def analysis_of(case_id: str) -> dict:
+    response = client.get(f"/cases/{case_id}/analysis")
     assert response.status_code == 200
-    coverage = response.json()["ratios"][0]
-    assert (coverage["name"], coverage["value"]) == ("debt_service_coverage", "1.89")
+    return response.json()
+
+
+def test_separate_files_give_the_same_ratios_as_one_file():
+    one_file, separate = new_case(), new_case()
+    upload(one_file, SAMPLE)
+    documents = {
+        path.name: upload(separate, path.read_bytes(), path.name).json()["id"]
+        for path in SEPARATE_FILES
+    }
+    assert len(documents) == 3
+
+    result = analysis_of(separate)
+    assert result["ratios"] == analysis_of(one_file)["ratios"]
+    assert [ratio["value"] for ratio in result["ratios"]] == [
+        "1.89", "2.33", "7.50", "0.88", "13.33"
+    ]  # fmt: skip
+    assert result["warnings"] == []
+    # Each figure names its own file. These two are used in the same ratio.
+    figures = {figure["name"]: figure for figure in result["figures"]}
+    for name, file in {
+        "trade_receivables": "dubai-star-balance-sheet-2025.pdf",
+        "receivables_over_60_days_late": "dubai-star-cash-flow-2025.pdf",
+    }.items():
+        source = (figures[name]["filename"], figures[name]["document_id"], figures[name]["page_number"])
+        assert source == (file, documents[file], 1)
+
+
+def test_weaker_sample_step_by_step():
+    """The values a person should see after each upload of the Al Noor Foods files."""
+    case_id = new_case()
+    expected = [
+        [None, "1.10", None, "1.55", None],
+        [None, "1.10", None, "1.55", "4.00"],
+        ["0.80", "1.10", "15.00", "1.55", "4.00"],
+        ["0.80", "1.10", "15.00", "1.55", None],  # The draft shows another revenue.
+    ]
+    files = sorted(SAMPLES.glob("[1-4]-*.pdf"))
+    for path, values in zip(files, expected, strict=True):
+        assert upload(case_id, path.read_bytes(), path.name).status_code == 201
+        result = analysis_of(case_id)
+        assert [ratio["value"] for ratio in result["ratios"]] == values
+    assert [ratio["needs_review"] for ratio in result["ratios"]] == [True, True, True, None, None]
+    assert result["figures"][0]["problem"] == (
+        "Different amounts in 2-profit-and-loss.pdf page 1, 4-draft-summary.pdf page 1."
+    )
+
+
+def test_files_that_disagree_are_named_and_no_amount_is_chosen():
+    case_id = new_case()
+    upload(case_id, make_pdf("AED 2025\nRevenue 100\nNet profit 10"), "audited.pdf")
+    upload(case_id, make_pdf("AED 2025\nRevenue 200"), "draft.pdf")
+    result = analysis_of(case_id)
+    revenue = result["figures"][0]
+    assert (revenue["status"], revenue["amount"]) == ("unclear", None)
+    assert revenue["problem"] == "Different amounts in audited.pdf page 1, draft.pdf page 1."
+    assert result["ratios"][4]["value"] is None
+
+
+def test_newer_file_replaces_older_figures_and_mixed_years_give_a_warning():
+    case_id = new_case()
+    upload(case_id, make_pdf("AED 2024\nRevenue 100\nTotal equity 50"), "2024.pdf")
+    assert analysis_of(case_id)["warnings"] == []
+    upload(case_id, make_pdf("AED 2025\nRevenue 200"), "2025.pdf")
+    result = analysis_of(case_id)
+    assert (result["figures"][0]["amount"], result["figures"][0]["year"]) == ("200", 2025)
+    assert result["warnings"] == [
+        "The figures come from different years: 2024, 2025. "
+        "Check that all the latest statements are uploaded."
+    ]
+
+
+def test_balance_check_is_skipped_for_different_years():
+    result = run("AED 2025\nTotal assets 100", "AED 2024\nTotal liabilities 60\nTotal equity 30")
+    assert not any("do not equal" in warning for warning in result.warnings)
+
+
+def test_analysis_only_uses_the_documents_of_its_own_case():
+    upload(new_case(), SAMPLE)
+    figures = analysis_of(new_case())["figures"]
+    assert {figure["status"] for figure in figures} == {"missing"}
+    assert client.get(f"/cases/{uuid4()}/analysis").status_code == 404

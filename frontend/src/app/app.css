@@ -1,24 +1,272 @@
 :host {
-  display: block;
-  max-width: 72rem;
-  margin: 0 auto;
-  padding: 2rem 1.25rem;
+  display: grid;
+  min-height: 100vh;
+}
+
+/* The case list stays dark in both themes, so the work area is always the lighter part. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.25rem 1rem;
+  background: light-dark(#16213a, #0a0f1d);
+  color: #ffffff;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.rail button {
+  color: inherit;
+  border-color: #7484a8;
+}
+
+.rail button:hover {
+  background: #22305a;
+  border-color: #b4bfd8;
+}
+
+.rail .new-case {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #16213a;
+}
+
+.rail .new-case:hover {
+  background: #dfe7fa;
+}
+
+.rail :focus-visible {
+  outline-color: #9db8ff;
+}
+
+.rail p:not(.brand) {
+  color: #b4bfd8;
+}
+
+.rail p.error {
+  color: #ffb3aa;
+}
+
+ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail .case {
+  display: grid;
+  justify-content: stretch;
+  gap: 0;
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  border-color: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.case span {
+  color: #b4bfd8;
+  font-weight: 400;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail .case:hover {
+  border-color: transparent;
+}
+
+.rail .case[aria-current='true'] {
+  background: #2f4275;
 }
 
 main {
-  display: grid;
-  gap: 1.5rem;
-  margin-top: 2rem;
+  min-width: 0;
+  width: 100%;
+  max-width: 84rem;
+  padding: 1.5rem 1rem 3rem;
 }
 
-@media (min-width: 56rem) {
-  main {
-    grid-template-columns: 19rem minmax(0, 1fr);
-    align-items: start;
+.case-header {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2.5rem;
+  margin: 0;
+}
+
+dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+dd .pill {
+  background: var(--line);
+}
+
+.empty {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 34rem;
+  padding: 4rem 0;
+}
+
+dialog {
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  background: var(--panel);
+  color: inherit;
+  border: 0;
+  border-radius: 0.75rem;
+  box-shadow: 0 1.5rem 4rem rgb(8 14 30 / 45%);
+}
+
+dialog::backdrop {
+  background: rgb(8 14 30 / 55%);
+}
+
+dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+}
+
+/* Lines the cross up with the edge of the fields below. */
+dialog .icon-only {
+  margin-right: -0.625rem;
+}
+
+dialog form {
+  gap: 1.25rem;
+}
+
+dialog .error {
+  font-size: 0.875rem;
+}
+
+legend {
+  margin-bottom: 0.375rem;
+}
+
+/* Two choices fit side by side, so both are visible without opening a list. */
+.segments {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: var(--field-fill);
+  border: 1px solid var(--field);
+  border-radius: 0.625rem;
+}
+
+.segments label {
+  position: relative;
+  font-weight: 400;
+}
+
+.segments input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segments span {
+  display: block;
+  padding: 0.4375rem 0.5rem;
+  border-radius: 0.4375rem;
+  color: var(--muted);
+  text-align: center;
+  transition: background-color 120ms;
+}
+
+.segments label:hover span {
+  background: var(--hover);
+}
+
+.segments input:checked + span {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.segments input:focus-visible + span {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.with-prefix {
+  position: relative;
+}
+
+.with-prefix span {
+  position: absolute;
+  inset-block: 0;
+  left: 0.875rem;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.with-prefix input {
+  padding-left: 3.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+/* On small screens a long case list scrolls, so it does not push the case away. */
+@media (max-width: 55.99rem) {
+  nav {
+    max-height: 14rem;
+    overflow-y: auto;
   }
 }
 
-app-case-documents {
-  grid-column: 1 / -1;
-  min-width: 0;
+@media (min-width: 56rem) {
+  :host {
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+
+  .rail {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+  }
+
+  .rail .fine-print {
+    margin-top: auto;
+  }
+
+  main {
+    padding: 2rem 2.5rem 4rem;
+  }
 }

@@ -13,12 +13,16 @@ const SAVED: CreditCase = {
   created_at: '2026-12-21T05:20:44Z',
 };
 
+const DOCUMENTS = `/api/cases/${SAVED.id}/documents`;
+
 describe('App', () => {
   let fixture: ComponentFixture<App>;
   let http: HttpTestingController;
   let page: HTMLElement;
 
   beforeEach(async () => {
+    // jsdom has no modal dialogs yet.
+    HTMLDialogElement.prototype.close ??= () => {};
     TestBed.configureTestingModule({
       imports: [App],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -44,15 +48,24 @@ describe('App', () => {
     await fixture.whenStable();
   }
 
-  it('shows the cases from the API', async () => {
-    http.expectOne('/api/cases').flush([SAVED]);
-    await fixture.whenStable();
-    const row = page.querySelector('tbody tr')!.textContent;
-    expect(row).toContain('Dubai Star Trading LLC');
-    expect(row).toContain('AED 250,000.50');
+  /** Not whenStable(): it would wait for the documents request, which has no answer yet. */
+  async function render() {
+    await new Promise((done) => setTimeout(done));
+    fixture.detectChanges();
+  }
+
+  it('shows the cases from the API and opens the newest one', async () => {
+    http.expectOne('/api/cases').flush([SAVED, { ...SAVED, id: 'older', company_name: 'Older' }]);
+    await render();
+    const cases = page.querySelectorAll('nav li');
+    expect(cases.length).toBe(2);
+    expect(cases[0].textContent).toContain('Dubai Star Trading LLC');
+    expect(cases[0].textContent).toContain('AED 250,000.50');
+    expect(page.querySelector('h1')!.textContent).toBe('Dubai Star Trading LLC');
+    http.expectOne(DOCUMENTS).flush([]);
   });
 
-  it('sends the amount as an exact string, then reloads the list', async () => {
+  it('sends the amount as an exact string, then opens the new case', async () => {
     http.expectOne('/api/cases').flush([]);
     await fillAndSubmit('Dubai Star Trading LLC', '250000.50');
 
@@ -64,8 +77,10 @@ describe('App', () => {
     });
     post.flush(SAVED);
     http.expectOne({ method: 'GET', url: '/api/cases' }).flush([SAVED]);
-    await fixture.whenStable();
-    expect(page.querySelectorAll('tbody tr').length).toBe(1);
+    await render();
+    expect(page.querySelectorAll('nav li').length).toBe(1);
+    expect(page.querySelector('h1')!.textContent).toBe('Dubai Star Trading LLC');
+    http.expectOne(DOCUMENTS).flush([]);
   });
 
   it.each(['0', '-5', '10.555', '250,000', 'abc'])('does not send amount %s', async (amount) => {
@@ -73,6 +88,19 @@ describe('App', () => {
     await fillAndSubmit('Dubai Star Trading LLC', amount);
     http.expectNone({ method: 'POST', url: '/api/cases' });
     expect(page.querySelector('#amount-error')!.textContent).toContain('above zero');
+  });
+
+  it('sends the chosen currency, and only shows errors after typing or submitting', async () => {
+    http.expectOne('/api/cases').flush([]);
+    page.querySelector('#company')!.dispatchEvent(new Event('blur'));
+    await fixture.whenStable();
+    expect(page.querySelector('#company-error')!.textContent!.trim()).toBe('');
+
+    const [, usd] = page.querySelectorAll<HTMLInputElement>('input[type=radio]');
+    usd.click();
+    await fillAndSubmit('Dubai Star Trading LLC', '100');
+    const post = http.expectOne({ method: 'POST', url: '/api/cases' });
+    expect(post.request.body.currency).toBe('USD');
   });
 
   it('keeps the typed values when saving fails', async () => {

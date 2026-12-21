@@ -22,6 +22,8 @@ const DOCUMENT: CaseDocument = {
   uploaded_at: '2026-12-21T05:40:00Z',
 };
 const LIST = '/api/cases/case-1/documents';
+const ANALYSIS = '/api/cases/case-1/analysis';
+const NOTHING = { figures: [], ratios: [], warnings: [] };
 
 describe('CaseDocuments', () => {
   let fixture: ComponentFixture<CaseDocuments>;
@@ -42,26 +44,31 @@ describe('CaseDocuments', () => {
 
   afterEach(() => http.verify());
 
-  async function reply(url: string, body: object) {
-    http.expectOne({ method: 'GET', url }).flush(body);
-    await fixture.whenStable();
+  // Not whenStable(): one answer can start the next request, so it would wait forever.
+  async function render() {
+    await new Promise((done) => setTimeout(done));
     fixture.detectChanges();
   }
 
-  function choose(file: File) {
+  async function reply(url: string, body: object) {
+    http.expectOne({ method: 'GET', url }).flush(body);
+    await render();
+  }
+
+  function choose(...files: File[]) {
     const picker = page.querySelector<HTMLInputElement>('#pdf')!;
-    Object.defineProperty(picker, 'files', { value: [file], configurable: true });
+    Object.defineProperty(picker, 'files', { value: files, configurable: true });
     page.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     fixture.detectChanges();
   }
 
   it('shows the text of each page and flags pages without text', async () => {
     await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
     expect(page.querySelector('li')!.textContent).toContain('No readable text on page 2');
 
     page.querySelector<HTMLButtonElement>('li button')!.click();
     fixture.detectChanges();
-    http.expectOne(`${LIST}/doc-1/analysis`).flush({ figures: [], ratios: [], warnings: [] });
     await reply(`${LIST}/doc-1/pages`, [
       { page_number: 1, text: 'Revenue 4,200,000' },
       { page_number: 2, text: '' },
@@ -79,11 +86,50 @@ describe('CaseDocuments', () => {
     const post = http.expectOne({ method: 'POST', url: LIST });
     expect((post.request.body as FormData).get('file')).toEqual(file);
     post.flush(DOCUMENT);
-    fixture.detectChanges();
-    http.expectOne({ method: 'GET', url: LIST }).flush([DOCUMENT]);
-    http.expectOne(`${LIST}/doc-1/analysis`).flush({ figures: [], ratios: [], warnings: [] });
+    await render();
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
     await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue' }]);
     expect(page.querySelector('[role=status]')!.textContent).toContain('statement.pdf uploaded');
+  });
+
+  it('loads the results again when another document is added', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    choose(new File(['%PDF-'], 'cash.pdf'));
+    const added = { ...DOCUMENT, id: 'doc-2', filename: 'cash.pdf' };
+    http.expectOne({ method: 'POST', url: LIST }).flush(added);
+    await render();
+    await reply(LIST, [DOCUMENT, added]);
+    await reply(ANALYSIS, NOTHING);
+    await reply(`${LIST}/doc-2/pages`, []);
+  });
+
+  it('opens the right file at the right page from a figure', async () => {
+    document.body.append(page); // Only attached elements can take focus.
+    const cash = { ...DOCUMENT, id: 'doc-2', filename: 'cash.pdf' };
+    await reply(LIST, [DOCUMENT, cash]);
+    const figure = {
+      name: 'interest_paid',
+      status: 'found',
+      amount: '90000',
+      currency: 'AED',
+      year: 2025,
+      document_id: 'doc-2',
+      filename: 'cash.pdf',
+      page_number: 2,
+      problem: null,
+    };
+    await reply(ANALYSIS, { ...NOTHING, figures: [figure] });
+
+    page.querySelector<HTMLButtonElement>('app-case-analysis button')!.click();
+    fixture.detectChanges();
+    await reply(`${LIST}/doc-2/pages`, [
+      { page_number: 1, text: 'Cover' },
+      { page_number: 2, text: 'Interest paid 90,000' },
+    ]);
+    expect(document.activeElement!.id).toBe('page-2');
+    expect(document.activeElement!.textContent).toContain('Interest paid 90,000');
   });
 
   it('shows the reason the API gives for refusing a file', async () => {
@@ -92,13 +138,43 @@ describe('CaseDocuments', () => {
     http
       .expectOne({ method: 'POST', url: LIST })
       .flush({ detail: 'The file is not a PDF.' }, { status: 422, statusText: 'Invalid' });
-    fixture.detectChanges();
+    await render();
     expect(page.querySelector('[role=alert]')!.textContent).toContain('The file is not a PDF.');
+  });
+
+  it('uploads several files in order, and one refused file does not stop the rest', async () => {
+    await reply(LIST, []);
+    choose(...['1.pdf', '2.pdf', '3.pdf'].map((name) => new File(['%PDF-'], name)));
+    const post = () => http.expectOne({ method: 'POST', url: LIST });
+    const button = page.querySelector<HTMLButtonElement>('form button')!;
+
+    expect(button.textContent).toContain('Uploading 1 of 3');
+    expect(button.disabled).toBe(true);
+    post().flush({ ...DOCUMENT, id: 'doc-1' });
+    await render();
+    post().flush(
+      { detail: 'This file is already attached to the case.' },
+      { status: 409, statusText: 'Conflict' },
+    );
+    await render();
+    const last = post();
+    expect((last.request.body.get('file') as File).name).toBe('3.pdf');
+    last.flush({ ...DOCUMENT, id: 'doc-3' });
+    await render();
+
+    expect(page.querySelector('[role=status]')!.textContent).toBe('2 files uploaded.');
+    expect(page.querySelector('[role=alert]')!.textContent).toBe(
+      '2.pdf: This file is already attached to the case.',
+    );
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    await reply(`${LIST}/doc-3/pages`, []);
   });
 
   it('does not send a file that is too big', async () => {
     await reply(LIST, []);
     choose(new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'big.pdf'));
+    await render();
     http.expectNone({ method: 'POST', url: LIST });
     expect(page.querySelector('[role=alert]')!.textContent).toContain('larger than 10 MB');
   });

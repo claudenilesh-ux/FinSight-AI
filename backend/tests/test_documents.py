@@ -10,7 +10,8 @@ from main import app
 
 client = TestClient(app)
 
-SAMPLE = Path("samples/dubai-star-trading-2025.pdf").read_bytes()
+SAMPLES = Path(__file__).parents[2] / "samples"
+SAMPLE = (SAMPLES / "dubai-star-trading-2025.pdf").read_bytes()
 
 
 def make_pdf(*page_texts: str, **save_options) -> bytes:
@@ -95,7 +96,6 @@ def test_document_is_not_reachable_through_another_case(case_id):
     document_id = upload(case_id, SAMPLE).json()["id"]
     other = f"/cases/{new_case()}/documents/{document_id}"
     assert client.get(f"{other}/pages").status_code == 404
-    assert client.get(f"{other}/analysis").status_code == 404
 
 
 def test_unknown_case_is_404():

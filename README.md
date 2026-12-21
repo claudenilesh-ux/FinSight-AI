@@ -13,6 +13,15 @@ Every figure links to its source file and page. When two files disagree, the app
 
 ![Table of figures with amounts, years and source links. Revenue shows a message that two PDFs contain different amounts.](docs/screenshots/figures-and-sources.png)
 
+## Project folders
+
+| Folder | Contents |
+|---|---|
+| `backend/` | FastAPI app, PDF reading, ratio calculations and database migrations |
+| `backend/tests/` | API tests |
+| `frontend/` | Angular web app |
+| `samples/` | Fictional financial statements to try |
+| `docs/` | Progress tracker and screenshots |
 
 ## Run locally
 
@@ -21,15 +30,16 @@ Needs Python 3.13, Node 22 and Docker. First, copy `.env.example` to `.env` and 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
 docker compose up -d --wait
+cd backend
+python -m pip install -r requirements.txt
 alembic upgrade head
 python -m uvicorn main:app --reload
 ```
 
 API docs: http://127.0.0.1:8000/docs
 
-In a second terminal, start the web app and open http://localhost:4200:
+In a second terminal, from the project folder, start the web app and open http://localhost:4200:
 
 ```bash
 cd frontend
@@ -37,6 +47,6 @@ npm install
 npm start
 ```
 
-To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement.
+To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The three other `dubai-star-` files hold the same pages one by one. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree.
 
-Run the API tests with `python -m pytest`. They use a separate `finsight_test` database. Run the web tests with `npm test` in `frontend`.
+Run the API tests with `python -m pytest` in `backend`. They use a separate `finsight_test` database. Run the web tests with `npm test` in `frontend`.

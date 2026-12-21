@@ -1,64 +1,100 @@
-<section aria-labelledby="documents">
-  <h2 id="documents">Documents for {{ case().company_name }}</h2>
-
-  <form (submit)="$event.preventDefault(); upload(picker)">
-    <div class="field">
-      <label for="pdf">PDF file, up to 10 MB. Use fictional documents only.</label>
-      <input #picker id="pdf" type="file" accept="application/pdf,.pdf" />
-    </div>
-    <button type="submit" [disabled]="uploading()">
-      {{ uploading() ? 'Uploading…' : 'Upload PDF' }}
-    </button>
-  </form>
-  <p role="alert" class="error">{{ error() }}</p>
-  <p role="status">{{ message() }}</p>
-
+<section class="panel documents" aria-labelledby="documents">
+  <h2 id="documents">Documents</h2>
   @if (documents.error()) {
     <p role="alert" class="error">Documents could not be loaded. Select the case again.</p>
-  } @else if (documents.hasValue()) {
+  } @else if (documents.value()?.length) {
     <ul>
       @for (document of documents.value(); track document.id) {
         <li>
           <button
             type="button"
-            class="link"
+            class="document"
             [attr.aria-pressed]="opened()?.id === document.id"
             (click)="opened.set(document)"
           >
-            {{ document.filename }}
-          </button>
-          <span>{{ document.page_count }} {{ document.page_count === 1 ? 'page' : 'pages' }}</span>
-          @if (document.pages_without_text.length) {
-            <span class="error">
-              No readable text on page {{ document.pages_without_text.join(', ') }}
+            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9 1.5H4v13h8.5V5L9 1.5V5h3.5M6 8.5h4.5M6 11h3" />
+            </svg>
+            <span>
+              {{ document.filename }}
+              <small>
+                {{ document.page_count }} {{ document.page_count === 1 ? 'page' : 'pages' }}
+              </small>
             </span>
+          </button>
+          @if (document.pages_without_text.length) {
+            <p class="error">
+              No readable text on page {{ document.pages_without_text.join(', ') }}
+            </p>
           }
         </li>
-      } @empty {
-        <li>No documents yet.</li>
       }
     </ul>
   }
 
-  @if (opened(); as document) {
-    <app-document-analysis [document]="document" />
-
-    <h3>Text found in {{ document.filename }}</h3>
-    @if (pages.error()) {
-      <p role="alert" class="error">The text could not be loaded.</p>
-    } @else if (pages.hasValue()) {
-      @for (page of pages.value(); track page.page_number) {
-        <article [id]="'page-' + page.page_number">
-          <h4>Page {{ page.page_number }}</h4>
-          @if (page.text) {
-            <pre tabindex="0">{{ page.text }}</pre>
-          } @else {
-            <p class="error">No readable text. This page may be a scan.</p>
-          }
-        </article>
-      }
-    } @else {
-      <p>Loading text…</p>
-    }
-  }
+  <form (submit)="$event.preventDefault(); upload(picker)">
+    <div class="drop" [class.chosen]="chosen()">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 10.5v-8m-3 3 3-3 3 3M2.5 10.5v3h11v-3" />
+      </svg>
+      <label for="pdf">{{ chosen() || 'Choose PDFs or drop them here' }}</label>
+      <p id="pdf-hint" class="hint">Up to 10 MB each. Use fictional documents only.</p>
+      <!-- Invisible but on top of the whole area, so clicking and dropping work natively. -->
+      <input
+        #picker
+        id="pdf"
+        type="file"
+        multiple
+        accept="application/pdf,.pdf"
+        aria-describedby="pdf-hint"
+        (change)="choose(picker.files)"
+      />
+    </div>
+    <button type="submit" class="primary" [disabled]="!!uploading()">
+      {{ uploading() || 'Upload' }}
+    </button>
+  </form>
+  <p role="alert" class="error problems">{{ error() }}</p>
+  <p role="status">{{ message() }}</p>
 </section>
+
+@if (documents.hasValue()) {
+  <div class="panel results">
+    @if (documents.value().length) {
+      <app-case-analysis
+        [documents]="documents.value()"
+        (showSource)="showSource($event, documents.value())"
+      />
+    } @else {
+      <div class="empty">
+        <h2>No documents yet</h2>
+        <p class="note">
+          Upload the company's balance sheet, profit and loss, and cash flow. They can be one PDF or
+          several.
+        </p>
+      </div>
+    }
+
+    @if (opened(); as document) {
+      <section class="source" aria-labelledby="source">
+        <h2 id="source">Text found in {{ document.filename }}</h2>
+        @if (pages.error()) {
+          <p role="alert" class="error">The text could not be loaded.</p>
+        } @else if (pages.hasValue()) {
+          @for (page of pages.value(); track page.page_number) {
+            <article #article [id]="'page-' + page.page_number" tabindex="-1">
+              <h3>Page {{ page.page_number }}</h3>
+              @if (page.text) {
+                <pre tabindex="0">{{ page.text }}</pre>
+              } @else {
+                <p class="error">No readable text. This page may be a scan.</p>
+              }
+            </article>
+          }
+        } @else {
+          <p>Loading text…</p>
+        }
+      </section>
+    }
+  </div>
+}

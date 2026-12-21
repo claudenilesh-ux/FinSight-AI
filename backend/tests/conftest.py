@@ -1,6 +1,7 @@
 """Point the tests at their own database before any test imports db.py."""
 
 import os
+from pathlib import Path
 
 import pytest
 from alembic import command
@@ -23,7 +24,7 @@ with create_engine(dev_url, isolation_level="AUTOCOMMIT").connect() as connectio
         connection.execute(text("CREATE DATABASE finsight_test"))
 
 # Building the test tables from the migrations tests the migrations too.
-command.upgrade(Config("alembic.ini"), "head")
+command.upgrade(Config(Path(__file__).parents[1] / "alembic.ini"), "head")
 
 
 @pytest.fixture(autouse=True)

@@ -35,6 +35,8 @@ export interface Figure {
   amount: string | null;
   currency: string | null;
   year: number | null;
+  document_id: string | null;
+  filename: string | null;
   page_number: number | null;
   problem: string | null;
 }
@@ -46,7 +48,9 @@ export interface Ratio {
   unit: 'times' | 'percent';
   value: string | null;
   problem: string | null;
-  limit: string | null;
+  /** The sample limit, if there is one. A ratio has a minimum or a maximum, never both. */
+  minimum: string | null;
+  maximum: string | null;
   /** null when nothing was compared: no limit, or no value. */
   needs_review: boolean | null;
 }

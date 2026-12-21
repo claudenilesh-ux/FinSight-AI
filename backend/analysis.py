@@ -8,7 +8,8 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Literal, Protocol
+from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -44,9 +45,17 @@ UNIT = re.compile(r"\b(AED|USD)\b\s*(['’]000|thousands?|millions?)?", re.IGNOR
 SCALE_WORD = re.compile(r"['’]000|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
 
 
-class PageText(Protocol):
+@dataclass(frozen=True)
+class PageText:
+    """The text of one page, and which of the case's files it came from."""
+
+    document_id: UUID
+    filename: str
     page_number: int
     text: str
+
+    def __str__(self) -> str:
+        return f"{self.filename} page {self.page_number}"
 
 
 class Figure(BaseModel):
@@ -55,6 +64,8 @@ class Figure(BaseModel):
     amount: Decimal | None = None
     currency: str | None = None
     year: int | None = None
+    document_id: UUID | None = None
+    filename: str | None = None
     page_number: int | None = None
     problem: str | None = None
 
@@ -66,7 +77,8 @@ class Ratio(BaseModel):
     unit: Literal["times", "percent"]
     value: Decimal | None = None
     problem: str | None = None
-    limit: str | None = None
+    minimum: Decimal | None = None
+    maximum: Decimal | None = None
     # None means "not checked": there is no limit, or no value to compare with it.
     needs_review: bool | None = None
 
@@ -109,7 +121,7 @@ def page_unit(text: str) -> tuple[str, int] | None:
 class Cell:
     """One place where a figure appears. The amount is None if it cannot be read safely."""
 
-    page_number: int
+    page: PageText
     year: int | None
     amount: Decimal | None
 
@@ -137,7 +149,7 @@ def read_cells(name: str, page: PageText) -> list[Cell]:
             position = next(i for i, column in enumerate(named_columns) if column in labels)
             readable = len(amounts) == len(named_columns)
             amount = parse_amount(amounts[position]) if readable else None
-            cells.append(Cell(page.page_number, int(row.group(1)), amount))
+            cells.append(Cell(page, int(row.group(1)), amount))
             continue
 
         for label in labels:
@@ -149,56 +161,52 @@ def read_cells(name: str, page: PageText) -> list[Cell]:
                 continue
             if year_columns and len(tokens) == len(year_columns):
                 cells += [
-                    Cell(page.page_number, year, parse_amount(token))
+                    Cell(page, year, parse_amount(token))
                     for year, token in zip(year_columns, tokens, strict=True)
                 ]
             else:
                 clear = len(tokens) == 1 and not year_columns
                 amount = parse_amount(tokens[0]) if clear else None
-                cells.append(Cell(page.page_number, only_year, amount))
+                cells.append(Cell(page, only_year, amount))
     return cells
 
 
 def read_figure(name: str, pages: Sequence[PageText]) -> Figure:
-    """The figure for the latest year in the document."""
+    """The figure for the latest year found in any of the pages."""
     cells = [cell for page in pages for cell in read_cells(name, page)]
     if not cells:
-        return Figure(name=name, status="missing", problem="Not found in this document.")
+        return Figure(name=name, status="missing", problem="Not found in the documents.")
     years = [cell.year for cell in cells if cell.year is not None]
     latest = max(years, default=None)
     # Cells without a year are kept, so a possible conflict is reported and not hidden.
     cells = [cell for cell in cells if cell.year in (latest, None)]
 
-    def unclear(problem: str, page_number: int | None = None) -> Figure:
-        return Figure(name=name, status="unclear", page_number=page_number, problem=problem)
+    def result(page: PageText, **fields) -> Figure:
+        return Figure(
+            name=name,
+            document_id=page.document_id,
+            filename=page.filename,
+            page_number=page.page_number,
+            **fields,
+        )
 
-    units = {page.page_number: page_unit(page.text) for page in pages}
     values = set()
     for cell in cells:
         if cell.amount is None:
-            return unclear(
-                f"Page {cell.page_number} does not show one clear amount.", cell.page_number
-            )
-        unit = units[cell.page_number]
+            problem = f"{cell.page} does not show one clear amount."
+            return result(cell.page, status="unclear", problem=problem)
+        unit = page_unit(cell.page.text)
         if unit is None:
-            return unclear(
-                f"Page {cell.page_number} does not state one clear currency unit.",
-                cell.page_number,
-            )
+            problem = f"{cell.page} does not state one clear currency unit."
+            return result(cell.page, status="unclear", problem=problem)
         currency, multiplier = unit
         values.add((cell.amount * multiplier, currency))
     if len(values) > 1:
-        numbers = ", ".join(str(n) for n in sorted({cell.page_number for cell in cells}))
-        return unclear(f"Different amounts on pages {numbers}.")
+        # Name every place and choose none of them.
+        places = ", ".join(dict.fromkeys(str(cell.page) for cell in cells))
+        return Figure(name=name, status="unclear", problem=f"Different amounts in {places}.")
     [(amount, currency)] = values
-    return Figure(
-        name=name,
-        status="found",
-        amount=amount,
-        currency=currency,
-        year=latest,
-        page_number=cells[0].page_number,
-    )
+    return result(cells[0].page, status="found", amount=amount, currency=currency, year=latest)
 
 
 @dataclass(frozen=True)
@@ -273,13 +281,14 @@ RATIOS = (
 
 
 def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
-    ratio = Ratio(name=rule.name, question=rule.question, formula=rule.formula, unit=rule.unit)
-    suffix = "%" if rule.unit == "percent" else " times"
-    if rule.minimum is not None:
-        ratio.limit = f"At least {rule.minimum}{suffix}"
-    elif rule.maximum is not None:
-        ratio.limit = f"At most {rule.maximum}{suffix}"
-
+    ratio = Ratio(
+        name=rule.name,
+        question=rule.question,
+        formula=rule.formula,
+        unit=rule.unit,
+        minimum=rule.minimum,
+        maximum=rule.maximum,
+    )
     inputs = [figures[name] for name in rule.inputs]
     unusable = [figure.name.replace("_", " ") for figure in inputs if figure.status != "found"]
     if unusable:
@@ -306,13 +315,24 @@ def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
 def analyse(pages: Sequence[PageText]) -> Analysis:
     figures = {name: read_figure(name, pages) for name in FIGURES}
     warnings = []
+    years = sorted({figure.year for figure in figures.values() if figure.year is not None})
+    if len(years) > 1:
+        warnings.append(
+            f"The figures come from different years: {', '.join(map(str, years))}. "
+            "Check that all the latest statements are uploaded."
+        )
     sheet = [figures[n] for n in ("total_assets", "total_liabilities", "total_equity")]
-    if all(figure.status == "found" for figure in sheet):
+    comparable = (
+        all(figure.status == "found" for figure in sheet)
+        and len({figure.currency for figure in sheet}) == 1
+        and len({figure.year for figure in sheet} - {None}) <= 1
+    )
+    if comparable:
         assets, liabilities, equity = (figure.amount for figure in sheet)
         if assets != liabilities + equity:
             warnings.append(
                 "Total assets do not equal total liabilities plus total equity. "
-                "Check the document before using these ratios."
+                "Check the documents before using these ratios."
             )
     return Analysis(
         figures=list(figures.values()),

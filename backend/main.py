@@ -7,7 +7,9 @@ from fastapi import FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
 
-from db import CaseRow, DbSession
+from analysis import Analysis, PageText, analyse
+from db import CaseRow, DbSession, DocumentRow, PageRow
+from documents import require_case
 from documents import router as documents_router
 
 app = FastAPI(
@@ -72,3 +74,17 @@ def get_case(case_id: UUID, session: DbSession) -> CaseRow:
     if case is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Case not found")
     return case
+
+
+@app.get("/cases/{case_id}/analysis")
+def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
+    """Figures and ratios from all of the case's documents together."""
+    require_case(session, case_id)
+    pages = (
+        select(DocumentRow.id, DocumentRow.filename, PageRow.page_number, PageRow.text)
+        .join(PageRow, PageRow.document_id == DocumentRow.id)
+        .where(DocumentRow.case_id == case_id)
+        .order_by(DocumentRow.uploaded_at, DocumentRow.id, PageRow.page_number)
+    )
+    # Worked out from the stored text on every request, so it can never be out of date.
+    return analyse([PageText(*row) for row in session.execute(pages)])

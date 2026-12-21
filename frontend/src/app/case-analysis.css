@@ -1,0 +1,208 @@
+:host {
+  display: grid;
+  gap: 2.5rem;
+}
+
+section {
+  min-width: 0;
+}
+
+.summary {
+  margin: 0.25rem 0 1rem;
+  font-size: 1.25rem;
+  line-height: 1.35;
+}
+
+.warning {
+  padding: 0.75rem 1rem;
+  background: var(--review-soft);
+  color: var(--review);
+  border-radius: 0.375rem;
+  font-weight: 500;
+}
+
+.problem {
+  color: var(--review);
+}
+
+.question,
+details {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+td.question {
+  display: table-cell;
+}
+
+details {
+  max-width: 24rem;
+  font-size: 0.875rem;
+}
+
+summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--accent);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A small chevron that turns when the formula opens. */
+summary::before {
+  content: '';
+  width: 0.375rem;
+  height: 0.375rem;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 120ms;
+}
+
+details[open] summary::before {
+  transform: rotate(45deg);
+}
+
+.ratios td,
+.ratios th {
+  padding-block: 0.875rem;
+}
+
+.ratios thead th {
+  padding-block: 0.5rem;
+}
+
+.ratios + .note {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.result {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+/*
+ * Every limit sits on the same centre line, and better results are always to the right.
+ * That way one look down the line shows which ratios need attention.
+ */
+.ratios thead th:nth-child(3) {
+  width: 32%;
+  padding-inline: 0.75rem 1.5rem;
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  white-space: nowrap;
+}
+
+td.gauge {
+  position: relative;
+  padding-inline: 0.75rem 1.5rem;
+}
+
+.gauge::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  /* The middle of the track: the cell has 0.75rem more space on its right. */
+  left: calc(50% - 0.375rem - 1px);
+  width: 2px;
+  background: var(--ink);
+}
+
+.track {
+  position: relative;
+  display: block;
+  height: 0.5rem;
+  border-radius: 0.25rem;
+  background: linear-gradient(to right, var(--review-soft) 50%, var(--ok-soft) 50%);
+}
+
+.marker {
+  position: absolute;
+  top: 50%;
+  width: 1rem;
+  height: 1rem;
+  background: var(--ok);
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* A different shape as well as a different colour. */
+.marker.review {
+  background: var(--review);
+  border-radius: 0;
+  transform: translate(-50%, -50%) rotate(45deg) scale(0.85);
+}
+
+td .question {
+  white-space: nowrap;
+}
+
+.pill {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.pill.review {
+  background: var(--review-soft);
+  color: var(--review);
+}
+
+.pill .icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  stroke-width: 2.5;
+}
+
+.pill + .question {
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 40rem) {
+  .ratios thead {
+    display: none;
+  }
+
+  .ratios tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem 1rem;
+    padding-block: 1rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .ratios td,
+  .ratios th {
+    padding: 0;
+    border: 0;
+  }
+
+  .ratios td:last-child,
+  .ratios .problem,
+  td.gauge {
+    grid-column: 1 / -1;
+  }
+
+  .ratios td.gauge {
+    padding-block: 0.5rem;
+  }
+
+  .gauge::before {
+    left: calc(50% - 1px);
+  }
+
+  .ratios .blank {
+    display: none;
+  }
+}

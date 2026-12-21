@@ -1,12 +1,12 @@
-import { DatePipe, DecimalPipe } from '@angular/common';
+import { DatePipe, DecimalPipe, TitleCasePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { CaseDocuments } from './case-documents';
 import { CaseCreate, CasesApi, CreditCase } from './cases-api';
 
 @Component({
-  imports: [CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule],
+  imports: [CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule, TitleCasePipe],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -20,6 +20,12 @@ export class App {
   protected readonly saving = signal(false);
   protected readonly saveError = signal('');
   protected readonly savedMessage = signal('');
+  private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
+
+  protected readonly currencies = [
+    { code: 'AED', name: 'UAE dirham' },
+    { code: 'USD', name: 'US dollar' },
+  ];
 
   // These rules give fast feedback. The API still checks everything again.
   protected readonly form = inject(FormBuilder).nonNullable.group({
@@ -41,6 +47,8 @@ export class App {
       next: (cases) => {
         this.cases.set(cases);
         this.listState.set('ready');
+        // Open the newest case, so the first screen shows results and not an empty page.
+        if (!this.selected()) this.selected.set(cases[0]);
       },
       error: () => this.listState.set('failed'),
     });
@@ -48,7 +56,14 @@ export class App {
 
   protected showError(name: 'company_name' | 'requested_amount') {
     const control = this.form.controls[name];
-    return control.invalid && control.touched;
+    // Dirty too, so clicking through an empty form does not show errors straight away.
+    return control.invalid && control.touched && control.dirty;
+  }
+
+  /** Runs whenever the dialog closes, so it always opens clean. */
+  protected resetForm() {
+    this.form.reset();
+    this.saveError.set('');
   }
 
   protected createCase() {
@@ -56,6 +71,7 @@ export class App {
     this.savedMessage.set('');
     if (this.form.invalid) {
       this.form.markAllAsTouched();
+      this.form.markAllAsDirty();
       return;
     }
     this.saving.set(true);
@@ -63,7 +79,8 @@ export class App {
       next: (created) => {
         this.saving.set(false);
         this.savedMessage.set(`Case created for ${created.company_name}.`);
-        this.form.reset({ currency: created.currency });
+        this.dialog().nativeElement.close();
+        this.selected.set(created);
         // Reload instead of adding the row here, so the list always matches the database.
         this.loadCases();
       },

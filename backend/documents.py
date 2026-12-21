@@ -10,7 +10,6 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from analysis import Analysis, analyse
 from db import CaseRow, DbSession, DocumentRow, PageRow
 
 # For the whole request. FastAPI stops reading and answers 413 once it is passed.
@@ -120,9 +119,3 @@ def list_documents(case_id: UUID, session: DbSession) -> list[DocumentRow]:
 @router.get("/{document_id}/pages", response_model=list[Page])
 def list_pages(case_id: UUID, document_id: UUID, session: DbSession) -> list[PageRow]:
     return find_document(session, case_id, document_id).pages
-
-
-@router.get("/{document_id}/analysis")
-def analyse_document(case_id: UUID, document_id: UUID, session: DbSession) -> Analysis:
-    # Worked out from the stored text on every request, so it can never be out of date.
-    return analyse(find_document(session, case_id, document_id).pages)

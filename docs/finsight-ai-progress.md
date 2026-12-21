@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** Ratio results compared with sample limits
-- **Next step:** prepare the repository for interviewers, then combine figures across a case's documents
+- **Position:** One analysis per case, shown in a redesigned web app
+- **Next step:** include the requested loan in debt service coverage
 - **Still open from Phase 1:** authentication and data ownership design
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -85,19 +85,49 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Phone-width layout | Verified | No page overflow at 375 px |
 | Test totals | Verified | 59 API tests and 13 web tests passed |
 
+## One analysis per case
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| `GET /cases/{case_id}/analysis` | Verified | Replaces the analysis of a single document |
+| Separate files give the same ratios as one file | Verified | API test with the three `dubai-star-` part files |
+| Each figure names its file and page | Verified | API test, and in the browser with one file |
+| Files that disagree | Verified | API test: both places are named, no amount is chosen and the ratio is withheld |
+| Newer year replaces older, mixed years give a warning | Verified | API tests |
+| Only the case's own documents are used | Verified | API test; an unknown case is 404 |
+| Source opens the right file at the right page | Verified | Web test with two files, and in the browser with one file |
+| Results load again after an upload | Verified | Web test |
+| Combining separate files in the browser | Verified | Nilesh uploaded the four Al Noor Foods files; the saved case shows 0.80, 1.10, 15.00%, 1.55 and the revenue conflict |
+| Test totals | Verified | 63 API tests and 15 web tests passed |
+
+## Web app redesign
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Case list beside the open case, newest case opened first | Verified | Web test and browser |
+| New case form in a dialog, then the new case opens | Verified | Web test, and in the browser with a simulated save |
+| Each ratio drawn against its sample limit | Verified | Web test and browser, including results that need review or are missing (changed API response) |
+| Currency choice, PDF drop area, buttons and status labels in the app's own style | Verified | Web test for the currency; browser for the look |
+| Errors only after typing or submitting, and a clean form after Cancel | Verified | Web test and browser |
+| Uploading real PDFs in the new area | Verified | Nilesh uploaded four files in Chrome |
+| Several PDFs uploaded together, one after another | Verified | Web test: a refused file does not stop the others. In the browser, two invalid files were each refused with a reason |
+| Light and dark themes | Verified | Browser |
+| Desktop, 1024 px and phone widths | Verified | No page overflow at 375 px |
+| Test totals | Verified | 64 API tests and 17 web tests passed |
+
 ## Files
 
-- `main.py`: the API and its request and response models
-- `db.py`: database connection, `credit_cases` table and per-request session
-- `analysis.py`: reads figures from page text and calculates ratios, with no AI
-- `documents.py`: PDF upload, text extraction and document endpoints
-- `samples/`: one fictional statement, for Dubai Star Trading LLC, with the script that builds it
-- `migrations/`, `alembic.ini`: schema history
+- `backend/main.py`: the API and its request and response models
+- `backend/db.py`: database connection, `credit_cases` table and per-request session
+- `backend/analysis.py`: reads figures from page text and calculates ratios, with no AI
+- `backend/documents.py`: PDF upload, text extraction and document endpoints
+- `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
+- `backend/migrations/`, `backend/alembic.ini`: schema history
 - `compose.yaml`: local PostgreSQL
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
-- `test_main.py`, `test_documents.py`, `test_analysis.py`, `conftest.py`: tests and their separate database
-- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the main screen, `case-documents.ts` is the documents panel, `document-analysis.ts` shows ratios and figures, `proxy.conf.json` forwards `/api` to FastAPI
-- `requirements.txt`: pinned direct dependencies
+- `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
+- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the main screen, `case-documents.ts` is the documents panel, `case-analysis.ts` shows ratios and figures, `proxy.conf.json` forwards `/api` to FastAPI
+- `backend/requirements.txt`: pinned direct dependencies
 
 ## Decisions
 
@@ -114,14 +144,17 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - PyMuPDF is not thread-safe, so PDFs are read one at a time behind a lock.
 - Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
 - Ratio formulas are illustrative. Debt service coverage uses cash flow after maintenance spending.
+- Screenshots in `docs/screenshots/` are shown in the README. Update them when the screens change, and crop out the browser bar.
 - Limits are sample values: coverage at least 1.25, current ratio at least 1.20, overdue share at most 10%. Debt to equity and net profit margin have none.
 - A result outside a limit is marked "Needs review", never "rejected". A ratio with no value is not marked as within limit.
-- There is one sample PDF on purpose, to keep the example easy to follow.
+- There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
 
 - Figures are matched by a short list of exact labels. Statements with other wording show them as missing.
-- Each document is analysed alone. A ratio that needs figures from two separate files is not available.
+- The app does not check that every file in a case belongs to the same company.
+- The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
+- Rounded amounts in one file and exact amounts in another are reported as a conflict.
 - Limits are fixed in `analysis.py`. They cannot be changed per lender or industry.
 - Coverage uses existing loan payments only. The newly requested loan is not included.
 - PyMuPDF is pinned to 1.28.2, the last release with a build for Intel Macs, so it will not get fixes on this Mac. `pypdf` is the likely replacement.
