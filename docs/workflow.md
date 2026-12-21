@@ -28,6 +28,16 @@ Open the `FinSightAI` folder in Claude Code and type:
 
 To continue later, name the spec: `/feature continue specs/01-login.md`.
 
+## Small features: the quick path
+
+Nilesh chose this on 2026-12-21, so small features ship faster. A small feature has size S or M in the round log: one to three tasks, no AI code, no new table. For these:
+
+1. The spec is still written and approved, and the evals are still written first.
+2. One verifier checks the work. It also runs the evals, so no separate judge is started.
+3. One GitHub review. Fix real findings, then merge on Nilesh's yes.
+
+Large features (size L) and every AI feature keep the full path with a separate judge.
+
 ## Who does what
 
 | Role | File | Job | Cannot |
