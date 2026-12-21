@@ -1,0 +1,123 @@
+# The endpoint that explains one ratio in plain words, with a language model.
+#
+# The model only writes words. The numbers come from analyse_case (Python), and the
+# number check in the gateway holds back any text with a number that is not in them.
+#
+# Note: the model call runs inside this request, for at most 60 seconds. It moves to a
+# background job in Phase 5 (see specs/03-llm-gateway-ratio-explanations.md).
+
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+
+from ai.explanations import PROMPT_NAME, explain_ratio, figures_used
+from ai.gateway import NUMBER_CHECK_FAILED, ModelOutputError, ModelUnavailableError
+from ai.prompts import load_prompt
+from ai.providers import Provider, get_provider
+from database.connection import DbSession
+from routes.cases import analyse_case, get_case
+from validations.explanations import Explanation, Source
+from validations.results import Figure, Ratio
+
+router = APIRouter()
+
+# The fixed reasons shown to the analyst (spec 03, R11).
+NOT_REACHABLE = "The language model could not be reached."
+NOT_USABLE = "The language model did not give a usable answer."
+NUMBER_NOT_IN_RESULTS = "The explanation contained a number that is not in the results."
+
+
+# Stops the request with 422 when it has a body: this endpoint takes none.
+# The web app calls http.post(url, null); Angular then sends no body at all.
+async def reject_body(request: Request) -> None:
+    body = await request.body()
+    if body.strip() != b"":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="This endpoint takes no body."
+        )
+
+
+# The ratio with this name, or a 404 error.
+def find_ratio(ratios: list[Ratio], ratio_name: str) -> Ratio:
+    for ratio in ratios:
+        if ratio.name == ratio_name:
+            return ratio
+    raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Ratio not found")
+
+
+# The pages the figures came from, each page only once. The new loan has no page.
+def find_sources(figures: list[Figure]) -> list[Source]:
+    sources = []
+    seen = []
+    for figure in figures:
+        if figure.document_id is None:
+            continue
+        place = (figure.document_id, figure.page_number)
+        if place in seen:
+            continue
+        seen.append(place)
+        sources.append(
+            Source(
+                document_id=figure.document_id,
+                filename=figure.filename,
+                page_number=figure.page_number,
+            )
+        )
+    return sources
+
+
+@router.post(
+    "/cases/{case_id}/ratios/{ratio_name}/explanation",
+    response_model=Explanation,
+    dependencies=[Depends(reject_body)],
+)
+def explain(
+    case_id: UUID,
+    ratio_name: str,
+    session: DbSession,
+    provider: Annotated[Provider, Depends(get_provider)],
+) -> Explanation:
+    # Step 1: the case and its results. Both stop with 404 "Case not found" if needed.
+    case = get_case(case_id, session)
+    analysis = analyse_case(case_id, session)
+
+    # Step 2: the ratio, which must have a value to explain.
+    ratio = find_ratio(analysis.ratios, ratio_name)
+    if ratio.value is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="This ratio has no value to explain."
+        )
+    figures = figures_used(analysis, ratio_name)
+
+    # Step 3: the answer without its text yet. A new trace id links the log lines.
+    answer = Explanation(
+        ratio=ratio_name,
+        status="unavailable",
+        sources=find_sources(figures),
+        model=provider.model,
+        prompt_version=load_prompt(PROMPT_NAME).label,
+    )
+    trace_id = uuid4().hex
+
+    # Step 4: ask the model. The reasons for a failure are in the server log.
+    try:
+        result = explain_ratio(
+            case.company_name, ratio, figures, str(case_id), trace_id, provider
+        )
+    except ModelUnavailableError:
+        answer.reason = NOT_REACHABLE
+        return answer
+    except ModelOutputError as error:
+        if error.problem == NUMBER_CHECK_FAILED:
+            answer.status = "withheld"
+            answer.reason = NUMBER_NOT_IN_RESULTS
+        else:
+            answer.reason = NOT_USABLE
+        return answer
+
+    answer.status = "ok"
+    answer.explanation = result.output.explanation
+    answer.model = result.model
+    answer.prompt_version = result.prompt_version
+    return answer

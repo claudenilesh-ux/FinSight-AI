@@ -61,6 +61,8 @@ One module that every model call goes through:
 - **Cost and speed**: token counting, per-case budgets, response **caching** (exact, then semantic), **streaming** to the UI with server-sent events.
 - **Prompt registry**: versioned prompt files; the version is logged with every call.
 
+Built so far (spec 03): `backend/ai/gateway.py` with the `mock` and `ollama` providers, versioned prompt files, Pydantic-checked JSON, a number check, one budget of 3 attempts and a 60-second deadline per call, and one log line per attempt. Failover, caching, streaming and budgets per case come in Phase 11.
+
 ### 2.6 Agents and multi-agent orchestration
 Built with **LangGraph** (open source). Two levels:
 

@@ -23,7 +23,7 @@
       </thead>
       <tbody>
         @for (ratio of analysis.value().ratios; track ratio.name) {
-          <tr>
+          <tr [class.has-explanation]="shownFor(ratio) !== null">
             <th scope="row">
               {{ title(ratio.name) }}
               <span class="question">{{ ratio.question }}</span>
@@ -57,16 +57,46 @@
                     {{ ratio.needs_review ? 'Needs review' : 'Within limit' }}
                   </span>
                   <span class="question">{{ limit(ratio) }}</span>
+                  <ng-container *ngTemplateOutlet="explainButton; context: { $implicit: ratio }" />
                 </td>
               } @else {
                 <td class="blank"></td>
-                <td class="question">None set</td>
+                <td>
+                  <span class="question">None set</span>
+                  <ng-container *ngTemplateOutlet="explainButton; context: { $implicit: ratio }" />
+                </td>
               }
             } @else {
               <td colspan="2" class="problem">{{ ratio.problem }}</td>
               <td class="question">{{ limit(ratio) ?? 'None set' }}</td>
             }
           </tr>
+          @if (ratio.value !== null) {
+            <!-- The explanation of this ratio, right below its row. The row is always there
+                 (empty until "Explain" is clicked), so screen readers announce what appears. -->
+            <tr class="explanation-row" [class.open]="shownFor(ratio) !== null">
+              <td colspan="4">
+                <div aria-live="polite">
+                  @if (shownFor(ratio); as shown) {
+                    @if (messageFor(shown); as message) {
+                      <p class="explanation-message">{{ message }}</p>
+                    } @else if (shown.answer; as answer) {
+                      <p class="explanation">{{ answer.explanation }}</p>
+                      <p class="explanation-note">
+                        AI draft. Every number was checked against the results.
+                      </p>
+                      @if (answer.sources.length > 0) {
+                        <p class="explanation-note">Sources: {{ sourcesText(answer) }}</p>
+                      }
+                      <p class="explanation-note">
+                        Model: {{ answer.model }} · prompt {{ answer.prompt_version }}
+                      </p>
+                    }
+                  }
+                </div>
+              </td>
+            </tr>
+          }
         }
       </tbody>
     </table>
@@ -150,3 +180,17 @@
 } @else {
   <p>Loading figures and ratios…</p>
 }
+
+<!-- The "Explain" button of one ratio. Written once here, and shown in both kinds of row
+     above (with a limit and without one) by ngTemplateOutlet. -->
+<ng-template #explainButton let-ratio>
+  <button
+    type="button"
+    class="explain"
+    [attr.aria-label]="explainLabel(ratio)"
+    [disabled]="explaining() !== null"
+    (click)="explain(ratio)"
+  >
+    {{ explaining() === ratio.name ? 'Explaining…' : 'Explain' }}
+  </button>
+</ng-template>

@@ -1,9 +1,19 @@
 // Shows the results of one case: the ratios, their limits and the figures used.
 
-import { DecimalPipe } from '@angular/common';
+import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { Component, computed, input, output } from '@angular/core';
-import { Analysis, CaseDocument, DocumentCheck, Figure, Period, Ratio } from '../api/cases-api';
+import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import {
+  Analysis,
+  CaseDocument,
+  CasesApi,
+  DocumentCheck,
+  Explanation,
+  Figure,
+  Period,
+  Ratio,
+} from '../api/cases-api';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FREQUENCY_WORDS = {
@@ -12,6 +22,21 @@ const FREQUENCY_WORDS = {
   quarterly: 'Quarter',
   monthly: 'Month',
 };
+// The fixed messages under a ratio when there is no explanation text.
+const WITHHELD_MESSAGE =
+  'The explanation was held back because it contained a number that is not in the results.';
+const UNAVAILABLE_MESSAGE =
+  'Explanations are not available right now. The results above do not depend on them.';
+const FAILED_MESSAGE = 'Could not get an explanation. Please try again.';
+
+// What is shown under one ratio row after the user clicked "Explain".
+interface ShownExplanation {
+  /** The ratio it belongs to, such as 'current_ratio'. */
+  ratio: string;
+  /** The API's answer, or null when the request itself failed (404, 409, 500, network). */
+  answer: Explanation | null;
+}
+
 const TYPE_WORDS = {
   financial_statement: 'Financial statement',
   balance_sheet: 'Balance sheet',
@@ -23,7 +48,7 @@ const TYPE_WORDS = {
 };
 
 @Component({
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, NgTemplateOutlet],
   selector: 'app-case-analysis',
   styleUrl: './case-analysis.css',
   templateUrl: './case-analysis.html',
@@ -34,10 +59,96 @@ export class CaseAnalysis {
   // An output sends a message to the parent component. Here: "show me this figure's page".
   readonly showSource = output<Figure>();
 
+  private readonly api = inject(CasesApi);
+
   // The API does all the arithmetic. This component only shows the results.
   protected readonly analysis = httpResource<Analysis>(
     () => `/api/cases/${this.documents()[0].case_id}/analysis`,
   );
+
+  // A linkedSignal goes back to its start value when its "source" changes.
+  // A new documents list (another case, an upload or a delete) loads the results again,
+  // so both of these are emptied: no old explanation stays next to new numbers.
+
+  // The ratio being explained right now, or null. Only one runs at a time.
+  protected readonly explaining = linkedSignal<CaseDocument[], string | null>({
+    source: this.documents,
+    computation: () => null,
+  });
+  // The explanation shown under its row, or null when there is none.
+  protected readonly shown = linkedSignal<CaseDocument[], ShownExplanation | null>({
+    source: this.documents,
+    computation: () => null,
+  });
+
+  // Runs when the user clicks "Explain" on a ratio row.
+  protected async explain(ratio: Ratio) {
+    // The buttons are disabled while one runs. This is a second guard.
+    if (this.explaining() !== null) {
+      return;
+    }
+    // Clear the old explanation first, so an old message never stays after a new click.
+    this.shown.set(null);
+    this.explaining.set(ratio.name);
+
+    // Remember the documents now: if they change while we wait, the answer is old.
+    const documents = this.documents();
+    const caseId = documents[0].case_id;
+    let answer: Explanation | null = null;
+    try {
+      // "await" waits here until the API has answered (up to a minute).
+      answer = await firstValueFrom(this.api.explain(caseId, ratio.name));
+    } catch {
+      // 404, 409, 500 or no network: answer stays null and a general message is shown.
+    }
+
+    // The results were loaded again in the meantime: show nothing about the old ones.
+    if (this.documents() !== documents) {
+      return;
+    }
+    this.explaining.set(null);
+    this.shown.set({ ratio: ratio.name, answer: answer });
+  }
+
+  // The explanation for one ratio, or null if this row has none to show.
+  protected shownFor(ratio: Ratio) {
+    const shown = this.shown();
+    if (shown === null || shown.ratio !== ratio.name) {
+      return null;
+    }
+    return shown;
+  }
+
+  // The message to show when there is no explanation text, or null when there is text.
+  protected messageFor(shown: ShownExplanation) {
+    if (shown.answer === null) {
+      return FAILED_MESSAGE;
+    }
+    if (shown.answer.status === 'ok') {
+      return null;
+    }
+    if (shown.answer.status === 'withheld') {
+      return WITHHELD_MESSAGE;
+    }
+    return UNAVAILABLE_MESSAGE;
+  }
+
+  // The sources in one line, such as '1-balance-sheet.pdf, page 1, notes.pdf, page 3'.
+  protected sourcesText(answer: Explanation) {
+    const parts: string[] = [];
+    for (const source of answer.sources) {
+      parts.push(`${source.filename}, page ${source.page_number}`);
+    }
+    return parts.join(', ');
+  }
+
+  // The name a screen reader reads for a row's button, such as 'Explain Current ratio'.
+  protected explainLabel(ratio: Ratio) {
+    if (this.explaining() === ratio.name) {
+      return `Explaining ${this.title(ratio.name)}`;
+    }
+    return `Explain ${this.title(ratio.name)}`;
+  }
 
   /** '2025-12-31' becomes '31 Dec 2025'. */
   private date(value: string) {

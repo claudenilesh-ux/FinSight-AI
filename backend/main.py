@@ -5,6 +5,7 @@
 #   validations/   the rules for data coming in and the shape of data going out
 #   pdf/           opening PDFs and finding figures in their text
 #   calculations/  loan payments and ratios
+#   ai/            the language model: gateway, prompts, number check
 #   database/      the connection and the tables
 #   migrations/    the history of table changes
 #   tests/         the automated tests
@@ -18,13 +19,40 @@
 #   6. pdf/figures.py               how we find the figures in that text
 #   7. calculations/ratios.py       how we turn the figures into results
 
+import logging
+
 from fastapi import FastAPI, status
 from fastapi.responses import JSONResponse
+
+from ai.settings import read_settings
 
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import database_is_reachable
 from routes.cases import router as cases_router
 from routes.documents import router as documents_router
+from routes.explanations import router as explanations_router
+
+# Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
+# stops the API at start with a clear message, instead of failing later in a request.
+read_settings()
+
+
+# Show the info lines of the ai package (one line per model call, spec 03 R7) in the
+# server output. Uvicorn only sets up its own "uvicorn" loggers, and Python's default
+# level is WARNING, so without this the "model call" lines would never appear.
+def show_ai_log_lines() -> None:
+    ai_logger = logging.getLogger("ai")
+    ai_logger.setLevel(logging.INFO)
+    # Add the handler only once, even if this file is imported again.
+    if not ai_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s: %(message)s"))
+        ai_logger.addHandler(handler)
+    # The lines still go up to the root logger, which has no handler of its own when
+    # uvicorn runs, so nothing is printed twice. Tests read them there with caplog.
+
+
+show_ai_log_lines()
 
 # Create the web application. Uvicorn runs this "app" object.
 app = FastAPI(
@@ -34,6 +62,7 @@ app = FastAPI(
 # Add the endpoints from the routes folder.
 app.include_router(cases_router)
 app.include_router(documents_router)
+app.include_router(explanations_router)
 
 
 # Checks that the API is running and can reach the database.

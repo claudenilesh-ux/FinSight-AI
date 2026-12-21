@@ -4,6 +4,7 @@
 
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { Observable } from 'rxjs';
 
 // What we send to create a case.
 export interface CaseCreate {
@@ -110,6 +111,28 @@ export interface Analysis {
   warnings: string[];
 }
 
+// One source of an explanation: a PDF page that holds a figure the ratio uses.
+export interface ExplanationSource {
+  document_id: string;
+  filename: string;
+  page_number: number;
+}
+
+// A short explanation of one ratio, written by a language model.
+// The numbers in it were checked by the API against the results.
+export interface Explanation {
+  ratio: string;
+  /** 'withheld': it had a number that is not in the results. 'unavailable': no usable answer. */
+  status: 'ok' | 'withheld' | 'unavailable';
+  /** The text, only when status is 'ok'. */
+  explanation: string | null;
+  /** Why there is no text, or null when status is 'ok'. */
+  reason: string | null;
+  sources: ExplanationSource[];
+  model: string;
+  prompt_version: string;
+}
+
 // A service: one shared object that any component can ask for.
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
@@ -137,5 +160,14 @@ export class CasesApi {
   // Delete one PDF from a case. The API answers 204 with no body.
   deleteDocument(caseId: string, documentId: string) {
     return this.http.delete<void>(`/api/cases/${caseId}/documents/${documentId}`);
+  }
+
+  // Ask for a plain-language explanation of one ratio. The request has no body.
+  // It can take up to a minute, because a language model writes the answer.
+  explain(caseId: string, ratioName: string): Observable<Explanation> {
+    return this.http.post<Explanation>(
+      `/api/cases/${caseId}/ratios/${ratioName}/explanation`,
+      null,
+    );
   }
 }
