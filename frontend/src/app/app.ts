@@ -2,10 +2,11 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { CaseDocuments } from './case-documents';
 import { CaseCreate, CasesApi, CreditCase } from './cases-api';
 
 @Component({
-  imports: [DatePipe, DecimalPipe, ReactiveFormsModule],
+  imports: [CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',
@@ -15,6 +16,7 @@ export class App {
 
   protected readonly cases = signal<CreditCase[]>([]);
   protected readonly listState = signal<'loading' | 'ready' | 'failed'>('loading');
+  protected readonly selected = signal<CreditCase | undefined>(undefined);
   protected readonly saving = signal(false);
   protected readonly saveError = signal('');
   protected readonly savedMessage = signal('');

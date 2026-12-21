@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** Case list and Angular screen complete
-- **Next step:** upload a text PDF to a case and extract its text by page (start of Phase 2)
+- **Position:** PDF upload and page text complete (first part of Phase 2)
+- **Next step:** turn the page text into typed financial figures, each with its source page, then calculate ratios
 - **Still open from Phase 1:** authentication and data ownership design
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -48,15 +48,30 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Phone-width layout | Verified | No page overflow at 375 px; the table scrolls sideways |
 | Message when saving fails | Verified | Web test with a simulated 500; not tried against a stopped API |
 
+## PDF upload
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Upload and page-by-page text | Verified | Uploaded the sample in the browser; all 3 pages showed the right figures |
+| Empty, non-PDF, damaged or locked files | Verified | API tests: refused with a reason, nothing stored |
+| 10 MB and 200 page limits | Verified | API tests: 413 and 422 |
+| Same file twice in one case | Verified | Refused with 409 in the browser |
+| Pages without text are flagged | Verified | API and web tests |
+| Document not reachable through another case | Verified | API test: 404 |
+| Parallel uploads | Verified | One-off run: 24 uploads, 12 at a time, each kept its own text |
+| Test totals | Verified | 26 API tests and 12 web tests passed |
+
 ## Files
 
 - `main.py`: the API and its request and response models
 - `db.py`: database connection, `credit_cases` table and per-request session
+- `documents.py`: PDF upload, text extraction and document endpoints
+- `samples/`: a fictional financial statement and the script that builds it
 - `migrations/`, `alembic.ini`: schema history
 - `compose.yaml`: local PostgreSQL
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
-- `test_main.py`, `conftest.py`: tests and their separate database
-- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the screen, `proxy.conf.json` forwards `/api` to FastAPI
+- `test_main.py`, `test_documents.py`, `conftest.py`: tests and their separate database
+- `frontend/`: Angular app. `cases-api.ts` calls the API, `app.ts` is the main screen, `case-documents.ts` is the documents panel, `proxy.conf.json` forwards `/api` to FastAPI
 - `requirements.txt`: pinned direct dependencies
 
 ## Decisions
@@ -70,9 +85,16 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 - The Angular dev server forwards `/api` to FastAPI, so the API needs no CORS settings. Deployment will need the same routing.
 - The form checks input for quick feedback, but the API stays the authority.
+- The original PDF is kept in PostgreSQL next to its text, so extracted text can be checked against the source.
+- PyMuPDF is not thread-safe, so PDFs are read one at a time behind a lock.
 
 ## Known gaps
 
+- PyMuPDF is pinned to 1.28.2, the last release with a build for Intel Macs, so it will not get fixes on this Mac. `pypdf` is the likely replacement.
+- PyMuPDF is licensed under AGPL or a paid licence. Check this before sharing the app as closed source.
+- Scanned pages are flagged but not read, because there is no OCR.
+- PDFs are read inside the API process with no time limit.
+- Documents cannot be deleted yet.
 - The list shows at most the 50 newest cases. There is no paging yet.
 
 - `/health` only shows that the API process is up. It does not check the database.

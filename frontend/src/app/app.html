@@ -78,7 +78,16 @@
           <tbody>
             @for (case of cases(); track case.id) {
               <tr>
-                <td class="company">{{ case.company_name }}</td>
+                <td class="company">
+                  <button
+                    type="button"
+                    class="link"
+                    [attr.aria-pressed]="selected()?.id === case.id"
+                    (click)="selected.set(case)"
+                  >
+                    {{ case.company_name }}
+                  </button>
+                </td>
                 <td class="number">
                   {{ case.currency }} {{ case.requested_amount | number: '1.2-2' }}
                 </td>
@@ -95,4 +104,8 @@
       <p>No cases yet. Create the first one with the form.</p>
     }
   </section>
+
+  @if (selected(); as case) {
+    <app-case-documents [case]="case" />
+  }
 </main>

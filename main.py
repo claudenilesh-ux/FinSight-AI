@@ -3,17 +3,18 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from db import CaseRow, get_session
+from db import CaseRow, DbSession
+from documents import router as documents_router
 
 app = FastAPI(
     title="FinSight AI",
     version="1.0.0"
 )
+app.include_router(documents_router)
 
 
 class CaseCreate(BaseModel):
@@ -36,10 +37,6 @@ class Case(CaseCreate):
     id: UUID
     status: Literal["draft"]
     created_at: datetime
-
-
-# FastAPI calls get_session for each request and passes the result in.
-DbSession = Annotated[Session, Depends(get_session)]
 
 
 @app.get("/health")

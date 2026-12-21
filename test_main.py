@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,15 +16,6 @@ VALID_CASE = {
     "requested_amount": "250000.50",
     "currency": "AED",
 }
-
-
-@pytest.fixture(autouse=True)
-def empty_table():
-    # Never wipe anything but the test database.
-    assert engine.url.database == "finsight_test"
-    with Session(engine) as session:
-        session.execute(delete(CaseRow))
-        session.commit()
 
 
 def count_cases() -> int:

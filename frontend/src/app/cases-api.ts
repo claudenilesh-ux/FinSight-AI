@@ -14,6 +14,21 @@ export interface CreditCase extends CaseCreate {
   created_at: string;
 }
 
+export interface CaseDocument {
+  id: string;
+  case_id: string;
+  filename: string;
+  size_bytes: number;
+  page_count: number;
+  pages_without_text: number[];
+  uploaded_at: string;
+}
+
+export interface DocumentPage {
+  page_number: number;
+  text: string;
+}
+
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
   private readonly http = inject(HttpClient);
@@ -25,5 +40,11 @@ export class CasesApi {
 
   create(payload: CaseCreate) {
     return this.http.post<CreditCase>('/api/cases', payload);
+  }
+
+  upload(caseId: string, file: File) {
+    const body = new FormData();
+    body.append('file', file);
+    return this.http.post<CaseDocument>(`/api/cases/${caseId}/documents`, body);
   }
 }

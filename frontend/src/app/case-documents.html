@@ -1,0 +1,62 @@
+<section aria-labelledby="documents">
+  <h2 id="documents">Documents for {{ case().company_name }}</h2>
+
+  <form (submit)="$event.preventDefault(); upload(picker)">
+    <div class="field">
+      <label for="pdf">PDF file, up to 10 MB. Use fictional documents only.</label>
+      <input #picker id="pdf" type="file" accept="application/pdf,.pdf" />
+    </div>
+    <button type="submit" [disabled]="uploading()">
+      {{ uploading() ? 'Uploading…' : 'Upload PDF' }}
+    </button>
+  </form>
+  <p role="alert" class="error">{{ error() }}</p>
+  <p role="status">{{ message() }}</p>
+
+  @if (documents.error()) {
+    <p role="alert" class="error">Documents could not be loaded. Select the case again.</p>
+  } @else if (documents.hasValue()) {
+    <ul>
+      @for (document of documents.value(); track document.id) {
+        <li>
+          <button
+            type="button"
+            class="link"
+            [attr.aria-pressed]="opened()?.id === document.id"
+            (click)="opened.set(document)"
+          >
+            {{ document.filename }}
+          </button>
+          <span>{{ document.page_count }} {{ document.page_count === 1 ? 'page' : 'pages' }}</span>
+          @if (document.pages_without_text.length) {
+            <span class="error">
+              No readable text on page {{ document.pages_without_text.join(', ') }}
+            </span>
+          }
+        </li>
+      } @empty {
+        <li>No documents yet.</li>
+      }
+    </ul>
+  }
+
+  @if (opened(); as document) {
+    <h3>Text found in {{ document.filename }}</h3>
+    @if (pages.error()) {
+      <p role="alert" class="error">The text could not be loaded.</p>
+    } @else if (pages.hasValue()) {
+      @for (page of pages.value(); track page.page_number) {
+        <article>
+          <h4>Page {{ page.page_number }}</h4>
+          @if (page.text) {
+            <pre tabindex="0">{{ page.text }}</pre>
+          } @else {
+            <p class="error">No readable text. This page may be a scan.</p>
+          }
+        </article>
+      }
+    } @else {
+      <p>Loading text…</p>
+    }
+  }
+</section>

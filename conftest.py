@@ -2,6 +2,7 @@
 
 import os
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from dotenv import load_dotenv
@@ -23,3 +24,13 @@ with create_engine(dev_url, isolation_level="AUTOCOMMIT").connect() as connectio
 
 # Building the test tables from the migrations tests the migrations too.
 command.upgrade(Config("alembic.ini"), "head")
+
+
+@pytest.fixture(autouse=True)
+def empty_tables():
+    from db import engine
+
+    # Never wipe anything but the test database.
+    assert engine.url.database == "finsight_test"
+    with engine.begin() as connection:
+        connection.execute(text("TRUNCATE credit_cases CASCADE"))

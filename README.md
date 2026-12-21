@@ -25,4 +25,6 @@ npm install
 npm start
 ```
 
+To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement.
+
 Run the API tests with `python -m pytest`. They use a separate `finsight_test` database. Run the web tests with `npm test` in `frontend`.
