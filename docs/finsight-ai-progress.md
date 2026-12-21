@@ -11,6 +11,38 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - **Still open from Phase 1:** authentication and data ownership design
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
+## Module status
+
+The whole FinSight AI goal, module by module (agreed 2026-12-21).
+
+| Module | Status |
+|---|---|
+| FastAPI foundation | ✅ Implemented |
+| PostgreSQL persistence | ✅ Implemented |
+| Angular application | ✅ Implemented |
+| Document upload | ✅ Implemented |
+| PDF text extraction | ✅ Implemented |
+| Financial figure extraction | 🟡 Partial |
+| Financial validation | 🟡 Partial |
+| Financial ratio calculations | 🟡 Partial |
+| Source-page references | ✅ Implemented |
+| Authentication | 🔴 Pending |
+| Role-based access control | 🔴 Pending |
+| Tenant isolation | 🔴 Pending |
+| Background processing | 🔴 Pending |
+| Embeddings | 🔴 Pending |
+| Vector database | 🔴 Pending |
+| RAG pipeline | 🔴 Pending |
+| Hybrid search and reranking | 🔴 Pending |
+| LLM integration | 🔴 Pending |
+| AI tool calling | 🔴 Pending |
+| Credit memo generation | 🔴 Pending |
+| AI evaluation framework | 🔴 Pending |
+| Observability and tracing | 🔴 Pending |
+| Audit logging | 🔴 Pending |
+| GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
+| Cloud deployment | 🔴 Pending |
+
 ## Day 1
 
 | Item | Status | Evidence (2026-12-21) |
@@ -166,13 +198,29 @@ Spec: `specs/01-loop-safeguards.md`. These protect the agents that build the app
 | Progress monitoring | Verified | Tests; used for this feature itself, see the Result in the spec |
 | Test totals | Verified | 63 loop tests and 92 API tests passed, evals 19 of 19 |
 
+## Review fixes: no mixing of companies, periods or document kinds
+
+Found in Nilesh's review (2026-12-21). Bug fixes, so no spec.
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Ownership check: a document must name the case's company (`backend/checks/ownership.py`). Another company's document is left out; one that names no company is left out until checked | Verified | API tests and an end-to-end eval: Al Noor's balance sheet with Dubai Star's cash flow in an Al Noor case gives Al Noor's current ratio 1.10, and coverage and overdue share are not calculated |
+| Document types (`backend/checks/document_type.py`): balance sheet, financial statement, debt schedule, receivables ageing feed the ratios; credit policy and analyst notes never do; unknown is pending | Verified | API tests and an eval: a policy's example net profit is not used, so no margin |
+| Structured periods (`backend/pdf/periods.py`): start, end, frequency, financial year, point in time or period. Ratios are blocked when periods differ or cannot be established | Verified | Tests and evals: quarterly profit 25 with annual revenue 1,000 gives no margin; a dated figure is not combined with an undated one; the new loan is not combined with quarterly cash flow |
+| Sanity checks (`backend/calculations/sanity.py`): overdue and trade receivables not negative, overdue not above total, current assets not above total assets, current liabilities not above total liabilities | Verified | Tests for each rule, and an eval: overdue -100 gives a warning and no overdue share |
+| Upload limit applies to the file (10,485,760 bytes), with 64 KB allowed for the rest of the request | Verified | API test: a file of exactly 10 MB is accepted, one byte more gives 413 |
+| A picked file is forgotten when another case is opened | Verified | Web test: pick a file in case A, open case B, press Upload: nothing is sent |
+| Results screen shows a "Documents checked" table and each figure's period | Verified | Web test |
+| Test totals | Verified | 131 API tests, 27 web tests, evals 25 of 25 |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
 - `backend/routes/`: endpoints. `cases.py` for cases and their analysis, `documents.py` for PDF upload and page text
 - `backend/validations/`: Pydantic request and response models for cases, documents and results
-- `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures and `amounts.py` reads amounts and currencies, with no AI
-- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation
+- `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures and `amounts.py` reads amounts and currencies, `periods.py` works out each figure's period, with no AI
+- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation, `sanity.py` for figures that cannot be true together
+- `backend/checks/`: decides which documents may feed the ratios. `document_type.py` (statement, policy, notes, unknown), `ownership.py` (does it name the case's company), `document_checks.py` (both together)
 - `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
 - `backend/migrations/`, `backend/alembic.ini`: schema history
@@ -211,7 +259,10 @@ Spec: `specs/01-loop-safeguards.md`. These protect the agents that build the app
 - How a live AI model reacts when the guard blocks it (stops, changes its plan, or tries to get around it) has not been tested yet.
 - The loop safeguards do not limit tokens or cost, and do not see the same action written differently or repeated browser clicks. They work only when Claude Code is started in this folder.
 - Figures are matched by a short list of exact labels. Statements with other wording show them as missing.
-- The app does not check that every file in a case belongs to the same company.
+- Ownership is checked by looking for the case's company name in the document text. There is no way yet for an analyst to confirm a left-out document by hand ("resolve"); for now, upload a corrected file. A document that also mentions the case's company by chance would pass.
+- Document types are found from words in the first lines of each page. Statements with other headings are "unknown" and are left out of the ratios.
+- Periods are read from phrases such as "Year ended 31 December 2025", "Quarter ended", "As at" and "Q1 2025". A bare year such as "2025" is not enough. Financial years that do not end in December are only compared by their end date.
+- The screenshots were not retaken for this fix. The results page now has a "Documents checked" table and a "Period" column.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
 - Rounded amounts in one file and exact amounts in another are reported as a conflict.
 - Limits are fixed in `backend/calculations/ratio_rules.py`. They cannot be changed per lender or industry.

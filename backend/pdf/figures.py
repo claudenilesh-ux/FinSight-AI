@@ -14,7 +14,8 @@ from decimal import Decimal
 from uuid import UUID
 
 from pdf.amounts import LOOKS_LIKE_AMOUNT, find_currency, parse_amount
-from validations.results import Figure
+from pdf.periods import is_established, period_of_cell, read_page_period, why_periods_differ
+from validations.results import Figure, Period
 
 # The figures we look for, and the words that companies use for them.
 FIGURES = {
@@ -66,6 +67,8 @@ class Cell:
     page: PageText
     year: int | None
     amount: Decimal | None
+    # The financial period of this amount, such as the year ended 31 December 2025.
+    period: Period
 
 
 # "2025 and 2024" becomes [2025, 2024].
@@ -129,10 +132,18 @@ def split_amounts(text: str) -> list[str]:
 def find_cells(name: str, page: PageText) -> list[Cell]:
     labels = FIGURES[name]
     only_year = find_only_year(page.text)
+    page_period = read_page_period(page.text)
     cells = []
+
+    # A small helper, so each place below gets its period in the same way.
+    # fy_label is True when the column or row was written as "FY 2025".
+    def make_cell(year: int | None, amount: Decimal | None, fy_label: bool) -> Cell:
+        period = period_of_cell(name, page_period, year, fy_label)
+        return Cell(page, year, amount, period)
 
     # We remember the last headings, because they explain the rows below them.
     year_columns = []
+    year_columns_are_fy = False
     name_columns = []
     our_column = None
 
@@ -143,6 +154,7 @@ def find_cells(name: str, page: PageText) -> list[Cell]:
         year_heading = YEAR_HEADING.search(line)
         if year_heading:
             year_columns = find_years(year_heading.group())
+            year_columns_are_fy = "fy" in year_heading.group().lower()
             continue
 
         # Layout B: this line is a heading with figure names, and ours is one of them.
@@ -158,7 +170,7 @@ def find_cells(name: str, page: PageText) -> list[Cell]:
         if year_row and our_column is not None:
             year = int(year_row.group(1))
             amount = read_column(year_row.group(2), our_column, len(name_columns))
-            cells.append(Cell(page, year, amount))
+            cells.append(make_cell(year, amount, fy_label=True))
             continue
 
         # Layouts A and C: this line starts with one of our labels.
@@ -172,13 +184,13 @@ def find_cells(name: str, page: PageText) -> list[Cell]:
             if year_columns and len(amounts) == len(year_columns):
                 # Layout A: the first amount belongs to the first year, and so on.
                 for year, amount in zip(year_columns, amounts):
-                    cells.append(Cell(page, year, parse_amount(amount)))
+                    cells.append(make_cell(year, parse_amount(amount), year_columns_are_fy))
             elif len(amounts) == 1 and not year_columns:
                 # Layout C: exactly one amount.
-                cells.append(Cell(page, only_year, parse_amount(amounts[0])))
+                cells.append(make_cell(only_year, parse_amount(amounts[0]), fy_label=False))
             else:
                 # The amounts do not match the years, so this place is not clear.
-                cells.append(Cell(page, only_year, None))
+                cells.append(make_cell(only_year, None, fy_label=False))
 
     return cells
 
@@ -193,6 +205,34 @@ def unclear_figure(name: str, page: PageText, problem: str) -> Figure:
         page_number=page.page_number,
         problem=problem,
     )
+
+
+# "a.pdf page 1, b.pdf page 2": every place where the figure was found, each once.
+def list_places(cells: list[Cell]) -> str:
+    places = []
+    for cell in cells:
+        if cell.page.place() not in places:
+            places.append(cell.page.place())
+    return ", ".join(places)
+
+
+# True when every place belongs to the same period (or none of them has a clear period).
+def periods_agree(cells: list[Cell]) -> bool:
+    first = cells[0].period
+    for cell in cells[1:]:
+        if is_established(cell.period) != is_established(first):
+            return False
+        if why_periods_differ(first, cell.period) is not None:
+            return False
+    return True
+
+
+# The period with the most details. "Year ended 31 December 2025" says more than "FY 2025".
+def fullest_period(cells: list[Cell]) -> Period:
+    for cell in cells:
+        if cell.period.end is not None:
+            return cell.period
+    return cells[0].period
 
 
 # Find one figure in all the pages of a case. The latest year is used.
@@ -235,14 +275,16 @@ def read_figure(name: str, pages: list[PageText]) -> Figure:
 
     # Step 5: two different answers? Name every place, and choose none of them.
     if len(answers) > 1:
-        places = []
-        for cell in cells:
-            if cell.page.place() not in places:
-                places.append(cell.page.place())
-        problem = f"Different amounts in {', '.join(places)}."
+        problem = f"Different amounts in {list_places(cells)}."
         return Figure(name=name, status="unclear", problem=problem)
 
-    # Step 6: all places agree, so this is our figure.
+    # Step 6: the same amount for two different periods, such as a quarter and a year?
+    # Then we cannot tell which period it belongs to.
+    if not periods_agree(cells):
+        problem = f"Found for different periods in {list_places(cells)}."
+        return Figure(name=name, status="unclear", problem=problem)
+
+    # Step 7: all places agree, so this is our figure.
     amount, currency = answers[0]
     first_page = cells[0].page
     return Figure(
@@ -251,6 +293,7 @@ def read_figure(name: str, pages: list[PageText]) -> Figure:
         amount=amount,
         currency=currency,
         year=latest_year,
+        period=fullest_period(cells),
         document_id=first_page.document_id,
         filename=first_page.filename,
         page_number=first_page.page_number,

@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from calculations.loan import loan_payments
 from calculations.ratios import analyse
+from checks.document_checks import check_document
 from database.connection import DbSession
 from database.tables import CaseRow, DocumentRow, PageRow
 from pdf.figures import PageText
@@ -79,7 +80,9 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
         .where(DocumentRow.case_id == case_id)
         .order_by(DocumentRow.uploaded_at, DocumentRow.id, PageRow.page_number)
     )
-    pages = []
+    # Group the pages by document, so each document can be checked on its own.
+    pages_by_document = {}
+    filenames = {}
     for row in session.execute(query):
         page = PageText(
             document_id=row.id,
@@ -87,8 +90,25 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
             page_number=row.page_number,
             text=row.text,
         )
-        pages.append(page)
+        if row.id not in pages_by_document:
+            pages_by_document[row.id] = []
+            filenames[row.id] = row.filename
+        pages_by_document[row.id].append(page)
 
-    # Step 4: find the figures and calculate the ratios.
+    # Step 4: check each document. Only financial documents of this company are used.
+    checks = []
+    usable_pages = []
+    for document_id, document_pages in pages_by_document.items():
+        page_texts = []
+        for page in document_pages:
+            page_texts.append(page.text)
+        check = check_document(
+            document_id, filenames[document_id], page_texts, case.company_name
+        )
+        checks.append(check)
+        if check.use_for_calculations:
+            usable_pages.extend(document_pages)
+
+    # Step 5: find the figures and calculate the ratios.
     # We do this on every request, so the results are never out of date.
-    return analyse(pages, new_loan)
+    return analyse(usable_pages, new_loan, checks)

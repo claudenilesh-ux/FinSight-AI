@@ -13,8 +13,13 @@ from database.tables import CaseRow, DocumentRow, PageRow
 from pdf.reader import clean_text, extract_pages
 from validations.documents import Document, Page
 
-# 10 MB. If a request is bigger, FastAPI stops reading it and answers 413.
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# The largest PDF we accept: 10 MB (10,485,760 bytes). The web app uses the same limit.
+MAX_FILE_BYTES = 10 * 1024 * 1024
+# A request holds the file plus a little extra: the form field names, the file name and
+# the separators between parts. We allow 64 KB for that, so a file of exactly 10 MB fits.
+# If a request is bigger than this, FastAPI stops reading it and answers 413.
+MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64 * 1024
+TOO_BIG = "The file is larger than 10 MB."
 
 # A router is a group of endpoints. All addresses here start with this prefix.
 router = APIRouter(prefix="/cases/{case_id}/documents", tags=["documents"])
@@ -53,13 +58,17 @@ def clean_filename(filename: str | None) -> str:
     "",
     status_code=status.HTTP_201_CREATED,
     response_model=Document,
-    max_body_size=MAX_UPLOAD_BYTES,
+    max_body_size=MAX_REQUEST_BYTES,
 )
 def upload_document(case_id: UUID, file: UploadFile, session: DbSession) -> DocumentRow:
     require_case(session, case_id)
 
     # Step 1: read the file and get the text of each page.
-    content = file.file.read()
+    # Read at most one byte more than the limit, which is enough to know it is too big.
+    content = file.file.read(MAX_FILE_BYTES + 1)
+    # The request limit above leaves room for the extra parts, so check the file itself.
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=TOO_BIG)
     try:
         page_texts = extract_pages(content)
     except ValueError as error:

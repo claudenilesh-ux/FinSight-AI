@@ -3,7 +3,24 @@
 import { DecimalPipe } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import { Component, computed, input, output } from '@angular/core';
-import { Analysis, CaseDocument, Figure, Ratio } from '../api/cases-api';
+import { Analysis, CaseDocument, DocumentCheck, Figure, Period, Ratio } from '../api/cases-api';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const FREQUENCY_WORDS = {
+  annual: 'Year',
+  half_year: 'Six months',
+  quarterly: 'Quarter',
+  monthly: 'Month',
+};
+const TYPE_WORDS = {
+  financial_statement: 'Financial statement',
+  balance_sheet: 'Balance sheet',
+  debt_schedule: 'Debt schedule',
+  receivables_ageing: 'Receivables ageing',
+  credit_policy: 'Credit policy',
+  analyst_notes: 'Analyst notes',
+  unknown: 'Unknown',
+};
 
 @Component({
   imports: [DecimalPipe],
@@ -21,6 +38,33 @@ export class CaseAnalysis {
   protected readonly analysis = httpResource<Analysis>(
     () => `/api/cases/${this.documents()[0].case_id}/analysis`,
   );
+
+  /** '2025-12-31' becomes '31 Dec 2025'. */
+  private date(value: string) {
+    const [year, month, day] = value.split('-');
+    return `${Number(day)} ${MONTHS[Number(month) - 1]} ${year}`;
+  }
+
+  // The period of a figure in words, such as 'Year ended 31 Dec 2025' or 'As at 31 Dec 2025'.
+  protected periodText(period: Period | null) {
+    if (period === null) {
+      return 'Not stated';
+    }
+    if (period.measurement === 'point_in_time' && period.end !== null) {
+      return `As at ${this.date(period.end)}`;
+    }
+    if (period.frequency !== null && period.end !== null) {
+      return `${FREQUENCY_WORDS[period.frequency]} ended ${this.date(period.end)}`;
+    }
+    if (period.frequency !== null && period.financial_year !== null) {
+      return `${FREQUENCY_WORDS[period.frequency]}, ${period.financial_year}`;
+    }
+    return 'Not clear';
+  }
+
+  protected typeText(check: DocumentCheck) {
+    return TYPE_WORDS[check.document_type];
+  }
 
   /** 'total_current_assets' becomes 'Total current assets'. */
   protected title(name: string) {

@@ -8,7 +8,7 @@ from pathlib import Path
 SAMPLES = Path(__file__).parents[1] / "samples"
 
 NEW_CASE = {
-    "company_name": "Eval Trading LLC",
+    "company_name": "Dubai Star Trading LLC",
     "requested_amount": "250000",
     "currency": "AED",
     "loan_months": 36,
@@ -16,8 +16,8 @@ NEW_CASE = {
 }
 
 
-def create_case(api) -> str:
-    response = api.post("/cases", json=NEW_CASE)
+def create_case(api, company_name: str = "Dubai Star Trading LLC") -> str:
+    response = api.post("/cases", json={**NEW_CASE, "company_name": company_name})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -72,7 +72,7 @@ def story_cases_stay_separate(api):
 
 def story_bad_files_change_nothing(api):
     """A file that is not a PDF and a repeated file are refused, and the results stay the same."""
-    case_id = create_case(api)
+    case_id = create_case(api, "Al Noor Foods LLC")
     assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 201
     before = get_analysis(api, case_id)
 
@@ -82,3 +82,23 @@ def story_bad_files_change_nothing(api):
 
     assert len(api.get(f"/cases/{case_id}/documents").json()) == 1
     assert get_analysis(api, case_id) == before
+
+
+def story_documents_of_two_companies_are_not_mixed(api):
+    """Al Noor's balance sheet and Dubai Star's cash flow never give ratios together."""
+    case_id = create_case(api, "Al Noor Foods LLC")
+    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 201
+    assert upload_sample(api, case_id, "dubai-star-cash-flow-2025.pdf").status_code == 201
+    analysis = get_analysis(api, case_id)
+
+    checks = {check["filename"]: check for check in analysis["documents"]}
+    assert checks["1-balance-sheet.pdf"]["use_for_calculations"] is True
+    assert checks["dubai-star-cash-flow-2025.pdf"]["ownership"] == "mismatch"
+    assert checks["dubai-star-cash-flow-2025.pdf"]["use_for_calculations"] is False
+
+    ratios = {ratio["name"]: ratio for ratio in analysis["ratios"]}
+    assert ratios["current_ratio"]["value"] == "1.10"  # Al Noor's own balance sheet.
+    for name in ("debt_service_coverage", "overdue_share"):
+        assert ratios[name]["value"] is None
+        assert ratios[name]["needs_review"] is None
+    assert len(analysis["warnings"]) == 1

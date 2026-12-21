@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 import pdf.reader
 from main import app
-from routes.documents import MAX_UPLOAD_BYTES
+from routes.documents import MAX_FILE_BYTES, MAX_REQUEST_BYTES
 
 client = TestClient(app)
 
@@ -29,9 +29,9 @@ def make_pdf(*page_texts: str, **save_options) -> bytes:
 
 
 # Create a case and return its id.
-def new_case() -> str:
+def new_case(company_name: str = "Dubai Star Trading LLC") -> str:
     case = {
-        "company_name": "Dubai Star Trading LLC",
+        "company_name": company_name,
         "requested_amount": "250000",
         "currency": "AED",
         "loan_months": 36,
@@ -95,9 +95,22 @@ def test_unreadable_file_is_rejected_and_not_stored(case_id, content, message):
     assert client.get(f"/cases/{case_id}/documents").json() == []
 
 
+# The limit is on the file, not on the whole request. The web app accepts a file of
+# exactly 10 MB, so the API must accept it too, although the request is a little bigger.
+def test_file_of_exactly_ten_megabytes_is_accepted(case_id):
+    exactly = SAMPLE + b" " * (MAX_FILE_BYTES - len(SAMPLE))
+    assert len(exactly) == 10_485_760
+    assert upload(case_id, exactly).status_code == 201
+
+    one_byte_more = exactly + b" "
+    response = upload(case_id, one_byte_more)
+    assert response.status_code == 413
+    assert response.json()["detail"] == "The file is larger than 10 MB."
+
+
 # Files that are too large or have too many pages are refused.
 def test_size_and_page_limits(case_id, monkeypatch):
-    too_big = SAMPLE + b" " * MAX_UPLOAD_BYTES
+    too_big = SAMPLE + b" " * MAX_REQUEST_BYTES
     assert upload(case_id, too_big).status_code == 413
 
     monkeypatch.setattr(pdf.reader, "MAX_PAGES", 1)

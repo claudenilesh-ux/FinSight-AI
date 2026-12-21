@@ -8,6 +8,28 @@ import { Analysis, CaseDocument, Figure } from '../api/cases-api';
 
 // One ratio needs review, one is within its limit and one could not be calculated.
 const ANALYSIS: Analysis = {
+  documents: [
+    {
+      document_id: 'doc-1',
+      filename: 'profit.pdf',
+      document_type: 'financial_statement',
+      company_found: 'Dubai Star Trading LLC',
+      ownership: 'verified',
+      use_for_calculations: true,
+      use_for_questions: 'yes',
+      problem: null,
+    },
+    {
+      document_id: 'doc-2',
+      filename: 'other.pdf',
+      document_type: 'balance_sheet',
+      company_found: 'Al Noor Foods LLC',
+      ownership: 'mismatch',
+      use_for_calculations: false,
+      use_for_questions: 'no',
+      problem: 'It names Al Noor Foods LLC, not Dubai Star Trading LLC.',
+    },
+  ],
   figures: [
     {
       name: 'revenue',
@@ -15,6 +37,13 @@ const ANALYSIS: Analysis = {
       amount: '4200000',
       currency: 'AED',
       year: 2025,
+      period: {
+        measurement: 'period',
+        frequency: 'annual',
+        financial_year: 2025,
+        start: '2025-01-01',
+        end: '2025-12-31',
+      },
       document_id: 'doc-1',
       filename: 'profit.pdf',
       page_number: 2,
@@ -26,6 +55,7 @@ const ANALYSIS: Analysis = {
       amount: null,
       currency: null,
       year: null,
+      period: null,
       document_id: null,
       filename: null,
       page_number: null,
@@ -37,6 +67,7 @@ const ANALYSIS: Analysis = {
       amount: '94009.08',
       currency: 'AED',
       year: null,
+      period: null,
       document_id: null,
       filename: null,
       page_number: null,
@@ -94,7 +125,7 @@ it('shows results with their source page, and the reason when there is no result
   fixture.detectChanges();
 
   const page: HTMLElement = fixture.nativeElement;
-  const [ratios, figures] = page.querySelectorAll('tbody');
+  const [ratios, checks, figures] = page.querySelectorAll('tbody');
   expect(ratios.rows[0].textContent).toContain('Are its customers paying late?');
   expect(ratios.rows[0].textContent).toContain('12.50%');
   expect(ratios.rows[0].textContent).toContain('Needs review');
@@ -110,7 +141,12 @@ it('shows results with their source page, and the reason when there is no result
   );
   expect(ratios.rows[2].textContent).toContain('Needs a clear figure for: total equity.');
   expect(ratios.rows[2].textContent).not.toMatch(/Within limit|Needs review/);
+  expect(checks.rows[0].textContent).toContain('Financial statement');
+  expect(checks.rows[0].textContent).toContain('Yes');
+  expect(checks.rows[1].textContent).toContain('Balance sheet');
+  expect(checks.rows[1].textContent).toContain('No. It names Al Noor Foods LLC');
   expect(figures.rows[0].textContent).toContain('AED 4,200,000.00');
+  expect(figures.rows[0].textContent).toContain('Year ended 31 Dec 2025');
   const source = figures.rows[0].querySelector('button')!;
   expect(source.textContent).toMatch(/profit\.pdf, page\s2/);
   let shown: Figure | undefined;

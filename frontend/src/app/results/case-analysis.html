@@ -76,7 +76,38 @@
     </p>
   </section>
 
-  <!-- Table 2: the figures from the PDFs. Click a source to see its page. -->
+  <!-- Table 2: which documents were used, and why some were left out. -->
+  <section aria-labelledby="checks">
+    <h2 id="checks">Documents checked</h2>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Document</th>
+            <th scope="col">Type</th>
+            <th scope="col">Company named</th>
+            <th scope="col">Used for ratios</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (check of analysis.value().documents; track check.document_id) {
+            <tr>
+              <th scope="row">{{ check.filename }}</th>
+              <td>{{ typeText(check) }}</td>
+              <td>{{ check.company_found ?? 'None found' }}</td>
+              @if (check.use_for_calculations) {
+                <td>Yes</td>
+              } @else {
+                <td class="problem">No. {{ check.problem }}</td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Table 3: the figures from the PDFs. Click a source to see its page. -->
   <section aria-labelledby="figures">
     <h2 id="figures">Figures used</h2>
     <div class="table-scroll">
@@ -85,7 +116,7 @@
           <tr>
             <th scope="col">Figure</th>
             <th scope="col" class="number">Amount</th>
-            <th scope="col">Year</th>
+            <th scope="col">Period</th>
             <th scope="col">Source</th>
           </tr>
         </thead>
@@ -96,7 +127,7 @@
               @if (figure.amount !== null) {
                 <td class="number">{{ figure.currency }} {{ figure.amount | number: '1.2-2' }}</td>
                 @if (figure.document_id) {
-                  <td>{{ figure.year ?? 'Not stated' }}</td>
+                  <td>{{ periodText(figure.period) }}</td>
                   <td>
                     <button type="button" class="link" (click)="showSource.emit(figure)">
                       {{ figure.filename }}, page&nbsp;{{ figure.page_number }}
