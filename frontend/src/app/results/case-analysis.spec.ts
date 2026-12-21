@@ -2,9 +2,9 @@
 
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CaseAnalysis } from './case-analysis';
-import { Analysis, CaseDocument, Figure } from '../api/cases-api';
+import { Analysis, CaseDocument, Explanation, Figure } from '../api/cases-api';
 
 // One ratio needs review, one is within its limit and one could not be calculated.
 const ANALYSIS: Analysis = {
@@ -125,13 +125,14 @@ it('shows results with their source page, and the reason when there is no result
   fixture.detectChanges();
 
   const page: HTMLElement = fixture.nativeElement;
-  const [ratios, checks, figures] = page.querySelectorAll('tbody');
-  expect(ratios.rows[0].textContent).toContain('Are its customers paying late?');
-  expect(ratios.rows[0].textContent).toContain('12.50%');
-  expect(ratios.rows[0].textContent).toContain('Needs review');
-  expect(ratios.rows[0].textContent).toContain('At most 10%');
-  expect(ratios.rows[1].textContent).toContain('Within limit');
-  expect(ratios.rows[1].textContent).toContain('At least 1.20 times');
+  const [, checks, figures] = page.querySelectorAll('tbody');
+  const overdue = ratioRow(page, 'Overdue share');
+  expect(overdue.textContent).toContain('Are its customers paying late?');
+  expect(overdue.textContent).toContain('12.50%');
+  expect(overdue.textContent).toContain('Needs review');
+  expect(overdue.textContent).toContain('At most 10%');
+  expect(ratioRow(page, 'Current ratio').textContent).toContain('Within limit');
+  expect(ratioRow(page, 'Current ratio').textContent).toContain('At least 1.20 times');
   // The limit is at 50%. Results that need review are drawn to its left.
   const [late, current] = page.querySelectorAll<HTMLElement>('.marker');
   expect(parseFloat(late.style.left)).toBe(37.5); // 12.50 against a maximum of 10
@@ -139,8 +140,9 @@ it('shows results with their source page, and the reason when there is no result
   expect(page.querySelector('.summary')!.textContent).toBe(
     'Outside the sample limit: Overdue share. Not calculated: 1 of 3 ratios.',
   );
-  expect(ratios.rows[2].textContent).toContain('Needs a clear figure for: total equity.');
-  expect(ratios.rows[2].textContent).not.toMatch(/Within limit|Needs review/);
+  const debt = ratioRow(page, 'Debt to equity');
+  expect(debt.textContent).toContain('Needs a clear figure for: total equity.');
+  expect(debt.textContent).not.toMatch(/Within limit|Needs review/);
   expect(checks.rows[0].textContent).toContain('Financial statement');
   expect(checks.rows[0].textContent).toContain('Yes');
   expect(checks.rows[1].textContent).toContain('Balance sheet');
@@ -158,4 +160,243 @@ it('shows results with their source page, and the reason when there is no result
   expect(figures.rows[2].textContent).toContain('Calculated from the loan amount');
   expect(figures.rows[2].querySelector('button')).toBeNull();
   expect(page.querySelector('[role=alert]')!.textContent).toContain('Check the documents');
+});
+
+// ---- Helpers for the explanation tests ----
+
+// The ratio row whose header starts with this name, such as 'Current ratio'.
+function ratioRow(page: HTMLElement, name: string) {
+  const rows = page.querySelectorAll<HTMLTableRowElement>('table.ratios tbody tr');
+  for (const row of rows) {
+    const header = row.querySelector('th');
+    if (header !== null && header.textContent!.trim().startsWith(name)) {
+      return row;
+    }
+  }
+  throw new Error(`No ratio row named ${name}`);
+}
+
+// The "Explain" button in the row of this ratio, or null when the row has none.
+function explainButton(page: HTMLElement, name: string) {
+  const buttons = ratioRow(page, name).querySelectorAll('button');
+  for (const button of buttons) {
+    if (button.textContent!.includes('Explain')) {
+      return button;
+    }
+  }
+  return null;
+}
+
+// The place right below a ratio row where its explanation appears.
+function explanationArea(page: HTMLElement, name: string) {
+  const next = ratioRow(page, name).nextElementSibling as HTMLElement;
+  expect(next.classList).toContain('explanation-row');
+  return next.querySelector<HTMLElement>('[aria-live=polite]')!;
+}
+
+// Wait until Angular has handled every answer, then update the screen.
+async function settle(fixture: ComponentFixture<CaseAnalysis>) {
+  await fixture.whenStable();
+  fixture.detectChanges();
+}
+
+// Show the results of case-1, ready for clicks. A test can pass its own analysis.
+async function showResults(analysis: Analysis = ANALYSIS) {
+  TestBed.configureTestingModule({
+    imports: [CaseAnalysis],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const fixture = TestBed.createComponent(CaseAnalysis);
+  fixture.componentRef.setInput('documents', [{ id: 'doc-1', case_id: 'case-1' } as CaseDocument]);
+  fixture.detectChanges();
+  const http = TestBed.inject(HttpTestingController);
+  http.expectOne('/api/cases/case-1/analysis').flush(analysis);
+  await settle(fixture);
+  const page: HTMLElement = fixture.nativeElement;
+  return { fixture, http, page };
+}
+
+// A made-up answer from the API. Pass only the fields that differ.
+function answer(changes: Partial<Explanation>): Explanation {
+  const base: Explanation = {
+    ratio: 'current_ratio',
+    status: 'ok',
+    explanation: 'Dubai Star Trading LLC has 2.33 times its short-term debts in short-term assets.',
+    reason: null,
+    sources: [
+      { document_id: 'doc-1', filename: '1-balance-sheet.pdf', page_number: 1 },
+      { document_id: 'doc-3', filename: 'notes.pdf', page_number: 3 },
+    ],
+    model: 'mock',
+    prompt_version: 'explain_ratio v1',
+  };
+  return { ...base, ...changes };
+}
+
+const EXPLAIN_URL = '/api/cases/case-1/ratios/current_ratio/explanation';
+const FAILED = 'Could not get an explanation. Please try again.';
+
+// ---- Explanation tests ----
+
+it('explains one ratio at a time and shows the text, sources and model below its row', async () => {
+  const { fixture, http, page } = await showResults();
+
+  // Only ratios with a value have a button, and its name says which ratio it explains.
+  expect(explainButton(page, 'Debt to equity')).toBeNull();
+  expect(explainButton(page, 'Overdue share')!.getAttribute('aria-label')).toBe(
+    'Explain Overdue share',
+  );
+
+  explainButton(page, 'Current ratio')!.click();
+  fixture.detectChanges();
+
+  // While it runs, every Explain button is disabled and the clicked one says so.
+  const request = http.expectOne(EXPLAIN_URL);
+  expect(request.request.method).toBe('POST');
+  expect(request.request.body).toBeNull();
+  const clicked = explainButton(page, 'Current ratio')!;
+  expect(clicked.textContent!.trim()).toBe('Explaining…');
+  expect(clicked.getAttribute('aria-label')).toBe('Explaining Current ratio');
+  expect(clicked.disabled).toBe(true);
+  expect(explainButton(page, 'Overdue share')!.disabled).toBe(true);
+  expect(explainButton(page, 'Overdue share')!.textContent!.trim()).toBe('Explain');
+
+  request.flush(answer({}));
+  await settle(fixture);
+
+  const area = explanationArea(page, 'Current ratio');
+  expect(area.textContent).toContain('has 2.33 times its short-term debts');
+  expect(area.textContent).toContain('AI draft. Every number was checked against the results.');
+  expect(area.textContent).toContain('Sources: 1-balance-sheet.pdf, page 1, notes.pdf, page 3');
+  expect(area.textContent).toContain('Model: mock · prompt explain_ratio v1');
+  // The other ratio shows nothing, and the buttons work again.
+  expect(explanationArea(page, 'Overdue share').textContent!.trim()).toBe('');
+  expect(explainButton(page, 'Current ratio')!.textContent!.trim()).toBe('Explain');
+  expect(explainButton(page, 'Current ratio')!.disabled).toBe(false);
+  expect(explainButton(page, 'Overdue share')!.disabled).toBe(false);
+  http.verify();
+});
+
+it('shows the fixed message when the explanation is withheld or unavailable', async () => {
+  const { fixture, http, page } = await showResults();
+
+  explainButton(page, 'Current ratio')!.click();
+  http.expectOne(EXPLAIN_URL).flush(
+    answer({
+      status: 'withheld',
+      explanation: null,
+      reason: 'The explanation contained a number that is not in the results.',
+    }),
+  );
+  await settle(fixture);
+  let area = explanationArea(page, 'Current ratio');
+  expect(area.textContent!.trim()).toBe(
+    'The explanation was held back because it contained a number that is not in the results.',
+  );
+
+  explainButton(page, 'Current ratio')!.click();
+  http.expectOne(EXPLAIN_URL).flush(
+    answer({
+      status: 'unavailable',
+      explanation: null,
+      reason: 'The language model could not be reached.',
+    }),
+  );
+  await settle(fixture);
+  area = explanationArea(page, 'Current ratio');
+  expect(area.textContent!.trim()).toBe(
+    'Explanations are not available right now. The results above do not depend on them.',
+  );
+  expect(area.textContent).not.toContain('AI draft');
+});
+
+it('shows one general message for any failed request, and clears it on the next click', async () => {
+  const { fixture, http, page } = await showResults();
+  const failures = [
+    { status: 404, statusText: 'Not Found' },
+    { status: 409, statusText: 'Conflict' },
+    { status: 500, statusText: 'Server Error' },
+  ];
+
+  for (const failure of failures) {
+    explainButton(page, 'Current ratio')!.click();
+    fixture.detectChanges();
+    // The message of the try before is gone as soon as the user clicks.
+    expect(explanationArea(page, 'Current ratio').textContent).not.toContain(FAILED);
+    http.expectOne(EXPLAIN_URL).flush({ detail: 'Some error' }, failure);
+    await settle(fixture);
+    expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe(FAILED);
+  }
+
+  // No network at all.
+  explainButton(page, 'Current ratio')!.click();
+  http.expectOne(EXPLAIN_URL).error(new ProgressEvent('error'));
+  await settle(fixture);
+  expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe(FAILED);
+
+  // A later success replaces the error.
+  explainButton(page, 'Current ratio')!.click();
+  http.expectOne(EXPLAIN_URL).flush(answer({}));
+  await settle(fixture);
+  const area = explanationArea(page, 'Current ratio');
+  expect(area.textContent).not.toContain(FAILED);
+  expect(area.textContent).toContain('AI draft');
+});
+
+it('clears explanations when the results load again, and ignores an answer that comes late', async () => {
+  const { fixture, http, page } = await showResults();
+
+  // An explanation is on the screen.
+  explainButton(page, 'Current ratio')!.click();
+  http.expectOne(EXPLAIN_URL).flush(answer({}));
+  await settle(fixture);
+  expect(explanationArea(page, 'Current ratio').textContent).toContain('AI draft');
+
+  // Another explanation is running when a file is uploaded (a new documents list).
+  explainButton(page, 'Overdue share')!.click();
+  fixture.detectChanges();
+  const late = http.expectOne('/api/cases/case-1/ratios/overdue_share/explanation');
+  fixture.componentRef.setInput('documents', [
+    { id: 'doc-1', case_id: 'case-1' } as CaseDocument,
+    { id: 'doc-2', case_id: 'case-1' } as CaseDocument,
+  ]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  await settle(fixture);
+
+  expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe('');
+  expect(explainButton(page, 'Overdue share')!.textContent!.trim()).toBe('Explain');
+  expect(explainButton(page, 'Overdue share')!.disabled).toBe(false);
+
+  // The old answer arrives after the reload: it is not shown.
+  late.flush(answer({ ratio: 'overdue_share' }));
+  await settle(fixture);
+  expect(explanationArea(page, 'Overdue share').textContent!.trim()).toBe('');
+  expect(explainButton(page, 'Current ratio')!.disabled).toBe(false);
+});
+
+it('shows the Explain button also for a ratio with a value but no limit', async () => {
+  // Debt to equity gets a value, but still has no minimum and no maximum.
+  const ratios = [];
+  for (const ratio of ANALYSIS.ratios) {
+    if (ratio.name === 'debt_to_equity') {
+      ratios.push({ ...ratio, value: '0.88', problem: null, needs_review: null });
+    } else {
+      ratios.push(ratio);
+    }
+  }
+  const { fixture, http, page } = await showResults({ ...ANALYSIS, ratios: ratios });
+
+  expect(ratioRow(page, 'Debt to equity').textContent).toContain('None set');
+  const button = explainButton(page, 'Debt to equity')!;
+  expect(button.getAttribute('aria-label')).toBe('Explain Debt to equity');
+  button.click();
+  fixture.detectChanges();
+  expect(explainButton(page, 'Debt to equity')!.textContent!.trim()).toBe('Explaining…');
+  http.expectOne('/api/cases/case-1/ratios/debt_to_equity/explanation').flush(
+    answer({ ratio: 'debt_to_equity', explanation: 'It has 0.88 of debt for each 1 of equity.' }),
+  );
+  await settle(fixture);
+  expect(explanationArea(page, 'Debt to equity').textContent).toContain('0.88 of debt');
+  http.verify();
 });

@@ -1,6 +1,7 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Three suites: correctness, edge_cases and end_to_end.
+Four suites: correctness, edge_cases, end_to_end and explanations.
+For the real local model: evals/run.py --provider ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 See evals/README.md.
 """
@@ -28,6 +29,7 @@ from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.exc import OperationalError
 
 import end_to_end
+import explanations
 
 EVALS = Path(__file__).parent
 BACKEND = EVALS.parent / "backend"
@@ -80,19 +82,24 @@ def server_command(port: int) -> list[str]:
     return command + ["--port", str(port), "--log-level", "warning"]
 
 
-def start_server(database_url: str, port: int) -> subprocess.Popen:
-    return subprocess.Popen(
-        server_command(port), cwd=BACKEND, env={**os.environ, "DATABASE_URL": database_url}
-    )
+# The evals use the mock language model unless extra_env says otherwise,
+# whatever the .env file says.
+def start_server(database_url: str, port: int, extra_env: dict) -> subprocess.Popen:
+    env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal"}
+    env.update(extra_env)
+    env["DATABASE_URL"] = database_url
+    return subprocess.Popen(server_command(port), cwd=BACKEND, env=env)
 
 
 # Start the API, wait until it answers, and stop it at the end.
 @contextmanager
-def running_api():
+def running_api(extra_env: dict | None = None, timeout: int = 30):
+    if extra_env is None:
+        extra_env = {}
     port = find_free_port()
-    server = start_server(prepare_database("finsight_eval"), port)
+    server = start_server(prepare_database("finsight_eval"), port, extra_env)
     try:
-        with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=30) as api:
+        with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=timeout) as api:
             wait_until_ready(api, server)
             yield api
     finally:
@@ -221,15 +228,47 @@ def run_stories(api) -> list[bool]:
     return results
 
 
+# Run the explanation cases of one mock mode, each on a server in that mode.
+def run_explanations() -> list[bool]:
+    results = []
+    for mode in ("normal", "invent", "broken"):
+        server_mode = {"normal": "normal", "invent": "invent_number", "broken": "broken_json"}
+        with running_api({"LLM_MOCK_MODE": server_mode[mode]}, timeout=120) as api:
+            for name, function in vars(explanations).items():
+                if name.startswith(f"{mode}_"):
+                    results.append(passed(function.__doc__ or name, function, api))
+    return results
+
+
+# A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
+def run_ollama() -> bool:
+    with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
+        counts = explanations.ollama_score(api)
+    total = sum(counts.values())
+    print(f"\nOllama: {counts['ok']} ok, {counts['withheld']} withheld, "
+          f"{counts['unavailable']} unavailable, of {total}")
+    everything_passed = total == 12 and counts["ok"] >= 10
+    print("PASS" if everything_passed else "FAIL")
+    return everything_passed
+
+
 def run_suites(names: list[str]) -> bool:
     scores = {}
-    with running_api() as api:
-        for suite in names:
-            print(f"\n{suite}")
-            if suite == "end_to_end":
-                scores[suite] = run_stories(api)
-            else:
-                scores[suite] = run_json_suite(api, suite)
+    api_suites = []
+    for suite in names:
+        if suite != "explanations":
+            api_suites.append(suite)
+    if api_suites:
+        with running_api() as api:
+            for suite in api_suites:
+                print(f"\n{suite}")
+                if suite == "end_to_end":
+                    scores[suite] = run_stories(api)
+                else:
+                    scores[suite] = run_json_suite(api, suite)
+    if "explanations" in names:
+        print("\nexplanations")
+        scores["explanations"] = run_explanations()
 
     print("\nScores")
     everything_passed = True
@@ -245,6 +284,9 @@ def run_suites(names: list[str]) -> bool:
 # Keep the API running for browser checks. Stop it with Ctrl+C or kill.
 def serve() -> None:
     os.environ["DATABASE_URL"] = prepare_database("finsight_serve")
+    # Browser checks use the mock language model, whatever .env says.
+    os.environ["LLM_PROVIDER"] = "mock"
+    os.environ["LLM_MOCK_MODE"] = "normal"
     print(f"API with the eval database: http://127.0.0.1:{SERVE_PORT}", flush=True)
     os.chdir(BACKEND)
     # Replace this program with the server, so that stopping it leaves nothing running.
@@ -253,10 +295,14 @@ def serve() -> None:
 
 
 def main() -> None:
-    all_suites = ["correctness", "edge_cases", "end_to_end"]
+    all_suites = ["correctness", "edge_cases", "end_to_end", "explanations"]
     chosen = sys.argv[1:]
     if chosen == ["serve"]:
         serve()
+        return
+    if chosen == ["--provider", "ollama"]:
+        if not run_ollama():
+            raise SystemExit(1)
         return
     for name in chosen:
         if name not in all_suites:

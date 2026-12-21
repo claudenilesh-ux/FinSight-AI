@@ -7,7 +7,8 @@ psycopg[binary]==3.3.10
 python-dotenv==1.2.4
 # 1.28.2 is the last release with a build for Intel Macs.
 pymupdf==1.28.2
+# Calls the local Ollama model (backend/ai/providers.py). The tests use it too.
+httpx2==2.18.1
 
 # Tests
-httpx2==2.18.1
 pytest==9.2.0

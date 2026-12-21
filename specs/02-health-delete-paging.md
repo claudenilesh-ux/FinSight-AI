@@ -1,6 +1,6 @@
 # 02: Health check with database, document delete, case list paging
 
-- **Status:** Approved (2026-12-21)
+- **Status:** Merged (https://github.com/claudenilesh-ux/FinSight-AI/pull/4)
 - **Roadmap item:** Phase 2, "`/health` checks the database; document delete; case list paging". Login and the audit log were skipped by Nilesh on 2026-12-21.
 - **Branch:** `feat/02-health-delete-paging`
 

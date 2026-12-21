@@ -4,6 +4,13 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Check log output in a real running server (uvicorn), not only with `caplog`.** Gateway info lines passed caplog tests but never showed, because the root logger stays at WARNING under uvicorn. Found by the verifier (2026-12-21).
+- **Give every item of an allow or deny list its own test, including spacing variants.** The number check missed `mn`, `lakh`, `crore` and allowed only one space; no test covered each word. Found by the verifier (2026-12-21).
+- **Make an endpoint without a body model refuse any request body.** An endpoint that "takes no body" silently accepted JSON. Found by the verifier (2026-12-21).
+- **Make each model retry different: tell the model what was wrong and change the temperature or seed.** A deterministic model (temperature 0, fixed seed) returned the same bad answer on every retry. Found by the GitHub review (2026-12-21).
+- **Give the model the engine's decision in words ("Needs review"); never ask it to compare a value with a limit.** The model compared a rounded value itself and could contradict the engine (hard rule 2). Found by the GitHub review (2026-12-21).
+- **State every output limit (length, count, format) in the prompt and name the broken limit in the repair note.** A 600-character limit was enforced but not in the prompt, so long valid answers failed every retry. Found by the GitHub review (2026-12-21).
+- **Make a test assert its setup worked instead of skipping quietly; a test PDF needs a currency heading to produce ratios.** A tiny PDF without one gave no ratio, and the test skipped silently. Found by a worker (2026-12-21).
 - **Put guards (busy, already running) in the action method; keep values that are only shown free of guards.** A displayed value returned nothing during a delete as a "second guard", so a picked file looked forgotten. Found by the verifier (2026-12-21).
 - **Clear old errors and messages at the start of every attempt, not only when a dialog opens.** A successful retry still showed the error from the failed try. Found by the GitHub review (2026-12-21).
 - **Give each health check of an outside service its own unpooled connection with a connect timeout and a query timeout.** The check reused a pooled connection, so `connect_timeout` did not apply and it could hang for minutes. Found by the GitHub review (2026-12-21).

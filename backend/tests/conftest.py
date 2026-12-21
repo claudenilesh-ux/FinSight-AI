@@ -13,6 +13,12 @@ from sqlalchemy import create_engine, make_url, text
 
 load_dotenv()
 
+# The tests always use the mock language model, whatever .env says,
+# so they never need Ollama or the network. Tests that need another mock mode
+# replace get_provider (see test_explanations.py).
+os.environ["LLM_PROVIDER"] = "mock"
+os.environ["LLM_MOCK_MODE"] = "normal"
+
 # Use the same database server, but a separate database called finsight_test.
 # Your real cases are never touched by the tests.
 dev_url = make_url(os.environ["DATABASE_URL"])
