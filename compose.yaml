@@ -1,0 +1,22 @@
+name: finsight
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: finsight
+      POSTGRES_DB: finsight
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set a password}
+    ports:
+      # 5432 is used by another local project. 127.0.0.1 keeps it off the network.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "finsight"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  db-data:

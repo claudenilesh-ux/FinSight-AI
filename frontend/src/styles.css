@@ -1,0 +1,20 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f4f6f5, #121816);
+  --panel: light-dark(#ffffff, #1b2320);
+  --ink: light-dark(#17211d, #e6ece9);
+  --muted: light-dark(#54625c, #a0aea8);
+  --line: light-dark(#cbd5d0, #38453f);
+  --accent: light-dark(#0b6149, #5fc7a3);
+  --on-accent: light-dark(#ffffff, #0c1a15);
+  --danger: light-dark(#a82a20, #ff9d92);
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+}

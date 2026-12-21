@@ -1,0 +1,98 @@
+<header>
+  <h1>FinSight AI</h1>
+  <p>Credit review cases. Use fictional companies only.</p>
+</header>
+
+<main>
+  <section aria-labelledby="new-case">
+    <h2 id="new-case">New case</h2>
+    <form [formGroup]="form" (ngSubmit)="createCase()" novalidate>
+      <div class="field">
+        <label for="company">Company name</label>
+        <input
+          id="company"
+          formControlName="company_name"
+          autocomplete="off"
+          maxlength="200"
+          aria-describedby="company-error"
+          [attr.aria-invalid]="showError('company_name')"
+        />
+        <p id="company-error" class="error">
+          @if (showError('company_name')) {
+            Enter the company name.
+          }
+        </p>
+      </div>
+
+      <div class="money">
+        <div class="field">
+          <label for="amount">Requested amount</label>
+          <input
+            id="amount"
+            formControlName="requested_amount"
+            autocomplete="off"
+            inputmode="decimal"
+            placeholder="250000.50"
+            aria-describedby="amount-error"
+            [attr.aria-invalid]="showError('requested_amount')"
+          />
+        </div>
+        <div class="field">
+          <label for="currency">Currency</label>
+          <select id="currency" formControlName="currency">
+            <option>AED</option>
+            <option>USD</option>
+          </select>
+        </div>
+        <p id="amount-error" class="error">
+          @if (showError('requested_amount')) {
+            Enter an amount above zero, without commas and with up to 2 decimals.
+          }
+        </p>
+      </div>
+
+      <button type="submit" [disabled]="saving()">
+        {{ saving() ? 'Creating…' : 'Create case' }}
+      </button>
+      <p role="alert" class="error">{{ saveError() }}</p>
+      <p role="status">{{ savedMessage() }}</p>
+    </form>
+  </section>
+
+  <section aria-labelledby="all-cases">
+    <h2 id="all-cases">Latest cases</h2>
+    @if (listState() === 'failed') {
+      <p role="alert" class="error">Cases could not be loaded. Check that the API is running.</p>
+      <button type="button" (click)="loadCases()">Try again</button>
+    } @else if (cases().length) {
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Company</th>
+              <th scope="col" class="number">Requested</th>
+              <th scope="col">Status</th>
+              <th scope="col">Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (case of cases(); track case.id) {
+              <tr>
+                <td class="company">{{ case.company_name }}</td>
+                <td class="number">
+                  {{ case.currency }} {{ case.requested_amount | number: '1.2-2' }}
+                </td>
+                <td>{{ case.status }}</td>
+                <td>{{ case.created_at | date: 'd MMM y, HH:mm' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else if (listState() === 'loading') {
+      <p>Loading cases…</p>
+    } @else {
+      <p>No cases yet. Create the first one with the form.</p>
+    }
+  </section>
+</main>
