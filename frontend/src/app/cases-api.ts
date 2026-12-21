@@ -41,10 +41,14 @@ export interface Figure {
 
 export interface Ratio {
   name: string;
+  question: string;
   formula: string;
   unit: 'times' | 'percent';
   value: string | null;
   problem: string | null;
+  limit: string | null;
+  /** null when nothing was compared: no limit, or no value. */
+  needs_review: boolean | null;
 }
 
 export interface Analysis {

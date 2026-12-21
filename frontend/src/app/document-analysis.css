@@ -11,3 +11,19 @@
 tbody th {
   color: inherit;
 }
+
+.question {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.check {
+  display: block;
+  color: var(--accent);
+}
+
+.check.review {
+  color: var(--danger);
+  font-weight: 600;
+}

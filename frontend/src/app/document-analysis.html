@@ -2,7 +2,10 @@
   <p role="alert" class="error">The figures and ratios could not be loaded.</p>
 } @else if (analysis.hasValue()) {
   <h3>Ratios</h3>
-  <p class="note">Simple formulas to support a review. Not a lending decision.</p>
+  <p class="note">
+    Sample formulas and limits to support a review. Not a lending decision, and not a real bank's
+    policy.
+  </p>
   @for (warning of analysis.value().warnings; track warning) {
     <p role="alert" class="error">{{ warning }}</p>
   }
@@ -12,20 +15,30 @@
         <tr>
           <th scope="col">Ratio</th>
           <th scope="col">Result</th>
+          <th scope="col">Sample limit</th>
           <th scope="col">Formula</th>
         </tr>
       </thead>
       <tbody>
         @for (ratio of analysis.value().ratios; track ratio.name) {
           <tr>
-            <th scope="row">{{ title(ratio.name) }}</th>
+            <th scope="row" class="wrap">
+              {{ title(ratio.name) }}
+              <span class="question">{{ ratio.question }}</span>
+            </th>
             <td class="wrap">
               @if (ratio.value !== null) {
                 <strong>{{ ratio.value }}{{ ratio.unit === 'percent' ? '%' : ' times' }}</strong>
+                @if (ratio.needs_review !== null) {
+                  <span class="check" [class.review]="ratio.needs_review">
+                    {{ ratio.needs_review ? '⚠ Needs review' : '✓ Within limit' }}
+                  </span>
+                }
               } @else {
                 <span class="error">{{ ratio.problem }}</span>
               }
             </td>
+            <td>{{ ratio.limit ?? 'None set' }}</td>
             <td class="wrap">{{ ratio.formula }}</td>
           </tr>
         }

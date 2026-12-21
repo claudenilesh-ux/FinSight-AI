@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** Figures and ratios complete (Phase 2 deliverable)
-- **Next step:** prepare the repository for interviewers, then flag ratios that cross sample limits and combine figures across a case's documents
+- **Position:** Ratio results compared with sample limits
+- **Next step:** prepare the repository for interviewers, then combine figures across a case's documents
 - **Still open from Phase 1:** authentication and data ownership design
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -74,6 +74,17 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 | Balance sheet check | Verified | API test: warning when assets differ from liabilities plus equity |
 | Test totals | Verified | 52 API tests and 13 web tests passed |
 
+## Clear results
+
+| Item | Status | Evidence (2026-12-21) |
+|---|---|---|
+| Plain question beside each ratio | Verified | Seen in the browser for all five ratios |
+| Sample limits | Verified | Dubai Star: coverage, current ratio and overdue share are within limit in the browser |
+| Exact limit boundaries | Verified | API tests just below, at and just above a limit; the exact value is compared, not the rounded one |
+| "Needs review" and "not calculated" display | Verified | Web test, and in the browser with a changed API response, because the one sample passes every limit |
+| Phone-width layout | Verified | No page overflow at 375 px |
+| Test totals | Verified | 59 API tests and 13 web tests passed |
+
 ## Files
 
 - `main.py`: the API and its request and response models
@@ -103,13 +114,16 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 - PyMuPDF is not thread-safe, so PDFs are read one at a time behind a lock.
 - Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
 - Ratio formulas are illustrative. Debt service coverage uses cash flow after maintenance spending.
+- Limits are sample values: coverage at least 1.25, current ratio at least 1.20, overdue share at most 10%. Debt to equity and net profit margin have none.
+- A result outside a limit is marked "Needs review", never "rejected". A ratio with no value is not marked as within limit.
 - There is one sample PDF on purpose, to keep the example easy to follow.
 
 ## Known gaps
 
 - Figures are matched by a short list of exact labels. Statements with other wording show them as missing.
 - Each document is analysed alone. A ratio that needs figures from two separate files is not available.
-- Results are not compared with any limits yet, such as a minimum debt service coverage.
+- Limits are fixed in `analysis.py`. They cannot be changed per lender or industry.
+- Coverage uses existing loan payments only. The newly requested loan is not included.
 - PyMuPDF is pinned to 1.28.2, the last release with a build for Intel Macs, so it will not get fixes on this Mac. `pypdf` is the likely replacement.
 - PyMuPDF is licensed under AGPL or a paid licence. Check this before sharing the app as closed source.
 - Scanned pages are flagged but not read, because there is no OCR.

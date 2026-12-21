@@ -61,10 +61,14 @@ class Figure(BaseModel):
 
 class Ratio(BaseModel):
     name: str
+    question: str
     formula: str
     unit: Literal["times", "percent"]
     value: Decimal | None = None
     problem: str | None = None
+    limit: str | None = None
+    # None means "not checked": there is no limit, or no value to compare with it.
+    needs_review: bool | None = None
 
 
 class Analysis(BaseModel):
@@ -200,17 +204,21 @@ def read_figure(name: str, pages: Sequence[PageText]) -> Figure:
 @dataclass(frozen=True)
 class RatioRule:
     name: str
+    question: str
     formula: str
     unit: Literal["times", "percent"]
     inputs: tuple[str, ...]
     # Takes the inputs in order and returns the top and bottom of the division.
     parts: Callable[..., tuple[Decimal, Decimal]]
+    minimum: Decimal | None = None
+    maximum: Decimal | None = None
 
 
-# Illustrative definitions, not a real lender's credit policy.
+# Illustrative definitions and limits, not a real lender's credit policy.
 RATIOS = (
     RatioRule(
         "debt_service_coverage",
+        "Can it pay its loan payments?",
         "(Operating cash flow + interest paid − maintenance spending) ÷ (principal due + interest due)",
         "times",
         (
@@ -225,23 +233,29 @@ RATIOS = (
             cash + abs(paid) - abs(maintenance),
             abs(principal) + abs(interest),
         ),
+        minimum=Decimal("1.25"),
     ),
     RatioRule(
         "current_ratio",
+        "Can it pay its bills over the next year?",
         "Total current assets ÷ total current liabilities",
         "times",
         ("total_current_assets", "total_current_liabilities"),
         lambda assets, liabilities: (assets, liabilities),
+        minimum=Decimal("1.20"),
     ),
     RatioRule(
         "overdue_share",
+        "Are its customers paying late?",
         "Receivables more than 60 days late ÷ trade receivables",
         "percent",
         ("receivables_over_60_days_late", "trade_receivables"),
         lambda late, receivables: (late, receivables),
+        maximum=Decimal("10"),
     ),
     RatioRule(
         "debt_to_equity",
+        "Does it depend heavily on loans?",
         "(Short-term debt + long-term debt) ÷ total equity",
         "times",
         ("short_term_debt", "long_term_debt", "total_equity"),
@@ -249,6 +263,7 @@ RATIOS = (
     ),
     RatioRule(
         "net_profit_margin",
+        "Does it make a profit on its sales?",
         "Net profit ÷ revenue",
         "percent",
         ("net_profit", "revenue"),
@@ -258,7 +273,13 @@ RATIOS = (
 
 
 def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
-    ratio = Ratio(name=rule.name, formula=rule.formula, unit=rule.unit)
+    ratio = Ratio(name=rule.name, question=rule.question, formula=rule.formula, unit=rule.unit)
+    suffix = "%" if rule.unit == "percent" else " times"
+    if rule.minimum is not None:
+        ratio.limit = f"At least {rule.minimum}{suffix}"
+    elif rule.maximum is not None:
+        ratio.limit = f"At most {rule.maximum}{suffix}"
+
     inputs = [figures[name] for name in rule.inputs]
     unusable = [figure.name.replace("_", " ") for figure in inputs if figure.status != "found"]
     if unusable:
@@ -274,6 +295,11 @@ def calculate(rule: RatioRule, figures: dict[str, Figure]) -> Ratio:
         else:
             value = top / bottom * (100 if rule.unit == "percent" else 1)
             ratio.value = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            # Compare the exact value: 1.249 is shown as 1.25 but is still below 1.25.
+            if rule.minimum is not None:
+                ratio.needs_review = value < rule.minimum
+            elif rule.maximum is not None:
+                ratio.needs_review = value > rule.maximum
     return ratio
 
 

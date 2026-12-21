@@ -166,6 +166,43 @@ def test_balance_sheet_that_does_not_balance_gives_a_warning():
     assert "do not equal" in result.warnings[0]
 
 
+def test_results_are_compared_with_the_sample_limits():
+    sample = run(*extract_pages(SAMPLE)).ratios
+    assert {name: ratio.needs_review for name, ratio in sample.items()} == {
+        "debt_service_coverage": False,
+        "current_ratio": False,
+        "overdue_share": False,
+        "debt_to_equity": None,  # no limit set
+        "net_profit_margin": None,
+    }
+    weaker = run(*TWO_YEAR_PACK).ratios
+    assert weaker["debt_service_coverage"].needs_review is True  # 0.67 is below 1.25
+    assert weaker["overdue_share"].needs_review is True  # 12.50% is above 10%
+    assert weaker["current_ratio"].needs_review is False
+
+
+@pytest.mark.parametrize(
+    ("assets", "shown", "needs_review"),
+    [("1,200", "1.20", False), ("1,199", "1.20", True), ("1,201", "1.20", False)],
+)
+def test_limit_uses_the_exact_value_and_not_the_rounded_one(assets, shown, needs_review):
+    text = f"AED\nTotal current assets {assets}\nTotal current liabilities 1,000"
+    ratio = run(text).ratios["current_ratio"]
+    assert (str(ratio.value), ratio.needs_review) == (shown, needs_review)
+
+
+@pytest.mark.parametrize(("late", "needs_review"), [("100", False), ("101", True)])
+def test_overdue_share_exactly_at_the_limit_is_allowed(late, needs_review):
+    text = f"AED\nMore than 60 days past due {late}\nTrade receivables 1,000"
+    assert run(text).ratios["overdue_share"].needs_review is needs_review
+
+
+def test_ratio_without_a_value_is_not_reported_as_within_the_limit():
+    ratio = run("AED\nTotal current assets 500").ratios["current_ratio"]
+    assert ratio.limit == "At least 1.20 times"
+    assert ratio.needs_review is None
+
+
 def test_analysis_endpoint():
     case_id = new_case()
     document_id = upload(case_id, SAMPLE).json()["id"]
