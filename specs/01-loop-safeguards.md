@@ -128,7 +128,7 @@ The product evals check the API, so they do not fit here. These cases are tests 
 | Edge cases | Same command 3 times, an edit, then 3 times again | Never blocked |
 | Edge cases | Same command 4 times, by two agents, 2 each | Never blocked |
 | Edge cases | Same command 4 times with a different description each time | The 4th is blocked |
-| End to end | A real subagent is asked to run `echo same` five times | The 4th call is blocked, and the agent reports the reason |
+| End to end | A real subagent is asked to run `echo same` five times | The 4th call is blocked, and the agent reports the reason. *(Nilesh postponed the second half on 2026-12-21, see Result.)* |
 
 ## Tasks
 
@@ -140,8 +140,26 @@ The product evals check the API, so they do not fit here. These cases are tests 
 
 ## Result
 
-- **End to end:** run with the real Claude Code, the real hook and a `worker` agent. A small local program played the AI model, because the command line was signed out. Calls 1 to 3 ran, calls 4 and 5 were blocked, and the agent received the reason. **Still open:** the second half, "the agent reports the reason", because the scripted model only answered "finished".
+- **End to end:** run with the real Claude Code, the real hook and a `worker` agent. A small local program played the AI model, because the command line was signed out. Calls 1 to 3 ran, calls 4 and 5 were blocked, and the agent received the reason. **Postponed by Nilesh on 2026-12-21:** the second half, "the agent reports the reason", because the scripted model only answered "finished". To test it, start Claude Code in this folder, sign in, and ask a `worker` to run `echo same` five times.
 - **Evals:** all correctness and edge cases passed, 63 tests in total.
+- **Tests to add with the next feature:** a problem that two checks have open at the same time does not count as returned, and a successful `Bash` call does not reset the counts. The code is right in both cases.
 - **Known gaps:** see `docs/workflow.md`, "When agents get stuck". The round log has no file lock, so results are logged one at a time.
 
-The round log is added after the GitHub review.
+The round log. `e2e-1` is the postponed test:
+
+| Round | Step | Details | Answer |
+|---|---|---|---|
+| 1 | verifier | Open: p1-tracker, p2-docs, p3-lock, p4-table, p5-fallback, p6-test; Fixed: none; New: p1-tracker, p2-docs, p3-lock, p4-table, p5-fallback, p6-test; Returned: none | CONTINUE (3 rounds left) |
+| - | verifier | Open: none; Fixed: p1-tracker, p2-docs, p3-lock, p4-table, p5-fallback, p6-test; New: none; Returned: none | CONTINUE (verifier is clean) |
+| 2 | judge | Open: e2e-1, tracker-1, w1-resume-test, w2-lock-test; Fixed: none; New: e2e-1, tracker-1, w1-resume-test, w2-lock-test; Returned: none | CONTINUE (3 rounds left) |
+| 3 | judge | Open: e2e-1; Fixed: tracker-1, w1-resume-test, w2-lock-test; New: none; Returned: none | CONTINUE (3 rounds left) |
+| 4 | review | Open: shared-comparison, limits-reset, table-too-late; Fixed: none; New: shared-comparison, limits-reset, table-too-late; Returned: none | CONTINUE (3 rounds left) |
+| 5 | verifier | Open: spec-row-119; Fixed: none; New: spec-row-119; Returned: none | CONTINUE (3 rounds left) |
+| 6 | review | Open: shared-review-log, done-unseen; Fixed: shared-comparison, limits-reset, table-too-late; New: shared-review-log, done-unseen; Returned: none | CONTINUE (3 rounds left) |
+| 7 | review | Open: done-without-checks; Fixed: shared-review-log, done-unseen; New: done-without-checks; Returned: none | CONTINUE (3 rounds left) |
+| 8 | verifier | Open: verifier-clean-untested, e2e-1; Fixed: spec-row-119; New: verifier-clean-untested; Returned: none | CONTINUE (2 rounds left) |
+| 9 | verifier | Open: e2e-1; Fixed: verifier-clean-untested; New: none; Returned: none | STOP: NO_PROGRESS |
+| - | resume | Nilesh postponed the live-model test (e2e-1) and approved the merge | CONTINUE (4 rounds left) |
+| - | verifier | Open: none; Fixed: e2e-1; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: e2e-1; New: none; Returned: none | CONTINUE (judge is clean) |
+| - | review | Open: none; Fixed: done-without-checks; New: none; Returned: none | STOP: DONE |
