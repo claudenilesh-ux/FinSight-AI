@@ -30,7 +30,7 @@ from database.connection import engine
 from database.tables import DocumentRow, PageRow
 from jobs.queue import PROCESS_DOCUMENT, job_id_for
 from jobs.settings import JobSettings, read_job_settings
-from pdf.parallel import PoolNotReady, new_pool, read_pages, stop_pool
+from pdf.parallel import WARM_UP_SECONDS, PoolNotReady, new_pool, read_pages, stop_pool
 
 logger = logging.getLogger("jobs")
 
@@ -42,8 +42,13 @@ DATABASE_RETRY_SECONDS = 10
 READ_RETRY_SECONDS = 2
 # The sweep re-queues a "queued" document that has waited longer than this.
 QUEUED_TOO_LONG_SECONDS = 30
-# arq's lock on a running job lasts JOB_TIMEOUT_SECONDS + 15 seconds (worker.py).
-LOCK_EXTRA_SECONDS = 15
+# How many jobs one worker runs at once (worker.py, max_jobs).
+JOBS_AT_ONCE = 4
+# The most time the database steps of one job may take together: loading the row,
+# counting the try, and saving the pages or the failure.
+DATABASE_WORK_SECONDS = 30
+# arq keeps its lock on a running job 10 seconds longer than its own timeout.
+ARQ_LOCK_EXTRA_SECONDS = 10
 
 # What the job returns.
 READY = "ready"
@@ -173,6 +178,10 @@ class SharedPool:
         self.generation = 0
         # Only one job replaces the pool at a time; readers wait meanwhile.
         self.lock = asyncio.Lock()
+        # Only one job reads in the pool at a time: each read already uses every
+        # process. A job waits for its turn before its own timeout starts, so the
+        # timeout measures only its own reading, never the time spent in the queue.
+        self.reading_turn = asyncio.Semaphore(1)
 
 
 # Stop a pool that was started for a job that was stopped before it could use it.
@@ -350,23 +359,73 @@ async def prepare(document_id: UUID, report: JobReport) -> tuple[DocumentToRead 
     return document, None
 
 
-# Steps 4 and 5, with the failure rules of R7.
-async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport) -> str:
+# The most time a job waits for its reading turn: as long as every other job
+# of the worker may read (3 x JOB_TIMEOUT_SECONDS).
+def most_turn_wait_seconds(job_timeout_seconds: float) -> float:
+    other_jobs = JOBS_AT_ONCE - 1
+    return other_jobs * job_timeout_seconds
+
+
+# Wait for this job's turn to read in the shared pool.
+# Returns False when the turn did not come in time.
+async def wait_for_reading_turn(ctx: dict, shared: SharedPool) -> bool:
+    settings = job_settings(ctx)
+    try:
+        async with asyncio.timeout(most_turn_wait_seconds(settings.job_timeout_seconds)):
+            await shared.reading_turn.acquire()
+    except TimeoutError:
+        return False
+    return True
+
+
+# Step 4 with the failure rules of R7.
+# Returns the page texts, or a final result ("failed" or "gone"). Raises Retry to run again.
+async def read_document(
+    ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
+) -> tuple[list[str] | None, str | None]:
     try:
         pool, generation_seen = await current_pool(ctx)
     except PoolNotReady as error:
         # No pool could be started. Not this file's fault: give the try back.
         logger.warning("No page-reading pool for document %s: %s", document_id, error)
-        return await retry_without_counting(document_id)
+        return None, await retry_without_counting(document_id)
     try:
         page_texts = await read_with_timeout(ctx, document.content, pool)
     except ValueError as error:
         # The file itself cannot be read. Trying again would not help.
-        return await fail(document_id, str(error))
+        return None, await fail(document_id, str(error))
     except Exception as error:
         # Timeouts, a broken pool and anything unexpected. CancelledError is not an
         # Exception, so a stopped worker still lets arq run the job again.
-        return await after_failed_read(ctx, document_id, report.tries, generation_seen, error)
+        return None, await after_failed_read(ctx, document_id, report.tries, generation_seen, error)
+    return page_texts, None
+
+
+# Step 4 in this job's turn. The turn also covers a pool replacement after a failed
+# read, so the next job never sends its pages to a pool that is about to be stopped.
+async def read_in_turn(
+    ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
+) -> tuple[list[str] | None, str | None]:
+    shared = ctx.get("shared_pool")
+    if shared is None:
+        # No shared pool (tests that read in a thread): nothing to take turns on.
+        return await read_document(ctx, document_id, document, report)
+
+    has_turn = await wait_for_reading_turn(ctx, shared)
+    if not has_turn:
+        # Other files kept the pool busy. Not this file's fault: give the try back.
+        return None, await retry_without_counting(document_id)
+    try:
+        return await read_document(ctx, document_id, document, report)
+    finally:
+        shared.reading_turn.release()
+
+
+# Steps 4 and 5. The save (step 5) runs after the turn, so other jobs can read meanwhile.
+async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport) -> str:
+    page_texts, final_result = await read_in_turn(ctx, document_id, document, report)
+    if final_result is not None:
+        return final_result
 
     report.pages = len(page_texts)
     try:
@@ -402,13 +461,33 @@ async def process_document(ctx: dict, document_id: str) -> str:
         )
 
 
+# ---------- Time limits for arq and the sweep (R8, R9) ----------
+
+
+# arq's own timeout for one job. Only a backstop: it must never fire before the job
+# has finished by its own rules, because arq then fails the job without a retry.
+# One job may: wait for its reading turn (at most 3 x JOB_TIMEOUT_SECONDS), read
+# (at most JOB_TIMEOUT_SECONDS), start a new pool after a failed read (at most
+# WARM_UP_SECONDS) and do its database steps (at most DATABASE_WORK_SECONDS).
+def arq_job_timeout(job_timeout_seconds: float) -> float:
+    turn_wait = most_turn_wait_seconds(job_timeout_seconds)
+    own_read = job_timeout_seconds
+    return turn_wait + own_read + WARM_UP_SECONDS + DATABASE_WORK_SECONDS
+
+
+# How long arq's lock on a running job lasts. While it lasts, no other worker takes the job.
+def arq_lock_seconds(job_timeout_seconds: float) -> float:
+    return arq_job_timeout(job_timeout_seconds) + ARQ_LOCK_EXTRA_SECONDS
+
+
 # ---------- The sweep ----------
 
 
 # The ids of documents whose job was probably lost.
 def find_lost_documents(job_timeout_seconds: float) -> list[UUID]:
     queued_cutoff = func.now() - timedelta(seconds=QUEUED_TOO_LONG_SECONDS)
-    stuck_seconds = 2 * (job_timeout_seconds + LOCK_EXTRA_SECONDS)
+    # Twice arq's lock: by then a job that still ran would have ended long ago.
+    stuck_seconds = 2 * arq_lock_seconds(job_timeout_seconds)
     processing_cutoff = func.now() - timedelta(seconds=stuck_seconds)
 
     waiting_too_long = and_(DocumentRow.status == "queued", DocumentRow.uploaded_at < queued_cutoff)

@@ -23,7 +23,7 @@ import jobs.queue as queue_module
 import worker
 from database.connection import engine
 from database.tables import CaseRow, DocumentRow
-from jobs.documents import SharedPool, process_document, sweep_documents
+from jobs.documents import SharedPool, arq_lock_seconds, process_document, sweep_documents
 from jobs.queue import (
     api_redis_settings,
     FakeQueue,
@@ -202,8 +202,9 @@ def test_worker_settings():
     assert settings.max_tries == 5
     assert settings.keep_result == 0
     assert settings.retry_jobs is True
-    # conftest.py sets JOB_TIMEOUT_SECONDS=120.
-    assert settings.job_timeout == 125
+    # conftest.py sets JOB_TIMEOUT_SECONDS=120. The backstop covers the wait for a
+    # reading turn (3 x 120), the read (120), a new pool (30) and the database steps (30).
+    assert settings.job_timeout == 540
     assert settings.on_startup is worker.startup
     assert settings.on_shutdown is worker.shutdown
     # The worker uses the Redis database from REDIS_URL, with arq's own retry defaults.
@@ -218,13 +219,14 @@ def test_the_sweep_runs_every_minute():
     assert sweep.minute is None
 
 
-def test_arqs_lock_on_a_running_job_lasts_the_timeout_plus_15_seconds():
+def test_arqs_lock_on_a_running_job_covers_the_whole_job():
     # arq builds its worker inside a running event loop.
     async def build_worker():
         return create_worker(worker.WorkerSettings, handle_signals=False)
 
     arq_worker = asyncio.run(build_worker())
-    assert arq_worker.in_progress_timeout_s == 120 + 15
+    assert arq_worker.in_progress_timeout_s == 540 + 10
+    assert arq_lock_seconds(120) == 550
 
 
 # ---------- Startup and logging (R9, R13, R17) ----------

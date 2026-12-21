@@ -253,7 +253,7 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 |---|---|---|
 | Dubai Star as three separate files, read by a real worker: same 6 ratios, `documents_processing` 0 | Verified | Correctness eval 4 of 4 |
 | Upload answers 202 at once with `status: "queued"`; quick checks (size, PDF, password, damage, page count, duplicate) stay in the request | Verified | API tests; evals |
-| Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 464 API tests; job tests in both delete orders |
+| Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 468 API tests; job tests in both delete orders |
 | Pages read in a process pool (spawn, 4 processes, parent watch) | Verified | Benchmark, 50 pages: 2.5x to 4.3x faster in the pool across 6 runs (latest 0.79 s one by one, 0.18 s in the pool) |
 | No lost job: worker stopped, killed (SIGKILL) or stopped (SIGTERM) mid-job, and Redis down at upload | Verified | Jobs eval suite 7 of 7, with a real worker and real signals; no pool process left after SIGKILL |
 | Sweep at start and every minute re-queues waiting documents | Verified | Job tests just under and over each limit; eval with Redis down at upload |
@@ -331,6 +331,8 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 - A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
 - A read stuck inside the PDF library can only be ended by replacing the whole process pool, which also restarts other jobs' reads (they get their try back).
 - If no page-reading pool can be started at all, each waiting job tries to start one in turn (up to 30 s each); such tries are not counted, so they are limited only by arq's 5 runs and then the sweep.
+- Only one job reads in the page-reading pool at a time. Under heavy load a job that waits too long for its turn retries without counting a try; after arq's 5 runs it waits for the sweep (up to about 18 minutes). Small files are no longer read side by side.
+- arq's 540-second limit for a job assumes database steps take under 30 seconds; database calls in the worker have no statement timeout yet.
 - The job queue has no screen of its own: no list of jobs and no way to cancel one.
 - The README run steps need three terminals: API, worker and web app.
 - The number check ignores signs and percent signs, and does not see numbers written as words ("two times").

@@ -13,7 +13,7 @@ from concurrent.futures import ProcessPoolExecutor
 from arq import cron
 from arq.connections import RedisSettings
 
-from jobs.documents import SharedPool, process_document, sweep_documents
+from jobs.documents import JOBS_AT_ONCE, SharedPool, arq_job_timeout, process_document, sweep_documents
 from jobs.settings import SettingsError, read_job_settings
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
@@ -88,13 +88,15 @@ class WorkerSettings:
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(SETTINGS.redis_url)
     # Four files at a time, the same as the number of reading processes.
-    max_jobs = 4
+    # They take turns to read in the pool (jobs/documents.py, SharedPool).
+    max_jobs = JOBS_AT_ONCE
     # Above our own limit of 3 tries, so our job decides when a file has failed.
     max_tries = 5
     # Results are in the database, so Redis keeps none.
     keep_result = 0
     # A job stopped by Ctrl+C or SIGTERM is run again.
     retry_jobs = True
-    # Only a backstop: the job has its own timeout. arq's lock on a running job
-    # therefore lasts JOB_TIMEOUT_SECONDS + 15 seconds.
-    job_timeout = SETTINGS.job_timeout_seconds + 5
+    # Only a backstop: the job has its own timeout. It covers everything one job may
+    # do: 4 x JOB_TIMEOUT_SECONDS + 30 + 30 seconds (jobs/documents.py, arq_job_timeout).
+    # arq's lock on a running job lasts 10 seconds longer.
+    job_timeout = arq_job_timeout(SETTINGS.job_timeout_seconds)

@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from calculations.loan import loan_payments
 from calculations.ratios import analyse
@@ -73,26 +73,43 @@ def get_case(case_id: UUID, session: DbSession) -> CaseRow:
 UNFINISHED = ("queued", "processing")
 
 
-# Count the unfinished documents of one case, so the screen can say they are missing.
-def count_documents_processing(session: DbSession, case_id: UUID) -> int:
+# The documents of one case (id, filename and status), oldest upload first.
+# The analysis reads this list once and decides everything from it. Reading the
+# statuses twice could miss a document that turns "ready" in between (review R-7).
+def list_case_documents(session: DbSession, case_id: UUID) -> list:
     query = (
-        select(func.count())
-        .select_from(DocumentRow)
+        select(DocumentRow.id, DocumentRow.filename, DocumentRow.status)
         .where(DocumentRow.case_id == case_id)
-        .where(DocumentRow.status.in_(UNFINISHED))
+        .order_by(DocumentRow.uploaded_at, DocumentRow.id)
     )
-    return session.scalar(query)
+    return list(session.execute(query))
 
 
-# Count the failed documents of one case, so the screen can say they are left out.
-def count_documents_failed(session: DbSession, case_id: UUID) -> int:
+# The pages of the given documents, grouped by document id.
+# Each document's pages are in page order.
+def load_pages(session: DbSession, documents: list) -> dict:
+    pages_by_document = {}
+    filenames = {}
+    for document in documents:
+        pages_by_document[document.id] = []
+        filenames[document.id] = document.filename
+    if len(pages_by_document) == 0:
+        return pages_by_document
+
     query = (
-        select(func.count())
-        .select_from(DocumentRow)
-        .where(DocumentRow.case_id == case_id)
-        .where(DocumentRow.status == "failed")
+        select(PageRow.document_id, PageRow.page_number, PageRow.text)
+        .where(PageRow.document_id.in_(list(pages_by_document)))
+        .order_by(PageRow.document_id, PageRow.page_number)
     )
-    return session.scalar(query)
+    for row in session.execute(query):
+        page = PageText(
+            document_id=row.document_id,
+            filename=filenames[row.document_id],
+            page_number=row.page_number,
+            text=row.text,
+        )
+        pages_by_document[row.document_id].append(page)
+    return pages_by_document
 
 
 # Return the figures and ratios for one case.
@@ -107,35 +124,33 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
         case.requested_amount, case.currency, case.loan_months, case.interest_rate
     )
 
-    # Step 3: get every page of every ready PDF in this case, oldest upload first.
-    # join() connects each page with the document it belongs to.
-    # Documents that are still being read, or that failed, are left out.
-    query = (
-        select(DocumentRow.id, DocumentRow.filename, PageRow.page_number, PageRow.text)
-        .join(PageRow, PageRow.document_id == DocumentRow.id)
-        .where(DocumentRow.case_id == case_id)
-        .where(DocumentRow.status == "ready")
-        .order_by(DocumentRow.uploaded_at, DocumentRow.id, PageRow.page_number)
-    )
-    # Group the pages by document, so each document can be checked on its own.
-    pages_by_document = {}
+    # Step 3: read the case's documents once, and sort them by status.
+    # Documents that are still being read, or that failed, are left out but counted,
+    # so an analyst always knows a file is missing.
+    ready_documents = []
+    documents_processing = 0
+    documents_failed = 0
+    for document in list_case_documents(session, case_id):
+        if document.status == "ready":
+            ready_documents.append(document)
+        elif document.status in UNFINISHED:
+            documents_processing += 1
+        elif document.status == "failed":
+            documents_failed += 1
+
+    # Get the pages of the ready documents only. A dict keeps the upload order.
+    pages_by_document = load_pages(session, ready_documents)
     filenames = {}
-    for row in session.execute(query):
-        page = PageText(
-            document_id=row.id,
-            filename=row.filename,
-            page_number=row.page_number,
-            text=row.text,
-        )
-        if row.id not in pages_by_document:
-            pages_by_document[row.id] = []
-            filenames[row.id] = row.filename
-        pages_by_document[row.id].append(page)
+    for document in ready_documents:
+        filenames[document.id] = document.filename
 
     # Step 4: check each document. Only financial documents of this company are used.
     checks = []
     usable_pages = []
     for document_id, document_pages in pages_by_document.items():
+        # A document with no saved pages has nothing to check (as before R-7).
+        if len(document_pages) == 0:
+            continue
         page_texts = []
         for page in document_pages:
             page_texts.append(page.text)
@@ -151,7 +166,7 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
     analysis = analyse(usable_pages, new_loan, checks)
 
     # Step 6: say how many documents are not included, and why:
-    # still being read, or failed (an analyst must know a file was left out).
-    analysis.documents_processing = count_documents_processing(session, case_id)
-    analysis.documents_failed = count_documents_failed(session, case_id)
+    # still being read, or failed. These counts come from the same list as step 3.
+    analysis.documents_processing = documents_processing
+    analysis.documents_failed = documents_failed
     return analysis

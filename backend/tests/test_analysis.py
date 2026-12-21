@@ -517,3 +517,45 @@ def test_two_cases_each_count_only_their_own_failed_documents(process_now):
 
     assert analysis_of(first)["documents_failed"] == 2
     assert analysis_of(second)["documents_failed"] == 1
+
+
+# ---- One reading of the document statuses (GitHub review R-7) ----
+
+
+# A document can turn "ready" while the analysis runs. The analysis must still account
+# for it: either its figures are used, or it is counted as processing. Never neither.
+# To make this happen every time, the test changes the status in another session
+# just as the first document is checked, after the analysis has read the documents.
+def test_a_document_that_turns_ready_during_the_analysis_is_not_lost(
+    process_now, monkeypatch
+):
+    import routes.cases
+
+    case_id = new_case()
+    balance_sheet, profit_and_loss, _ = SEPARATE_FILES
+    ready = upload_ready(process_now, case_id, balance_sheet.read_bytes(), "ready.pdf")
+    late = upload_ready(process_now, case_id, profit_and_loss.read_bytes(), "late.pdf")
+    set_status(late["id"], "processing")
+
+    real_check_document = routes.cases.check_document
+    calls = []
+
+    def check_and_finish_the_other_document(*args, **kwargs):
+        # The first time a document is checked, the other one becomes ready.
+        if len(calls) == 0:
+            set_status(late["id"], "ready")
+        calls.append(args[0])
+        return real_check_document(*args, **kwargs)
+
+    monkeypatch.setattr(routes.cases, "check_document", check_and_finish_the_other_document)
+    result = analysis_of(case_id)
+
+    # The status change really happened during the analysis.
+    assert len(calls) >= 1
+    # The analysis saw the late document as still processing, and said so.
+    assert checked_ids(result) == [ready["id"]]
+    assert result["documents_processing"] == 1
+    assert result["documents_failed"] == 0
+    # Every document is either checked or counted.
+    counted = len(checked_ids(result)) + result["documents_processing"] + result["documents_failed"]
+    assert counted == 2

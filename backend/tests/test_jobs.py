@@ -351,31 +351,110 @@ def test_one_jobs_timeout_does_not_fail_another_job(shared_pool):
     slow_id = new_document(case_id, make_pdf(20), "slow.pdf")
     good_id = new_document(case_id, make_pdf(20), "good.pdf")
 
-    # The good file is still being read in the pool when the slow job times out.
-    async def read_while_the_pool_is_replaced(content, pool):
+    # The good file keeps the pool busy for 3 seconds, then is read.
+    async def read_after_a_busy_pool(content, pool):
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(pool, time.sleep, 3)
         return await read_pages(content, pool)
 
     slow_ctx = {"settings": settings(timeout=1), "shared_pool": shared_pool, "reader": read_slowly}
-    good_ctx = {"settings": settings(), "shared_pool": shared_pool, "reader": read_while_the_pool_is_replaced}
+    good_ctx = {"settings": settings(timeout=5), "shared_pool": shared_pool, "reader": read_after_a_busy_pool}
 
     async def run_both():
-        slow = process_document(slow_ctx, str(slow_id))
+        slow = asyncio.create_task(process_document(slow_ctx, str(slow_id)))
+        # Start the good job once the slow one has its turn to read (at most 5 seconds).
+        for _ in range(500):
+            if shared_pool.reading_turn.locked():
+                break
+            await asyncio.sleep(0.01)
+        assert shared_pool.reading_turn.locked()
         good = process_document(good_ctx, str(good_id))
         return await asyncio.gather(slow, good, return_exceptions=True)
 
+    # The jobs read one at a time. The slow job times out on its own clock and
+    # replaces the pool; the good job waits for its turn and reads in the new pool.
     slow_result, good_result = asyncio.run(run_both())
     assert isinstance(slow_result, Retry)
-    assert isinstance(good_result, Retry)
-    # Rebuilt once, and the good file got its try back.
+    assert good_result == "ready"
     assert shared_pool.generation == 1
     assert get_document(slow_id).tries == 1
-    assert get_document(good_id).tries == 0
-
-    # The next run of the good file is read in the new pool.
-    assert run_job(pool_ctx(shared_pool), good_id) == "ready"
     assert get_document(good_id).tries == 1
+    assert get_document(good_id).page_count == 20
+
+
+# Four jobs start together. Each read keeps every pool process busy for 60% of the
+# timeout. The jobs take turns, and each job's timeout starts only with its turn,
+# so none times out, none counts a second try and the pool is never replaced
+# (GitHub review R-8). Without the turns, the waiting reads timed out.
+def test_jobs_waiting_for_the_pool_do_not_time_out(shared_pool, monkeypatch):
+    pools_started = []
+
+    def counted_new_pool():
+        pools_started.append(1)
+        return new_pool()
+
+    monkeypatch.setattr(jobs.documents, "new_pool", counted_new_pool)
+    timeout = 2
+    process_count = len(pool_processes(shared_pool.pool))
+
+    async def read_with_every_process(content, pool):
+        loop = asyncio.get_running_loop()
+        busy = []
+        for _ in range(process_count):
+            busy.append(loop.run_in_executor(pool, time.sleep, 0.6 * timeout))
+        await asyncio.gather(*busy)
+        return await read_pages(content, pool)
+
+    case_id = new_case()
+    document_ids = []
+    for number in range(4):
+        document_ids.append(new_document(case_id, make_pdf(2), f"file-{number}.pdf"))
+
+    async def run_all():
+        runs = []
+        for document_id in document_ids:
+            ctx = {"settings": settings(timeout), "shared_pool": shared_pool, "reader": read_with_every_process}
+            runs.append(process_document(ctx, str(document_id)))
+        return await asyncio.gather(*runs, return_exceptions=True)
+
+    results = asyncio.run(run_all())
+    assert results == ["ready", "ready", "ready", "ready"]
+    for document_id in document_ids:
+        document = get_document(document_id)
+        assert document.tries == 1
+        assert document.page_count == 2
+    assert pools_started == []
+    assert shared_pool.generation == 0
+
+
+# A job whose turn does not come within 3 x JOB_TIMEOUT_SECONDS (other files keep
+# the pool busy) gives its try back and runs again later. It never reads meanwhile.
+def test_a_job_that_waits_too_long_for_its_turn_gives_its_try_back(shared_pool):
+    case_id = new_case()
+    document_id = new_document(case_id, make_pdf(2))
+    read_calls = []
+
+    async def reader_that_must_not_run(content, pool):
+        read_calls.append(1)
+        return []
+
+    # The turn wait is 3 x 0.2 = 0.6 seconds.
+    ctx = {"settings": settings(timeout=0.2), "shared_pool": shared_pool, "reader": reader_that_must_not_run}
+
+    async def run_while_another_job_reads():
+        # Another job holds the turn for longer than this job's timeout.
+        await shared_pool.reading_turn.acquire()
+        try:
+            await process_document(ctx, str(document_id))
+        finally:
+            shared_pool.reading_turn.release()
+
+    with pytest.raises(Retry):
+        asyncio.run(run_while_another_job_reads())
+    assert read_calls == []
+    document = get_document(document_id)
+    assert document.tries == 0
+    assert document.status == "processing"
 
 
 # Job A reads the pool, then job B replaces it, then A sends its pages to the old,
@@ -467,7 +546,7 @@ def test_a_real_stop_during_a_pool_read_still_reaches_arq(shared_pool):
     assert get_document(document_id).tries == 1
 
 
-def test_four_jobs_that_time_out_together_rebuild_the_pool_once(shared_pool, monkeypatch):
+def test_four_replacements_of_the_same_pool_rebuild_it_once(shared_pool, monkeypatch):
     pools_started = []
 
     def counted_new_pool():
@@ -475,23 +554,42 @@ def test_four_jobs_that_time_out_together_rebuild_the_pool_once(shared_pool, mon
         return new_pool()
 
     monkeypatch.setattr(jobs.documents, "new_pool", counted_new_pool)
+
+    # Four jobs that all saw generation 0 fail together and each ask for a new pool.
+    async def replace_four_times():
+        replacements = []
+        for _ in range(4):
+            replacements.append(jobs.documents.replace_pool({"shared_pool": shared_pool}, 0))
+        return await asyncio.gather(*replacements)
+
+    results = asyncio.run(replace_four_times())
+    assert sorted(results) == [False, False, False, True]
+    assert len(pools_started) == 1
+    assert shared_pool.generation == 1
+
+
+# Two slow files time out one after another, each on its own clock. Each try counts,
+# and each timeout replaces the pool once (its own read may still run in it).
+def test_slow_files_each_time_out_on_their_own_clock(shared_pool):
     case_id = new_case()
     document_ids = []
-    for number in range(4):
+    for number in range(2):
         document_ids.append(new_document(case_id, make_pdf(2), f"slow-{number}.pdf"))
 
     async def run_all():
         runs = []
         for document_id in document_ids:
-            ctx = {"settings": settings(timeout=0.5), "shared_pool": shared_pool, "reader": read_slowly}
+            # A 2-second read limit; the second job waits up to 3 x 2 seconds for its turn.
+            ctx = {"settings": settings(timeout=2), "shared_pool": shared_pool, "reader": read_slowly}
             runs.append(process_document(ctx, str(document_id)))
         return await asyncio.gather(*runs, return_exceptions=True)
 
     results = asyncio.run(run_all())
     for result in results:
         assert isinstance(result, Retry)
-    assert len(pools_started) == 1
-    assert shared_pool.generation == 1
+    for document_id in document_ids:
+        assert get_document(document_id).tries == 1
+    assert shared_pool.generation == 2
 
 
 # The job is stopped (arq's own timeout, or SIGTERM) while it starts the new pool.
@@ -772,11 +870,11 @@ def test_the_sweep_requeues_queued_documents_older_than_30_seconds():
 
 def test_the_sweep_requeues_stuck_processing_documents():
     case_id = new_case()
-    # 2 x (120 + 15) = 270 seconds.
+    # Twice arq's lock: 2 x (4 x 120 + 30 + 30 + 10) = 1100 seconds.
     young = new_document(case_id, filename="young.pdf")
     stuck = new_document(case_id, filename="stuck.pdf")
-    make_old(young, "status_changed_at", 269, "processing")
-    make_old(stuck, "status_changed_at", 271, "processing")
+    make_old(young, "status_changed_at", 1099, "processing")
+    make_old(stuck, "status_changed_at", 1101, "processing")
     # Uploaded long ago, but only status_changed_at counts for "processing".
     make_old(young, "uploaded_at", 3600, "processing")
 
@@ -788,10 +886,10 @@ def test_the_sweep_requeues_stuck_processing_documents():
 def test_the_threshold_follows_the_job_timeout():
     case_id = new_case()
     document_id = new_document(case_id)
-    # JOB_TIMEOUT_SECONDS=10: 2 x (10 + 15) = 50 seconds.
-    make_old(document_id, "status_changed_at", 49, "processing")
+    # JOB_TIMEOUT_SECONDS=10: 2 x (4 x 10 + 30 + 30 + 10) = 220 seconds.
+    make_old(document_id, "status_changed_at", 219, "processing")
     assert run_sweep(FakeRedis(), timeout=10) == 0
-    make_old(document_id, "status_changed_at", 51, "processing")
+    make_old(document_id, "status_changed_at", 221, "processing")
     assert run_sweep(FakeRedis(), timeout=10) == 1
 
 
@@ -814,7 +912,7 @@ def test_the_sweep_picks_up_a_document_arq_gave_up_on():
     # stays "queued" or "processing", and the sweep gives it a new job.
     case_id = new_case()
     document_id = new_document(case_id)
-    make_old(document_id, "status_changed_at", 600, "processing")
+    make_old(document_id, "status_changed_at", 1200, "processing")
     run_sql("UPDATE case_documents SET tries = 2 WHERE id = :id", {"id": document_id})
 
     redis = FakeRedis()
