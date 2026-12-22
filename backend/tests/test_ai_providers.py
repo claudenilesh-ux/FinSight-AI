@@ -3,20 +3,29 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import httpx2
 import pytest
 
+from ai.mock_embedding import mock_vector
 from ai.prompts import build_prompt, load_prompt
 from ai.providers import (
+    NOMIC_DOCUMENT_PREFIX,
+    NOMIC_QUERY_PREFIX,
+    MockEmbedder,
     MockProvider,
+    OllamaEmbedder,
     OllamaProvider,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
+    get_embedder,
     get_provider,
 )
 from ai.settings import SettingsError, read_settings
@@ -250,3 +259,257 @@ def test_ollama_answer_we_cannot_read_is_unavailable():
 
     with pytest.raises(ProviderUnavailable, match="could not read"):
         ollama_with(answer).complete(PROMPT, SCHEMA, timeout=30)
+
+
+# ---------- Embedding providers (spec 05, R7, R8) ----------
+
+
+def test_prefixes_are_the_ones_nomic_needs():
+    assert NOMIC_DOCUMENT_PREFIX == "search_document: "
+    assert NOMIC_QUERY_PREFIX == "search_query: "
+
+
+def test_mock_embedder_is_the_default(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "mock")
+    embedder = get_embedder()
+    assert isinstance(embedder, MockEmbedder)
+    assert embedder.name == "mock"
+    assert embedder.model == "mock-hash-v1"
+
+
+def test_ollama_embedder_is_chosen_by_setting(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_URL", "http://ollama.test")
+    monkeypatch.setenv("OLLAMA_EMBED_MODEL", "nomic-embed-text:v1.5")
+    embedder = get_embedder()
+    assert isinstance(embedder, OllamaEmbedder)
+    assert embedder.name == "ollama"
+    assert embedder.model == "nomic-embed-text:v1.5"
+    assert embedder.url == "http://ollama.test"
+
+
+@pytest.mark.parametrize("purpose", ["document", "query"])
+def test_mock_embedder_gives_mock_vectors_with_no_prefix(purpose):
+    texts = ["Gulf Crescent Bank", "Revenue was AED 4,000,000 in 2025."]
+    answer = MockEmbedder().embed(texts, purpose, timeout=30)
+    assert answer.vectors == [mock_vector(texts[0]), mock_vector(texts[1])]
+    assert answer.tokens_in == 3 + 6
+    assert answer.model == "mock-hash-v1"
+    assert MockEmbedder().input_prefix(purpose) == ""
+
+
+def embed_answer(count: int = 1) -> dict:
+    vectors = []
+    for number in range(count):
+        vectors.append(mock_vector(f"text {number}"))
+    return {"model": "nomic-embed-text", "embeddings": vectors, "prompt_eval_count": 11}
+
+
+def embedder_with(handler, model: str = "nomic-embed-text") -> OllamaEmbedder:
+    transport = httpx2.MockTransport(handler)
+    return OllamaEmbedder("http://ollama.test/", model, transport=transport)
+
+
+def body_sent(purpose: str, model: str) -> dict:
+    requests = []
+
+    def answer(request):
+        requests.append(request)
+        return httpx2.Response(200, json=embed_answer(2))
+
+    embedder_with(answer, model).embed(["First text", "Second text"], purpose, timeout=30)
+    assert len(requests) == 1
+    assert requests[0].method == "POST"
+    assert str(requests[0].url) == "http://ollama.test/api/embed"
+    return json.loads(requests[0].content)
+
+
+def test_ollama_embed_request_for_documents():
+    sent = body_sent("document", "nomic-embed-text")
+    assert sent == {
+        "model": "nomic-embed-text",
+        "input": ["search_document: First text", "search_document: Second text"],
+        "truncate": True,
+    }
+
+
+def test_ollama_embed_request_for_a_query():
+    sent = body_sent("query", "nomic-embed-text:latest")
+    assert sent["input"] == ["search_query: First text", "search_query: Second text"]
+    assert sent["model"] == "nomic-embed-text:latest"
+
+
+@pytest.mark.parametrize("purpose", ["document", "query"])
+def test_other_model_gets_no_prefix(purpose):
+    sent = body_sent(purpose, "mxbai-embed-large")
+    assert sent["input"] == ["First text", "Second text"]
+
+
+@pytest.mark.parametrize(
+    "model, purpose, prefix",
+    [
+        ("nomic-embed-text", "document", "search_document: "),
+        ("nomic-embed-text", "query", "search_query: "),
+        ("nomic-embed-text:v1.5", "query", "search_query: "),
+        ("mxbai-embed-large", "document", ""),
+        ("mxbai-embed-large", "query", ""),
+    ],
+)
+def test_input_prefix_names_the_prefix_used(model, purpose, prefix):
+    assert OllamaEmbedder("http://ollama.test", model).input_prefix(purpose) == prefix
+
+
+def test_ollama_embed_answer_is_read():
+    def answer(request):
+        return httpx2.Response(200, json=embed_answer(2))
+
+    result = embedder_with(answer).embed(["a b", "c"], "document", timeout=30)
+    assert result.vectors == embed_answer(2)["embeddings"]
+    assert result.tokens_in == 11
+    assert result.model == "nomic-embed-text"
+
+
+def test_ollama_embed_without_token_count_counts_zero():
+    def answer(request):
+        return httpx2.Response(200, json={"embeddings": [[0.5] * 768]})
+
+    assert embedder_with(answer).embed(["a"], "document", timeout=30).tokens_in == 0
+
+
+def test_ollama_embed_model_not_downloaded_is_refused():
+    def answer(request):
+        return httpx2.Response(404, json={"error": "model 'nomic-embed-text' not found"})
+
+    with pytest.raises(ProviderRefused, match="404"):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+def test_ollama_embed_server_error_is_unavailable():
+    def answer(request):
+        return httpx2.Response(500, text="internal error")
+
+    with pytest.raises(ProviderUnavailable, match="500"):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+def test_ollama_embed_not_running_is_unavailable():
+    def answer(request):
+        raise httpx2.ConnectError("Connection refused", request=request)
+
+    with pytest.raises(ProviderUnavailable, match="Could not reach Ollama"):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+def test_ollama_embed_too_slow_is_a_timeout():
+    def answer(request):
+        raise httpx2.ReadTimeout("too slow", request=request)
+
+    with pytest.raises(ProviderTimeout):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"something": "else"}, {"embeddings": None}, {"embeddings": "nope"}, ["a list"]],
+)
+def test_ollama_embed_answer_without_embeddings_is_unavailable(body):
+    def answer(request):
+        return httpx2.Response(200, json=body)
+
+    with pytest.raises(ProviderUnavailable, match="could not read"):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+def test_ollama_embed_answer_that_is_not_json_is_unavailable():
+    def answer(request):
+        return httpx2.Response(200, text="<html>proxy page</html>")
+
+    with pytest.raises(ProviderUnavailable, match="could not read"):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+# ---------- A whole attempt ends within its timeout (R7) ----------
+
+
+class LocalServer:
+    """A real socket server on 127.0.0.1 in a thread, for the slow-server tests.
+    behaviour "trickle": read the request, then send a valid answer one byte every 0.25 s.
+    behaviour "silent":  read the request and never answer."""
+
+    def __init__(self, behaviour: str):
+        self.behaviour = behaviour
+        self.stop = threading.Event()
+        self.connections = 0
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(5)
+        self.listener.settimeout(0.1)
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self) -> None:
+        while not self.stop.is_set():
+            try:
+                connection, _address = self.listener.accept()
+            except TimeoutError:
+                continue
+            self.connections = self.connections + 1
+            with connection:
+                self.answer(connection)
+
+    def answer(self, connection: socket.socket) -> None:
+        connection.settimeout(5)
+        try:
+            connection.recv(65536)
+        except OSError:
+            return
+        if self.behaviour == "silent":
+            self.stop.wait(40)
+            return
+        body = json.dumps({"embeddings": [[0.5, 0.5]]}).encode()
+        head = f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
+        reply = head.encode() + body
+        # About 120 bytes at 4 a second: about 30 s for the whole answer.
+        for index in range(len(reply)):
+            if self.stop.is_set():
+                return
+            try:
+                connection.sendall(reply[index : index + 1])
+            except OSError:
+                return  # the client gave up
+            time.sleep(0.25)
+
+    def close(self) -> None:
+        self.stop.set()
+        self.thread.join(timeout=5)
+        self.listener.close()
+
+
+@pytest.fixture
+def local_server(request):
+    server = LocalServer(request.param)
+    yield server
+    server.close()
+
+
+@pytest.mark.parametrize("local_server", ["trickle", "silent"], indirect=True)
+def test_slow_server_cannot_hold_an_attempt_past_its_timeout(local_server):
+    embedder = OllamaEmbedder(local_server.url, "nomic-embed-text")
+    started = time.monotonic()
+    with pytest.raises(ProviderTimeout):
+        embedder.embed(["a"], "document", timeout=2)
+    took = time.monotonic() - started
+    # The setup worked: the request really reached the server.
+    assert local_server.connections == 1
+    assert took < 3
+
+
+@pytest.mark.parametrize("local_server", ["trickle"], indirect=True)
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_no_time_left_sends_nothing(local_server, timeout):
+    embedder = OllamaEmbedder(local_server.url, "nomic-embed-text")
+    with pytest.raises(ProviderTimeout):
+        embedder.embed(["a"], "document", timeout=timeout)
+    time.sleep(0.3)
+    assert local_server.connections == 0

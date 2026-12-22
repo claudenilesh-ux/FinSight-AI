@@ -1,0 +1,52 @@
+{
+  "files": {
+    "stmt": "dubai-star-trading-2025.pdf",
+    "notes": "dubai-star-notes-2025.pdf"
+  },
+  "questions": [
+    {"id": "1", "question": "Which bank provides the working capital facility?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 3, "section": "Note 5."}], "tests": "exact words"},
+    {"id": "2", "question": "What covenant must the company meet?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 3, "section": "Note 5."}], "tests": "word forms (covenant/covenants)"},
+    {"id": "3", "question": "How concentrated is the customer base?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 2, "section": "Note 4."}], "tests": "heading words"},
+    {"id": "4", "question": "When are sales of goods recorded?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 2, "section": "Note 3."}], "tests": "exact words"},
+    {"id": "5", "question": "When is revenue recognised?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 2, "section": "Note 3."}], "tests": "different words (revenue vs sales)"},
+    {"id": "6", "question": "Are there transactions with related parties?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 3, "section": "Note 6."}], "tests": "heading words"},
+    {"id": "7", "question": "Who owns Star Logistics FZE?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 3, "section": "Note 6."}], "tests": "a name"},
+    {"id": "8", "question": "Are there any contingent liabilities?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 4, "section": "Note 7."}], "tests": "heading words"},
+    {"id": "9", "question": "What security did the bank take for the loan?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 3, "section": "Note 5."}], "tests": "different words (security vs secured, assignment)"},
+    {"id": "10", "question": "What happened after the year end?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 4, "section": "Note 8."}], "tests": "different words (after the reporting period)"},
+    {"id": "11", "question": "Will the business continue to operate?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 4, "section": "Note 9."}], "tests": "different words (going concern)"},
+    {"id": "12", "question": "Which accounting standards are the statements prepared under?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 1, "section": "Note 2."}], "tests": "competing words (statements)"},
+    {"id": "13", "question": "How much cash does the company hold?", "answerable": true,
+     "relevant": [{"file": "stmt", "page": 1, "section": "Statement of financial position"}], "tests": "a figure page"},
+    {"id": "14", "question": "What were the finance costs?", "answerable": true,
+     "relevant": [{"file": "stmt", "page": 2, "section": "Statement of profit or loss"}], "tests": "a figure page"},
+    {"id": "15", "question": "What does the company sell and to whom?", "answerable": true,
+     "relevant": [{"file": "notes", "page": 1, "section": "Note 1."}], "tests": "different words"},
+    {"id": "16", "question": "What loans and bank facilities does the company have?", "answerable": true,
+     "relevant": [
+       {"file": "stmt", "page": 1, "section": "Statement of financial position"},
+       {"file": "notes", "page": 3, "section": "Note 5."}
+     ], "tests": "two labels"},
+    {"id": "17", "question": "What risks come from customers not paying?", "answerable": true,
+     "relevant": [
+       {"file": "notes", "page": 2, "section": "Note 4."},
+       {"file": "stmt", "page": 3, "section": "Statement of cash flows"}
+     ], "tests": "two labels"},
+    {"id": "N1", "question": "Who is the external auditor?", "answerable": false,
+     "relevant": [], "tests": "no answer in case A"},
+    {"id": "N2", "question": "What is the exposure to foreign currency exchange rates?", "answerable": false,
+     "relevant": [], "tests": "no answer in case A"}
+  ]
+}

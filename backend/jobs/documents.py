@@ -8,6 +8,9 @@
 #   "redis"           the queue connection (arq adds it)
 #   "job_try"         arq's count of runs of this job (arq adds it)
 #
+# Once the pages are saved, the job hands the document to the search index job
+# (jobs/indexing.py, spec 05 R13). Ratios never wait for that job.
+#
 # The database steps use the normal sync session in asyncio.to_thread,
 # so they never block the event loop that runs the other jobs.
 
@@ -20,6 +23,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
+import redis
 from arq import Retry
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -27,10 +31,17 @@ from sqlalchemy.orm import Session, undefer
 from sqlalchemy.orm.exc import StaleDataError
 
 from database.connection import engine
-from database.tables import DocumentRow, PageRow
-from jobs.queue import PROCESS_DOCUMENT, job_id_for
+from database.tables import ChunkRow, DocumentRow, PageRow
+from jobs.queue import (
+    ENQUEUE_DEADLINE_SECONDS,
+    INDEX_DOCUMENT,
+    PROCESS_DOCUMENT,
+    index_job_id_for,
+    job_id_for,
+)
 from jobs.settings import JobSettings, read_job_settings
-from pdf.parallel import WARM_UP_SECONDS, PoolNotReady, new_pool, read_pages, stop_pool
+from jobs.time_limits import most_turn_wait_seconds, worker_lock_seconds
+from pdf.parallel import PoolNotReady, new_pool, read_pages, stop_pool
 
 logger = logging.getLogger("jobs")
 
@@ -42,13 +53,8 @@ DATABASE_RETRY_SECONDS = 10
 READ_RETRY_SECONDS = 2
 # The sweep re-queues a "queued" document that has waited longer than this.
 QUEUED_TOO_LONG_SECONDS = 30
-# How many jobs one worker runs at once (worker.py, max_jobs).
-JOBS_AT_ONCE = 4
-# The most time the database steps of one job may take together: loading the row,
-# counting the try, and saving the pages or the failure.
-DATABASE_WORK_SECONDS = 30
-# arq keeps its lock on a running job 10 seconds longer than its own timeout.
-ARQ_LOCK_EXTRA_SECONDS = 10
+# The time limits (JOBS_AT_ONCE, arq_job_timeout, worker_lock_seconds and others)
+# live in jobs/time_limits.py.
 
 # What the job returns.
 READY = "ready"
@@ -146,9 +152,12 @@ def mark_failed(session: Session, document_id: UUID, error: str) -> None:
 
 # Step 5, one transaction: replace the pages and mark the document "ready".
 # Old pages are deleted first, so a job that runs twice never doubles them.
+# The old search chunks go too, and the search index starts again at "waiting"
+# (spec 05, R13): new pages need new chunks.
 def save_pages(session: Session, document_id: UUID, page_texts: list[str]) -> None:
     document = lock_document(session, document_id)
     session.execute(delete(PageRow).where(PageRow.document_id == document_id))
+    session.execute(delete(ChunkRow).where(ChunkRow.document_id == document_id))
 
     pages_without_text = []
     for page_number, text in enumerate(page_texts, start=1):
@@ -163,6 +172,18 @@ def save_pages(session: Session, document_id: UUID, page_texts: list[str]) -> No
     document.processed_at = func.now()
     document.status_changed_at = func.now()
     document.error = None
+    reset_search_index(document)
+
+
+# Mark the document's search index as "not done yet", for the index job (spec 05, R13).
+def reset_search_index(document: DocumentRow) -> None:
+    document.search_status = "waiting"
+    document.search_tries = 0
+    document.search_error = None
+    document.search_model = None
+    document.chunk_count = None
+    document.indexed_at = None
+    document.search_status_changed_at = func.now()
 
 
 # ---------- The process pool ----------
@@ -390,13 +411,6 @@ async def count_try(document_id: UUID, report: JobReport) -> str | None:
     return None
 
 
-# The most time a job waits for its reading turn: as long as every other job
-# of the worker may read (3 x JOB_TIMEOUT_SECONDS).
-def most_turn_wait_seconds(job_timeout_seconds: float) -> float:
-    other_jobs = JOBS_AT_ONCE - 1
-    return other_jobs * job_timeout_seconds
-
-
 # Wait for this job's turn to read in the shared pool.
 # Returns False when the turn did not come in time.
 async def wait_for_reading_turn(ctx: dict, shared: SharedPool) -> bool:
@@ -483,6 +497,27 @@ async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, 
     return READY
 
 
+# Put the search index job on the queue (spec 05, R13). Only the real worker has a
+# queue connection in ctx["redis"]; tests that run the job inline have none.
+# A hanging Redis must not hold the reading job, so the call gets at most 1.5 s.
+# When it fails, the document stays "ready" and the index sweep queues the job later.
+async def hand_off_to_indexing(ctx: dict, document_id: UUID) -> None:
+    if "redis" not in ctx:
+        return
+    putting_job = ctx["redis"].enqueue_job(
+        INDEX_DOCUMENT, str(document_id), _job_id=index_job_id_for(document_id)
+    )
+    try:
+        await asyncio.wait_for(putting_job, ENQUEUE_DEADLINE_SECONDS)
+    except (OSError, redis.RedisError, TimeoutError) as error:
+        # Only the id and the kind of error, never text from the file.
+        logger.warning(
+            "Could not queue the index job for document %s: %s. The index sweep will pick it up.",
+            document_id,
+            type(error).__name__,
+        )
+
+
 # The job: read one uploaded PDF and save its pages.
 # Returns "ready", "failed", "gone" or "skipped". Raises Retry to be run again later.
 async def process_document(ctx: dict, document_id: str) -> str:
@@ -496,6 +531,8 @@ async def process_document(ctx: dict, document_id: str) -> str:
             result = final_result
         else:
             result = await read_and_save(ctx, document_uuid, document, report)
+        if result == READY:
+            await hand_off_to_indexing(ctx, document_uuid)
         return result
     finally:
         # One line per run. Only ids and counts, never text from the file.
@@ -506,37 +543,16 @@ async def process_document(ctx: dict, document_id: str) -> str:
         )
 
 
-# ---------- Time limits for arq and the sweep (R8, R9) ----------
-
-
-# arq's own timeout for one job. Only a backstop: it must never fire before the job
-# has finished by its own rules, because arq then fails the job without a retry.
-# One job may: wait for its reading turn (at most 3 x JOB_TIMEOUT_SECONDS), read
-# (at most JOB_TIMEOUT_SECONDS), start a pool up to twice (before the read, when an
-# earlier start failed, and after a failed read; at most WARM_UP_SECONDS each) and
-# do its database steps (at most DATABASE_WORK_SECONDS).
-def arq_job_timeout(job_timeout_seconds: float) -> float:
-    turn_wait = most_turn_wait_seconds(job_timeout_seconds)
-    own_read = job_timeout_seconds
-    # Two pool starts: one before the read (when an earlier start failed) and one
-    # replacement after a failed read (review round 4).
-    pool_starts = 2 * WARM_UP_SECONDS
-    return turn_wait + own_read + pool_starts + DATABASE_WORK_SECONDS
-
-
-# How long arq's lock on a running job lasts. While it lasts, no other worker takes the job.
-def arq_lock_seconds(job_timeout_seconds: float) -> float:
-    return arq_job_timeout(job_timeout_seconds) + ARQ_LOCK_EXTRA_SECONDS
-
-
 # ---------- The sweep ----------
 
 
 # The ids of documents whose job was probably lost.
-def find_lost_documents(job_timeout_seconds: float) -> list[UUID]:
+def find_lost_documents(settings: JobSettings) -> list[UUID]:
     queued_cutoff = func.now() - timedelta(seconds=QUEUED_TOO_LONG_SECONDS)
-    # Twice arq's lock: by then a job that still ran would have ended long ago.
-    stuck_seconds = 2 * arq_lock_seconds(job_timeout_seconds)
+    # Twice arq's lock on a running job (one value for every job of the worker,
+    # jobs/time_limits.py): by then a job that still ran would have ended long ago.
+    # 1,520 s at the defaults (spec 05, R15).
+    stuck_seconds = 2 * worker_lock_seconds(settings)
     processing_cutoff = func.now() - timedelta(seconds=stuck_seconds)
 
     waiting_too_long = and_(DocumentRow.status == "queued", DocumentRow.uploaded_at < queued_cutoff)
@@ -551,7 +567,7 @@ def find_lost_documents(job_timeout_seconds: float) -> list[UUID]:
 # Returns how many jobs were newly queued (a job that is still queued is not doubled).
 async def sweep_documents(ctx: dict) -> int:
     settings = job_settings(ctx)
-    document_ids = await asyncio.to_thread(find_lost_documents, settings.job_timeout_seconds)
+    document_ids = await asyncio.to_thread(find_lost_documents, settings)
     queued = 0
     for document_id in document_ids:
         job = await ctx["redis"].enqueue_job(PROCESS_DOCUMENT, str(document_id), _job_id=job_id_for(document_id))

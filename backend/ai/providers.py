@@ -9,8 +9,13 @@
 #   MockProvider    no network, always the same answer. The default, and used by all tests.
 #   OllamaProvider  a free model running on this computer through Ollama.
 #
+# Embedding providers (spec 05) turn texts into vectors, behind a second small
+# interface: embed(texts, purpose, timeout). Again a mock (the default, no network)
+# and Ollama.
+#
 # This is the only file under backend/ that may import an HTTP client for models.
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass
@@ -18,6 +23,7 @@ from decimal import Decimal
 
 import httpx2
 
+from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
 from ai.prompts import data_as_json
 from ai.settings import read_settings
@@ -227,6 +233,131 @@ class OllamaProvider(Provider):
         )
 
 
+# ---------- Embeddings (spec 05) ----------
+
+# nomic-embed-text needs a task prefix in front of every text: one for the
+# document pieces we store, another for the questions we search with.
+NOMIC_DOCUMENT_PREFIX = "search_document: "
+NOMIC_QUERY_PREFIX = "search_query: "
+NOMIC_MODEL_START = "nomic-embed-text"
+
+# The model name stored with mock vectors.
+MOCK_EMBEDDING_MODEL = "mock-hash-v1"
+
+
+@dataclass
+class EmbeddingAnswer:
+    vectors: list  # one vector per text, as the model sent them (gateway.py checks them)
+    tokens_in: int
+    model: str
+
+
+class Embedder:
+    name = "embedder"
+    model = "unknown"
+
+    # The text put in front of every input for this purpose ("" for none).
+    def input_prefix(self, purpose: str) -> str:
+        raise NotImplementedError
+
+    # purpose is "document" or "query". timeout is the most the whole call may take.
+    def embed(self, texts: list[str], purpose: str, timeout: float) -> EmbeddingAnswer:
+        raise NotImplementedError
+
+
+class MockEmbedder(Embedder):
+    """A pretend embedding model: the hashed words of ai/mock_embedding.py."""
+
+    name = "mock"
+    model = MOCK_EMBEDDING_MODEL
+
+    def input_prefix(self, purpose: str) -> str:
+        return ""
+
+    def embed(self, texts: list[str], purpose: str, timeout: float) -> EmbeddingAnswer:
+        vectors = []
+        tokens_in = 0
+        for text in texts:
+            vectors.append(mock_vector(text))
+            # The mock counts each word as one token.
+            tokens_in = tokens_in + len(text.split())
+        return EmbeddingAnswer(vectors=vectors, tokens_in=tokens_in, model=self.model)
+
+
+class OllamaEmbedder(Embedder):
+    """A free local embedding model through the Ollama HTTP API (/api/embed)."""
+
+    name = "ollama"
+
+    # transport is only given by tests, to answer without a real Ollama server.
+    def __init__(self, url: str, model: str, transport: httpx2.BaseTransport | None = None):
+        self.url = url.rstrip("/")
+        self.model = model
+        self.transport = transport
+
+    def input_prefix(self, purpose: str) -> str:
+        if not self.model.startswith(NOMIC_MODEL_START):
+            return ""
+        if purpose == "query":
+            return NOMIC_QUERY_PREFIX
+        return NOMIC_DOCUMENT_PREFIX
+
+    def request_body(self, texts: list[str], purpose: str) -> dict:
+        prefix = self.input_prefix(purpose)
+        inputs = []
+        for text in texts:
+            inputs.append(prefix + text)
+        # truncate: a text longer than the model's limit is cut instead of refused.
+        return {"model": self.model, "input": inputs, "truncate": True}
+
+    # The request itself. asyncio.timeout ends the WHOLE request after `timeout`
+    # seconds. httpx2's own timeout counts each phase (connect, each read, ...)
+    # on its own, so a server that sends one byte at a time could hold it much longer.
+    async def post_embed(self, body: dict, timeout: float) -> httpx2.Response:
+        async with asyncio.timeout(timeout):
+            async with httpx2.AsyncClient(
+                timeout=httpx2.Timeout(timeout), transport=self.transport
+            ) as client:
+                return await client.post(f"{self.url}/api/embed", json=body)
+
+    # Called only from a thread with no running event loop (a job's to_thread,
+    # or a plain `def` route), so asyncio.run can start its own loop here.
+    def embed(self, texts: list[str], purpose: str, timeout: float) -> EmbeddingAnswer:
+        if timeout <= 0:
+            raise ProviderTimeout("No time was left to ask the embedding model.")
+        body = self.request_body(texts, purpose)
+        try:
+            response = asyncio.run(self.post_embed(body, timeout))
+        except (TimeoutError, httpx2.TimeoutException):
+            raise ProviderTimeout(f"Ollama did not answer within {timeout} seconds.") from None
+        except httpx2.TransportError as error:
+            raise ProviderUnavailable(
+                f"Could not reach Ollama at {self.url}: {type(error).__name__}."
+            ) from None
+
+        if response.status_code >= 500:
+            raise ProviderUnavailable(f"Ollama answered {response.status_code}.")
+        if response.status_code >= 400:
+            # For example 404 "model 'nomic-embed-text' not found" when it is not downloaded.
+            raise ProviderRefused(
+                f"Ollama answered {response.status_code}: {response.text[:200]}"
+            )
+        return self.read_answer(response)
+
+    def read_answer(self, response: httpx2.Response) -> EmbeddingAnswer:
+        try:
+            answer = response.json()
+            vectors = answer["embeddings"]
+        except (ValueError, KeyError, TypeError):
+            raise ProviderUnavailable("Ollama sent an answer we could not read.") from None
+        if not isinstance(vectors, list):
+            raise ProviderUnavailable("Ollama sent an answer we could not read.")
+        tokens_in = answer.get("prompt_eval_count", 0)
+        if not isinstance(tokens_in, int):
+            tokens_in = 0
+        return EmbeddingAnswer(vectors=vectors, tokens_in=tokens_in, model=self.model)
+
+
 # ---------- Choosing one ----------
 
 
@@ -237,3 +368,12 @@ def get_provider() -> Provider:
     if settings.provider == "ollama":
         return OllamaProvider(settings.ollama_url, settings.ollama_model)
     return MockProvider(settings.mock_mode)
+
+
+# A FastAPI dependency like get_provider: routes ask for it with Depends(get_embedder),
+# and tests replace it with app.dependency_overrides.
+def get_embedder() -> Embedder:
+    settings = read_settings()
+    if settings.embedding_provider == "ollama":
+        return OllamaEmbedder(settings.ollama_url, settings.ollama_embed_model)
+    return MockEmbedder()

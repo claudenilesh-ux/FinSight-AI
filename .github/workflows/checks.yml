@@ -16,10 +16,12 @@ jobs:
   api:
     name: API tests and evals
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 20, not 15: spec 05 adds the retrieval eval and a longer jobs story (R28).
+    timeout-minutes: 20
     services:
       db:
-        image: postgres:17
+        # PostgreSQL 17 with pgvector 1.0.0, the same version as compose.yaml.
+        image: pgvector/pgvector:1.0.0-pg17
         env:
           POSTGRES_USER: finsight
           POSTGRES_DB: finsight

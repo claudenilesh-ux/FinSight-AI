@@ -7,6 +7,7 @@
 #   calculations/  loan payments and ratios
 #   jobs/          the queue and the background job that reads the pages (spec 04)
 #   ai/            the language model: gateway, prompts, number check
+#   rag/           chunks and the search of a case's documents (spec 05)
 #   database/      the connection and the tables
 #   migrations/    the history of table changes
 #   tests/         the automated tests
@@ -33,6 +34,7 @@ from jobs.queue import JobQueue
 from routes.cases import router as cases_router
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
+from routes.search import router as search_router
 
 # Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
 # stops the API at start with a clear message, instead of failing later in a request.
@@ -65,6 +67,7 @@ app = FastAPI(
 app.include_router(cases_router)
 app.include_router(documents_router)
 app.include_router(explanations_router)
+app.include_router(search_router)
 
 
 # Checks that the API is running and can reach the database and the queue (Redis).

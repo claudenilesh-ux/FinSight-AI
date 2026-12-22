@@ -3,6 +3,7 @@
 # A wrong value stops the API at start with a clear message (see main.py),
 # so a typo never shows up later as a strange error in the middle of a request.
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -12,6 +13,9 @@ load_dotenv()
 
 PROVIDERS = ["mock", "ollama"]
 MOCK_MODES = ["normal", "broken_json", "invent_number", "slow"]
+EMBEDDING_PROVIDERS = ["mock", "ollama"]
+# The longest embedding model name: the length of case_documents.search_model (spec 05).
+MOST_MODEL_NAME_CHARACTERS = 100
 
 
 class SettingsError(ValueError):
@@ -26,6 +30,9 @@ class Settings:
     ollama_model: str
     timeout_seconds: float  # the most one attempt may take
     deadline_seconds: float  # the most one generate() call may take, all attempts together
+    embedding_provider: str  # "mock" (no network, the default) or "ollama"
+    ollama_embed_model: str  # the Ollama model that turns text into vectors
+    embed_timeout_seconds: float  # the most one embedding attempt may take
 
 
 # Read a setting that must be a number above zero.
@@ -35,9 +42,23 @@ def read_seconds(name: str, default: str) -> float:
         seconds = float(text)
     except ValueError:
         raise SettingsError(f"{name} must be a number of seconds, not '{text}'.") from None
+    # float() also reads "nan" and "inf", which are no use as a time limit.
+    if not math.isfinite(seconds):
+        raise SettingsError(f"{name} must be a finite number of seconds, not '{text}'.")
     if seconds <= 0:
         raise SettingsError(f"{name} must be above zero, not '{text}'.")
     return seconds
+
+
+# Read the name of the Ollama embedding model: 1 to 100 characters.
+def read_embed_model() -> str:
+    model = os.environ.get("OLLAMA_EMBED_MODEL", "nomic-embed-text")
+    if len(model) < 1 or len(model) > MOST_MODEL_NAME_CHARACTERS:
+        raise SettingsError(
+            f"OLLAMA_EMBED_MODEL must have 1 to {MOST_MODEL_NAME_CHARACTERS} characters, "
+            f"not {len(model)}."
+        )
+    return model
 
 
 # Read every setting and check it. Raises SettingsError with a clear message.
@@ -54,6 +75,13 @@ def read_settings() -> Settings:
             f"LLM_MOCK_MODE must be one of {', '.join(MOCK_MODES)}, not '{mock_mode}'."
         )
 
+    embedding_provider = os.environ.get("EMBEDDING_PROVIDER", "mock")
+    if embedding_provider not in EMBEDDING_PROVIDERS:
+        raise SettingsError(
+            f"EMBEDDING_PROVIDER must be one of {', '.join(EMBEDDING_PROVIDERS)}, "
+            f"not '{embedding_provider}'."
+        )
+
     return Settings(
         provider=provider,
         mock_mode=mock_mode,
@@ -61,4 +89,7 @@ def read_settings() -> Settings:
         ollama_model=os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
         timeout_seconds=read_seconds("LLM_TIMEOUT_SECONDS", "30"),
         deadline_seconds=read_seconds("LLM_DEADLINE_SECONDS", "60"),
+        embedding_provider=embedding_provider,
+        ollama_embed_model=read_embed_model(),
+        embed_timeout_seconds=read_seconds("EMBED_TIMEOUT_SECONDS", "30"),
     )

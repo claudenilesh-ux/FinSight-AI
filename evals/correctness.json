@@ -36,6 +36,21 @@
     "documents_processing": 0
   },
   {
+    "name": "healthy company with its notes file: the notes change no ratio (spec 05, R26)",
+    "case": {"company_name": "Dubai Star Trading LLC"},
+    "upload": ["dubai-star-trading-2025.pdf", "dubai-star-notes-2025.pdf"],
+    "ratios": {
+      "debt_service_coverage": "1.89",
+      "debt_service_coverage_with_new_loan": "1.40",
+      "current_ratio": "2.33",
+      "overdue_share": "7.50",
+      "debt_to_equity": "0.88",
+      "net_profit_margin": "13.33"
+    },
+    "needs_review": [],
+    "warnings": 0
+  },
+  {
     "name": "weaker company, three PDFs",
     "case": {"company_name": "Al Noor Foods LLC"},
     "upload": ["1-balance-sheet.pdf", "2-profit-and-loss.pdf", "3-cash-flow.pdf"],

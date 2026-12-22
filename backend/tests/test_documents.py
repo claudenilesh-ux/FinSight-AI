@@ -413,6 +413,42 @@ def test_upload_answers_202_with_a_queued_document(case_id, monkeypatch, fake_qu
     assert client.get(f"/cases/{case_id}/documents").json() == [document]
 
 
+# Spec 05 R23: a document also shows its search index state. A new upload is
+# "waiting" with no chunks; after the index job it is "indexed" with its chunk count.
+def test_document_shows_its_search_index_state(case_id, process_now, index_now):
+    document = upload(case_id, SAMPLE).json()
+    assert document["search_status"] == "waiting"
+    assert document["search_error"] is None
+    assert document["chunk_count"] is None
+
+    assert process_now(document["id"]) == "ready"
+    assert find_document(case_id, document["id"])["search_status"] == "waiting"
+
+    assert index_now(document["id"]) == "indexed"
+    indexed = find_document(case_id, document["id"])
+    assert indexed["search_status"] == "indexed"
+    assert indexed["search_error"] is None
+    # dubai-star-trading-2025.pdf gives one chunk per page (spec 05, Chunking rules).
+    assert indexed["chunk_count"] == 3
+    # The other fields are unchanged by indexing.
+    assert indexed["status"] == "ready"
+    assert indexed["page_count"] == 3
+
+
+# Spec 05 R23: a failed index shows its reason.
+def test_document_shows_a_failed_search_index(case_id, process_now):
+    document = upload_ready(process_now, case_id, SAMPLE)
+    with Session(engine) as session:
+        row = session.get(DocumentRow, UUID(document["id"]))
+        row.search_status = "failed"
+        row.search_error = "Search indexing failed. Ratios are not affected."
+        session.commit()
+    failed = find_document(case_id, document["id"])
+    assert failed["search_status"] == "failed"
+    assert failed["search_error"] == "Search indexing failed. Ratios are not affected."
+    assert failed["chunk_count"] is None
+
+
 # R3: the job is queued once, with the id of the saved document.
 def test_upload_queues_the_saved_document(case_id, fake_queue):
     document_id = upload(case_id, SAMPLE).json()["id"]

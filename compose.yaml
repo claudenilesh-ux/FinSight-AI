@@ -5,8 +5,9 @@ name: finsight
 
 services:
   db:
-    # The ready-made PostgreSQL version 17.
-    image: postgres:17
+    # PostgreSQL 17 with the pgvector extension 1.0.0 (spec 05: vector search).
+    # The migration runs CREATE EXTENSION, which needs a superuser; POSTGRES_USER is one.
+    image: pgvector/pgvector:1.0.0-pg17
     environment:
       POSTGRES_USER: finsight
       POSTGRES_DB: finsight

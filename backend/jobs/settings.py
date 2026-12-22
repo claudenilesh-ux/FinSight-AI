@@ -24,6 +24,9 @@ class JobSettings:
     redis_url: str  # where the queue lives, for example redis://127.0.0.1:6379/0
     job_timeout_seconds: float  # the most reading one file may take (5 to 600)
     processing_delay_seconds: float  # evals only: an extra wait inside each job (0 to 30)
+    # The most embedding one document for search may take (60 to 1800, spec 05).
+    # It has a default so the tests can build a JobSettings without it.
+    index_timeout_seconds: float = 600
 
 
 # What a wrong REDIS_URL says. The value itself is not repeated: it can hold a password.
@@ -85,4 +88,5 @@ def read_job_settings() -> JobSettings:
         redis_url=read_redis_url(),
         job_timeout_seconds=read_seconds("JOB_TIMEOUT_SECONDS", "120", 5, 600),
         processing_delay_seconds=read_seconds("PROCESSING_DELAY_SECONDS", "0", 0, 30),
+        index_timeout_seconds=read_seconds("INDEX_TIMEOUT_SECONDS", "600", 60, 1800),
     )
