@@ -1,10 +1,12 @@
 <!-- Ask a question about the open case's documents (spec 06). -->
-<section class="ask" aria-labelledby="ask-title">
+<section class="ask panel" aria-labelledby="ask-title">
   <h2 id="ask-title">Ask the documents</h2>
+  <p class="note">Answers use only this case's documents and results, and name their sources.</p>
   <form (submit)="ask($event)">
     <label for="ask-question">Question</label>
     <div class="row">
       <input
+        #box
         id="ask-question"
         type="text"
         autocomplete="off"
@@ -17,8 +19,24 @@
     </div>
   </form>
 
+  <!-- A first idea of what can be asked. A click only fills the box, and sends nothing. -->
+  @if (showExamples()) {
+    <div class="examples" role="group" aria-label="Example questions">
+      @for (example of examples; track example) {
+        <button type="button" (click)="useExample(example, box)">{{ example }}</button>
+      }
+    </div>
+  }
+
   <!-- Read out by screen readers when it changes. -->
-  <p class="stage" aria-live="polite">{{ stageText() }}</p>
+  <p class="stage" [class.busy]="running()" aria-live="polite">{{ stageText() }}</p>
+
+  @if (running()) {
+    <div class="answer-loading" aria-hidden="true">
+      <div class="skeleton"></div>
+      <div class="skeleton"></div>
+    </div>
+  }
 
   @if (error()) {
     <p role="alert" class="error">{{ error() }}</p>
@@ -26,7 +44,7 @@
 
   @if (answer(); as answer) {
     @if (answer.status === 'answered') {
-      <div class="answer">
+      <div class="answer rise">
         <p class="sentences">
           @for (sentence of answer.sentences; track $index) {
             <span class="sentence">{{ sentence.text }}</span>
@@ -65,7 +83,7 @@
               }
               {{ ' ' }}<span class="label">{{ citationLabel(citation) }}</span>
               @if (citation.text !== null && isOpen(citation.number)) {
-                <p class="source-text">{{ citation.text }}</p>
+                <p class="source-text rise">{{ citation.text }}</p>
               }
             </li>
           }
@@ -76,7 +94,7 @@
         }
       </div>
     } @else {
-      <p class="message">{{ answer.message }}</p>
+      <p class="message rise">{{ answer.message }}</p>
     }
   }
 </section>

@@ -455,3 +455,14 @@ it('ignores an old stream that keeps sending after a new question', () => {
   expect(panel.querySelector('[role=alert]')).toBeNull();
   expect(buttonNamed(panel, 'Ask').disabled).toBe(true);
 });
+
+it('puts an example in the box without asking it, and hides the examples', () => {
+  const { fixture, api, panel } = setUp();
+  const example = 'What is the debt service coverage?';
+  buttonNamed(panel, example).click();
+  fixture.detectChanges();
+  expect(questionBox(panel).value).toBe(example);
+  expect(api.streams.length).toBe(0);
+  expect(buttonNamed(panel, 'Ask').disabled).toBe(false);
+  expect(panel.querySelector('.examples')).toBeNull();
+});

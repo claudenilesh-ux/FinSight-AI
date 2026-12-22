@@ -1,57 +1,82 @@
 /* Styles for the documents area only (case-documents.html). */
 :host {
   display: grid;
-  gap: 1.5rem;
-}
-
-/* A box with its own background. */
-.panel {
-  min-width: 0;
-  padding: 1.25rem;
-  background: var(--panel);
-  border-radius: 0.5rem;
+  gap: 1rem;
 }
 
 .results {
-  display: grid;
-  gap: 2.5rem;
+  min-width: 0;
 }
 
 .documents {
   display: grid;
-  gap: 1rem;
+  gap: 0.875rem;
+}
+
+/* The focus comes here after a delete. A heading needs no frame around it. */
+h2:focus-visible {
+  outline: none;
 }
 
 ul {
   display: grid;
   gap: 0.25rem;
-  margin: 0;
+  margin: 0 -0.5rem;
   padding: 0;
   list-style: none;
 }
 
-/* One PDF in the list. */
+/* One PDF in the list, with its delete button at the right. */
+li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: var(--radius-small);
+  animation: rise var(--calm) var(--ease) backwards;
+  transition: background-color var(--quick);
+}
+
+li:hover {
+  background: var(--quiet);
+}
+
+/* The PDF that is open now. */
+li:has(.document[aria-pressed='true']) {
+  background: var(--accent-soft);
+}
+
+.document,
+.document:hover:not(:disabled) {
+  background: none;
+  border-color: transparent;
+}
+
 .document {
   justify-content: flex-start;
-  gap: 0.75rem;
+  gap: 0.625rem;
   width: 100%;
-  padding: 0.5rem 0.75rem;
-  border-color: var(--line);
+  padding: 0.5rem;
+  line-height: 1.35;
   text-align: left;
   overflow-wrap: anywhere;
 }
 
+.document > span {
+  flex: 1;
+  min-width: 0;
+}
+
 .document .icon {
-  width: 1.375rem;
-  height: 1.375rem;
-  color: var(--accent);
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--muted);
   stroke-width: 1.25;
 }
 
 .document small {
   display: block;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 400;
 }
 
@@ -60,16 +85,26 @@ ul {
   color: var(--danger);
 }
 
-/* The PDF that is open now. */
-.document[aria-pressed='true'] {
-  background: var(--hover);
-  border-color: var(--accent);
+.running-line {
+  margin-top: 0.25rem;
 }
 
-/* The "Delete" link under a document, and the "Yes / No" question that replaces it. */
+/* The delete button is quiet until the row is used, but always there. */
 .delete {
-  justify-self: start;
-  margin: 0.125rem 0.75rem 0.25rem;
+  margin-right: 0.25rem;
+}
+
+.icon-only.delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* The "Yes / No" question that replaces the delete button, and problems of a PDF,
+   use the whole width under the file name. */
+.confirm,
+li > .error {
+  grid-column: 1 / -1;
+  padding: 0 0.5rem 0.5rem 2.375rem;
   font-size: 0.875rem;
 }
 
@@ -77,18 +112,21 @@ ul {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.25rem 0.75rem;
-  font-size: 0.875rem;
+  gap: 0.375rem;
+  animation: rise var(--calm) var(--ease);
+}
+
+.confirm span {
+  margin-right: auto;
 }
 
 .confirm button {
-  min-height: 2.25rem;
-  padding: 0.25rem 0.875rem;
+  min-height: 1.875rem;
+  padding: 0.125rem 0.75rem;
 }
 
-li {
-  display: grid;
+.document-skeleton {
+  height: 3rem;
 }
 
 /* The area where files can be dropped. */
@@ -96,21 +134,21 @@ li {
   position: relative;
   display: grid;
   justify-items: center;
-  gap: 0.25rem;
-  padding: 1.25rem 1rem;
-  background: var(--field-fill);
-  border: 1.5px dashed var(--field);
-  border-radius: 0.5rem;
+  gap: 0.125rem;
+  padding: 1rem;
+  background: var(--quiet);
+  border: 1px dashed var(--field);
+  border-radius: var(--radius-small);
   text-align: center;
   overflow-wrap: anywhere;
   transition:
-    background-color 120ms,
-    border-color 120ms;
+    background-color var(--quick),
+    border-color var(--quick);
 }
 
 .drop:hover,
 .drop.chosen {
-  background: var(--hover);
+  background: var(--accent-soft);
   border-color: var(--accent);
 }
 
@@ -124,11 +162,16 @@ li {
 }
 
 .drop .icon {
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.375rem;
+  height: 1.375rem;
   margin-bottom: 0.25rem;
   color: var(--accent);
-  stroke-width: 1.5;
+  transition: translate var(--calm) var(--ease);
+}
+
+/* The arrow lifts when a file is over the area. */
+.drop:hover .icon {
+  translate: 0 -0.1875rem;
 }
 
 .drop input {
@@ -140,6 +183,11 @@ li {
   cursor: pointer;
 }
 
+form {
+  align-content: start;
+  gap: 0.625rem;
+}
+
 /* One line for each refused file. */
 .problems {
   white-space: pre-line;
@@ -147,25 +195,92 @@ li {
 
 .hint {
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
 }
 
 .empty {
   display: grid;
   gap: 0.375rem;
+  padding: 2.5rem 1.5rem;
 }
 
+/* The side panel with the text of a PDF. */
 .source {
-  min-width: 0;
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 5;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  /* Wide enough for a line of a statement, with its amount at the far right. */
+  width: min(46rem, 100vw);
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-float);
+  animation: slide-in var(--slow) var(--ease);
 }
 
+.source.leaving {
+  animation: slide-out var(--calm) ease-in forwards;
+}
+
+@keyframes slide-in {
+  from {
+    translate: 100%;
+  }
+}
+
+@keyframes slide-out {
+  to {
+    translate: 100%;
+  }
+}
+
+.source header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1rem 0.875rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.kicker {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.source-pages {
+  padding: 0.25rem 1.25rem 2rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.source-pages > p {
+  margin-top: 1rem;
+}
+
+/* Pages outside the screen are not drawn until they are near it, so a long PDF stays light. */
 article {
-  scroll-margin-top: 1rem;
+  scroll-margin-top: 0.5rem;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30rem;
+}
+
+article:focus-visible {
+  outline: none;
+}
+
+/* The page a figure came from. */
+article:focus pre {
+  border-color: var(--accent);
 }
 
 h3 {
   margin: 1rem 0 0.375rem;
-  font-size: 0.9375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -174,22 +289,32 @@ pre {
   margin: 0;
   padding: 1rem;
   overflow-x: auto;
-  background: var(--page);
-  border-radius: 0.375rem;
+  background: var(--quiet);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
   font:
-    0.8125rem/1.6 ui-monospace,
+    0.75rem/1.65 ui-monospace,
     monospace;
+  transition: border-color var(--slow);
+}
+
+.page-skeleton {
+  height: 24rem;
+  margin-top: 1rem;
+}
+
+/* On a phone the results come first, and the documents after them. */
+@media (max-width: 39.99rem) {
+  .results:has(app-case-analysis) {
+    order: -1;
+  }
 }
 
 /* On wide screens the documents sit to the right of the results. */
 @media (min-width: 75rem) {
   :host {
-    grid-template-columns: minmax(0, 1fr) 18rem;
+    grid-template-columns: minmax(0, 1fr) 18.5rem;
     align-items: start;
-  }
-
-  .results {
-    padding: 1.75rem 2rem;
   }
 
   .documents {

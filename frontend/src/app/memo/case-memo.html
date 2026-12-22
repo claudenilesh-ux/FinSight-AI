@@ -1,220 +1,249 @@
 <!-- The credit memo of the open case: the agent run, its steps and the draft (spec 07),
      and the multi-agent review with its agents (spec 08a). -->
 <section class="memo-panel" aria-labelledby="memo-title">
-  <h2 id="memo-title">Credit memo</h2>
-  <div class="start">
-    <button type="button" class="primary" [disabled]="!canStart()" (click)="start()">
-      Draft a credit memo
-    </button>
-    <button type="button" [disabled]="!canStart()" (click)="startReview()">
-      Run a multi-agent review
-    </button>
-    <!-- Read out by screen readers when it changes. -->
-    <p class="run-line" aria-live="polite">{{ runText() }}</p>
-  </div>
-
-  @if (error(); as error) {
-    <div role="alert" class="error">
-      <p>{{ error.message }}</p>
-      @if (error.problems.length) {
-        <ul>
-          @for (problem of error.problems; track $index) {
-            <li>{{ problem }}</li>
-          }
-        </ul>
-      }
+  <div class="panel">
+    <h2 id="memo-title">Credit memo</h2>
+    <div class="start">
+      <button type="button" class="primary" [disabled]="!canStart()" (click)="start()">
+        Draft a credit memo
+      </button>
+      <button type="button" [disabled]="!canStart()" (click)="startReview()">
+        Run a multi-agent review
+      </button>
+      <!-- Read out by screen readers when it changes. -->
+      <p class="run-line" [class.busy]="working()" aria-live="polite">{{ runText() }}</p>
     </div>
-  }
-
-  @if (run(); as run) {
-    @if (run.kind === 'review' && run.agents.length) {
-      <!-- One row per agent execution. The table scrolls inside its box at 375 px. -->
-      <div class="trace agents">
-        <table>
-          <caption>
-            Agents
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Agent</th>
-              <th scope="col">Status</th>
-              <th scope="col" class="number">Steps</th>
-              <th scope="col" class="number">Tokens</th>
-              <th scope="col" class="number">Started (s)</th>
-              <th scope="col" class="number">Ended (s)</th>
-              <th scope="col">Message</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (task of run.agents; track task.agent + '/' + task.execution) {
-              <tr>
-                <td>
-                  {{ task.label }}
-                  @if (round(task)) {
-                    <span class="round">{{ round(task) }}</span>
-                  }
-                </td>
-                <td>{{ statusText(task) }}</td>
-                <td class="number">{{ task.steps_used }}</td>
-                <td class="number">{{ task.tokens_in + task.tokens_out }}</td>
-                <td class="number">{{ startedText(run, task) }}</td>
-                <td class="number">{{ endedText(run, task) }}</td>
-                <td class="result">{{ task.stop_message ?? '' }}</td>
-              </tr>
-            }
-          </tbody>
-        </table>
-      </div>
+    @if (run() === null) {
+      <dl class="choices">
+        <div>
+          <dt>Draft</dt>
+          <dd>One agent reads the results and the documents, then writes the memo.</dd>
+        </div>
+        <div>
+          <dt>Multi-agent review</dt>
+          <dd>
+            Three analysts work at the same time. A risk analyst, a writer and a critic follow.
+          </dd>
+        </div>
+      </dl>
     }
-    @if (run.steps.length) {
-      <!-- The table scrolls inside this box, so the page never gets wider than the screen. -->
-      <div class="trace">
-        <table>
-          <caption>
-            Steps of the agent
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Agent</th>
-              <th scope="col">Step</th>
-              <th scope="col">Tool</th>
-              <th scope="col">Outcome</th>
-              <th scope="col">Progress</th>
-              <th scope="col">Result</th>
-              <th scope="col" class="number">Tokens</th>
-              <th scope="col" class="number">ms</th>
-              <th scope="col">Arguments</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (step of run.steps; track key(step)) {
-              <tr class="step">
-                <td class="agent">{{ stepAgent(step) }}</td>
-                <td>{{ step.step_number }}</td>
-                <td>{{ step.tool ?? '—' }}</td>
-                <td>{{ step.outcome }}</td>
-                <td>{{ progressText(step) }}</td>
-                <td class="result">{{ result(step) }}</td>
-                <td class="number">{{ step.tokens_in + step.tokens_out }}</td>
-                <td class="number">{{ step.latency_ms }}</td>
-                <td>
-                  @if (hasArguments(step)) {
-                    <button
-                      type="button"
-                      class="link"
-                      [attr.aria-expanded]="isOpen(step)"
-                      (click)="toggle(step)"
-                    >
-                      details
-                    </button>
-                  }
-                </td>
-              </tr>
-              @if (isOpen(step)) {
-                <tr class="arguments-row">
-                  <td colspan="9">
-                    <!-- The model's words: plain text only. -->
-                    <pre class="arguments">{{ argumentsText(step) }}</pre>
-                  </td>
-                </tr>
-              }
-            }
-          </tbody>
-        </table>
-      </div>
-    }
-  }
 
-  @if (memo(); as memo) {
-    <article class="memo-document" aria-label="Memo">
-      <header>
-        <span [class]="'badge ' + memo.status">{{ badge(memo) }}</span>
-        <span class="version">Version {{ memo.version }}</span>
-      </header>
-      <p class="notice">
-        AI-drafted, needs review. FinSight does not approve or reject credit; a person decides.
-      </p>
-      @if (memo.status === 'approved') {
-        <p class="decision">
-          Approved by {{ memo.decided_by }}, {{ memo.decided_at | date: 'd MMM y HH:mm' }}
-        </p>
-      } @else if (memo.status === 'rejected') {
-        <p class="decision">Rejected by {{ memo.decided_by }}: {{ memo.decision_comment }}</p>
-      }
-
-      @if (editing(); as sections) {
-        <p class="placeholder-help">{{ placeholderHelp }}</p>
-        @for (section of sections; track section.section; let sectionIndex = $index) {
-          <section class="memo-section">
-            <h3>{{ section.title }}</h3>
-            @for (claim of section.claims; track $index; let claimIndex = $index) {
-              <div class="edit-claim">
-                <label [for]="'claim-' + sectionIndex + '-' + claimIndex">
-                  Claim {{ claimIndex + 1 }}
-                </label>
-                <textarea
-                  [id]="'claim-' + sectionIndex + '-' + claimIndex"
-                  rows="3"
-                  [value]="claim.template"
-                  (input)="onClaim(sectionIndex, claimIndex, $event)"
-                ></textarea>
-                <button
-                  type="button"
-                  class="remove"
-                  (click)="removeClaim(sectionIndex, claimIndex)"
-                >
-                  Remove claim
-                </button>
-              </div>
-            }
-          </section>
-        }
-      } @else {
-        @for (section of memo.sections; track section.section) {
-          <section class="memo-section">
-            <h3>{{ section.title }}</h3>
-            <ol class="claims">
-              @for (claim of section.claims; track $index) {
-                <li>
-                  {{ claim.text }}
-                  @for (number of claim.citations; track number) {
-                    <span class="cite">[{{ number }}]</span>
-                  }
-                </li>
-              }
-            </ol>
-            <ul class="section-citations">
-              @for (citation of sectionCitations(memo, section); track citation.number) {
-                <li>
-                  <span class="cite">[{{ citation.number }}]</span>
-                  {{ ' ' }}<span class="label">{{ citation.label }}</span>
-                </li>
-              }
-            </ul>
-          </section>
-        }
-      }
-
-      @if (memo.notes.length) {
-        <ul class="notes">
-          @for (note of memo.notes; track $index) {
-            <li>{{ note }}</li>
-          }
-        </ul>
-      }
-      @if (memo.problems.length) {
-        <div class="memo-problems">
-          <p>The memo cannot be approved until these are fixed:</p>
+    @if (error(); as error) {
+      <div role="alert" class="error">
+        <p>{{ error.message }}</p>
+        @if (error.problems.length) {
           <ul>
-            @for (problem of memo.problems; track $index) {
+            @for (problem of error.problems; track $index) {
               <li>{{ problem }}</li>
             }
           </ul>
-        </div>
+        }
+      </div>
+    }
+
+    @if (run(); as run) {
+      @if (run.agents.length) {
+        <app-agent-timeline [run]="run" />
       }
+      @if (run.agents.length || run.steps.length) {
+        <!-- The tables are for a close look. They stay open for a single agent until its memo is
+         there; a review shows its agents in the picture above. -->
+        <details class="run-details" [open]="run.kind === 'single' && memo() === null">
+          <summary>Run details</summary>
+          @if (run.kind === 'review' && run.agents.length) {
+            <!-- One row per agent execution. The table scrolls inside its box at 375 px. -->
+            <div class="trace agents">
+              <table>
+                <caption>
+                  Agents
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Agent</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="number">Steps</th>
+                    <th scope="col" class="number">Tokens</th>
+                    <th scope="col" class="number">Started (s)</th>
+                    <th scope="col" class="number">Ended (s)</th>
+                    <th scope="col">Message</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (task of run.agents; track task.agent + '/' + task.execution) {
+                    <tr>
+                      <td>
+                        {{ task.label }}
+                        @if (round(task)) {
+                          <span class="round">{{ round(task) }}</span>
+                        }
+                      </td>
+                      <td>{{ statusText(task) }}</td>
+                      <td class="number">{{ task.steps_used }}</td>
+                      <td class="number">{{ task.tokens_in + task.tokens_out }}</td>
+                      <td class="number">{{ startedText(run, task) }}</td>
+                      <td class="number">{{ endedText(run, task) }}</td>
+                      <td class="result">{{ task.stop_message ?? '' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+          @if (run.steps.length) {
+            <!-- The table scrolls inside this box, so the page never gets wider than the screen. -->
+            <div class="trace">
+              <table>
+                <caption>
+                  Steps of the agent
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Agent</th>
+                    <th scope="col">Step</th>
+                    <th scope="col">Tool</th>
+                    <th scope="col">Outcome</th>
+                    <th scope="col">Progress</th>
+                    <th scope="col">Result</th>
+                    <th scope="col" class="number">Tokens</th>
+                    <th scope="col" class="number">ms</th>
+                    <th scope="col">Arguments</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (step of run.steps; track key(step)) {
+                    <tr class="step">
+                      <td class="agent">{{ stepAgent(step) }}</td>
+                      <td>{{ step.step_number }}</td>
+                      <td>{{ step.tool ?? '—' }}</td>
+                      <td>{{ step.outcome }}</td>
+                      <td>{{ progressText(step) }}</td>
+                      <td class="result">{{ result(step) }}</td>
+                      <td class="number">{{ step.tokens_in + step.tokens_out }}</td>
+                      <td class="number">{{ step.latency_ms }}</td>
+                      <td>
+                        @if (hasArguments(step)) {
+                          <button
+                            type="button"
+                            class="link"
+                            [attr.aria-expanded]="isOpen(step)"
+                            (click)="toggle(step)"
+                          >
+                            details
+                          </button>
+                        }
+                      </td>
+                    </tr>
+                    @if (isOpen(step)) {
+                      <tr class="arguments-row">
+                        <td colspan="9">
+                          <!-- The model's words: plain text only. -->
+                          <pre class="arguments">{{ argumentsText(step) }}</pre>
+                        </td>
+                      </tr>
+                    }
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </details>
+      }
+    }
+  </div>
+
+  @if (memo(); as memo) {
+    <article class="memo-document rise" aria-label="Memo">
+      <div class="memo-text">
+        <header>
+          <span [class]="'badge ' + memo.status">{{ badge(memo) }}</span>
+          <span class="version">Version {{ memo.version }}</span>
+        </header>
+        <p class="notice">
+          AI-drafted, needs review. FinSight does not approve or reject credit; a person decides.
+        </p>
+        @if (memo.status === 'approved') {
+          <p class="decision">
+            Approved by {{ memo.decided_by }}, {{ memo.decided_at | date: 'd MMM y HH:mm' }}
+          </p>
+        } @else if (memo.status === 'rejected') {
+          <p class="decision">Rejected by {{ memo.decided_by }}: {{ memo.decision_comment }}</p>
+        }
+
+        @if (editing(); as sections) {
+          <p class="placeholder-help">{{ placeholderHelp }}</p>
+          @for (section of sections; track section.section; let sectionIndex = $index) {
+            <section class="memo-section">
+              <h3>{{ section.title }}</h3>
+              @for (claim of section.claims; track $index; let claimIndex = $index) {
+                <div class="edit-claim">
+                  <label [for]="'claim-' + sectionIndex + '-' + claimIndex">
+                    Claim {{ claimIndex + 1 }}
+                  </label>
+                  <textarea
+                    [id]="'claim-' + sectionIndex + '-' + claimIndex"
+                    rows="3"
+                    [value]="claim.template"
+                    (input)="onClaim(sectionIndex, claimIndex, $event)"
+                  ></textarea>
+                  <button
+                    type="button"
+                    class="remove"
+                    (click)="removeClaim(sectionIndex, claimIndex)"
+                  >
+                    Remove claim
+                  </button>
+                </div>
+              }
+            </section>
+          }
+        } @else {
+          @for (section of memo.sections; track section.section) {
+            <section class="memo-section">
+              <h3>{{ section.title }}</h3>
+              <ol class="claims">
+                @for (claim of section.claims; track $index) {
+                  <li>
+                    {{ claim.text }}
+                    @for (number of claim.citations; track number) {
+                      <span class="cite">[{{ number }}]</span>
+                    }
+                  </li>
+                }
+              </ol>
+              <ul class="section-citations">
+                @for (citation of sectionCitations(memo, section); track citation.number) {
+                  <li>
+                    <span class="cite">[{{ citation.number }}]</span>
+                    {{ ' ' }}<span class="label">{{ citation.label }}</span>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
+        }
+
+        @if (memo.notes.length) {
+          <ul class="notes">
+            @for (note of memo.notes; track $index) {
+              <li>{{ note }}</li>
+            }
+          </ul>
+        }
+        @if (memo.problems.length) {
+          <div class="memo-problems">
+            <p>The memo cannot be approved until these are fixed:</p>
+            <ul>
+              @for (problem of memo.problems; track $index) {
+                <li>{{ problem }}</li>
+              }
+            </ul>
+          </div>
+        }
+      </div>
 
       @if (memo.status === 'draft') {
         <div class="review">
+          <p class="review-title">Your review</p>
           <div class="field">
             <label for="memo-reviewer">Reviewer</label>
             <input

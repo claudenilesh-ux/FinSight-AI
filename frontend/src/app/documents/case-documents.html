@@ -12,7 +12,7 @@
             type="button"
             class="document"
             [attr.aria-pressed]="openedDocument()?.id === document.id"
-            (click)="openedDocument.set(document)"
+            (click)="openDocument(document)"
           >
             <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M9 1.5H4v13h8.5V5L9 1.5V5h3.5M6 8.5h4.5M6 11h3" />
@@ -28,6 +28,7 @@
                 <small class="failed">Could not be processed: {{ document.error }}</small>
               } @else {
                 <small class="processing">Processing…</small>
+                <i class="running-line" aria-hidden="true"></i>
               }
             </span>
           </button>
@@ -54,13 +55,16 @@
           } @else {
             <button
               type="button"
-              class="link delete"
+              class="icon-only delete"
+              title="Delete"
               [id]="deleteButtonId(document)"
               [attr.aria-label]="'Delete ' + document.filename"
               [disabled]="deleting() || !!uploading()"
               (click)="askDelete(document)"
             >
-              Delete
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5M7 7v3.5M9 7v3.5" />
+              </svg>
             </button>
           }
           @if (document.status === 'ready' && document.pages_without_text.length) {
@@ -78,6 +82,9 @@
     @if (pollingGaveUp() && unfinishedCount() > 0) {
       <p class="note still-processing">Still processing. Refresh to check again.</p>
     }
+  } @else if (documentList() === undefined) {
+    <div class="skeleton document-skeleton" aria-hidden="true"></div>
+    <div class="skeleton document-skeleton" aria-hidden="true"></div>
   }
 
   <!-- Choose or drop files here, then press Upload. -->
@@ -104,16 +111,16 @@
     </button>
   </form>
   <p role="alert" class="error problems">{{ error() }}</p>
-  <p role="status">{{ message() }}</p>
+  <p role="status" class="success">{{ message() }}</p>
 </section>
 
-@if (documentList(); as list) {
-  <div class="panel results">
+<div class="results">
+  @if (documentList(); as list) {
     @if (list.length) {
       <!-- The ratios and figures. This is another component: results/case-analysis.ts. -->
       <app-case-analysis [documents]="list" (showSource)="showSource($event, list)" />
     } @else {
-      <div class="empty">
+      <div class="panel empty rise">
         <h2>No documents yet</h2>
         <p class="note">
           Upload the company's balance sheet, profit and loss, and cash flow. They can be one PDF or
@@ -121,32 +128,49 @@
         </p>
       </div>
     }
+  }
+</div>
 
-    @if (shownDocument(); as document) {
-      <!-- The text we read from the opened PDF, page by page. -->
-      <section class="source" aria-labelledby="source">
-        <h2 id="source">Text found in {{ document.filename }}</h2>
-        @if (document.status === 'failed') {
-          <p class="error">Could not be processed: {{ document.error }}</p>
-        } @else if (document.status !== 'ready') {
-          <p class="note">Pages are not ready yet.</p>
-        } @else if (pages.error()) {
-          <p role="alert" class="error">The text could not be loaded.</p>
-        } @else if (pages.hasValue()) {
-          @for (page of pages.value(); track page.page_number) {
-            <article #article [id]="'page-' + page.page_number" tabindex="-1">
-              <h3>Page {{ page.page_number }}</h3>
-              @if (page.text) {
-                <pre tabindex="0">{{ page.text }}</pre>
-              } @else {
-                <p class="error">No readable text. This page may be a scan.</p>
-              }
-            </article>
-          }
-        } @else {
-          <p>Loading text…</p>
+@if (shownDocument(); as document) {
+  <!-- The text we read from the opened PDF, page by page. It slides in from the right, over
+       the page, so a figure and its source are on the screen together.
+       "animate.leave" plays the "leaving" movement before Angular removes it. -->
+  <section
+    class="source"
+    aria-labelledby="source"
+    animate.leave="leaving"
+    (keydown.escape)="closeSource()"
+  >
+    <header>
+      <h2 id="source" tabindex="-1">
+        <span class="kicker">Text found in</span> {{ document.filename }}
+      </h2>
+      <button type="button" class="icon-only" aria-label="Close" (click)="closeSource()">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
+      </button>
+    </header>
+    <div class="source-pages">
+      @if (document.status === 'failed') {
+        <p class="error">Could not be processed: {{ document.error }}</p>
+      } @else if (document.status !== 'ready') {
+        <p class="note busy">Pages are not ready yet.</p>
+      } @else if (pages.error()) {
+        <p role="alert" class="error">The text could not be loaded.</p>
+      } @else if (pages.hasValue()) {
+        @for (page of pages.value(); track page.page_number) {
+          <article #article [id]="'page-' + page.page_number" tabindex="-1">
+            <h3>Page {{ page.page_number }}</h3>
+            @if (page.text) {
+              <pre tabindex="0">{{ page.text }}</pre>
+            } @else {
+              <p class="error">No readable text. This page may be a scan.</p>
+            }
+          </article>
         }
-      </section>
-    }
-  </div>
+      } @else {
+        <p class="unseen">Loading text…</p>
+        <div class="skeleton page-skeleton" aria-hidden="true"></div>
+      }
+    </div>
+  </section>
 }

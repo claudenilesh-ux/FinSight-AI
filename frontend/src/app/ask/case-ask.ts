@@ -13,6 +13,14 @@ import { AskAnswer, AskCitation, AskEvent, AskStage, CasesApi, CreditCase } from
 export const MOST_QUESTION_CHARACTERS = 500;
 export const GENERAL_ERROR = 'Could not get an answer. Please try again.';
 
+// Questions that show what the panel can do: one for the documents, one for a ratio,
+// and one more for the documents.
+const EXAMPLES = [
+  'Which bank provides the working capital facility?',
+  'What is the debt service coverage?',
+  'What security did the company give?',
+];
+
 // The words of the status line for each stage.
 export const STAGE_TEXT: Record<AskStage, string> = {
   routing: 'Reading the question…',
@@ -101,6 +109,15 @@ export class CaseAsk {
     return !this.running();
   });
 
+  protected readonly examples = EXAMPLES;
+  // The examples are only for an empty panel: they go away with the first letter typed.
+  protected readonly showExamples = computed(() => {
+    if (this.running() || this.answer() !== null || this.error() !== '') {
+      return false;
+    }
+    return this.question() === '';
+  });
+
   protected readonly stageText = computed(() => {
     const stage = this.stage();
     if (stage === null) {
@@ -121,6 +138,12 @@ export class CaseAsk {
   protected onInput(event: Event) {
     const box = event.target as HTMLInputElement;
     this.question.set(box.value);
+  }
+
+  // Put an example in the box. The analyst can change it before pressing Ask.
+  protected useExample(example: string, box: HTMLInputElement) {
+    this.question.set(example);
+    box.focus();
   }
 
   // Runs when the analyst presses Ask (or Enter in the box).

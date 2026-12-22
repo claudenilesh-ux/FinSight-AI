@@ -35,6 +35,7 @@ import {
   MemoSectionIn,
   MemoSectionName,
 } from '../api/cases-api';
+import { AgentTimeline } from './agent-timeline';
 
 // The API has the same limits and checks them again.
 export const MOST_REVIEWER_CHARACTERS = 100;
@@ -381,7 +382,7 @@ export function panelError(error: unknown): PanelError {
 
 @Component({
   selector: 'app-case-memo',
-  imports: [DatePipe],
+  imports: [AgentTimeline, DatePipe],
   styleUrl: './case-memo.css',
   templateUrl: './case-memo.html',
 })
@@ -420,6 +421,9 @@ export class CaseMemo {
   private requestNumber = 0;
 
   protected readonly runText = computed(() => runLine(this.run()));
+  // True while the latest run is queued or running. The main screen reads it too, to show
+  // a dot on the "Credit memo" tab.
+  readonly working = computed(() => isActive(this.run()));
 
   // Both start buttons wait while a run of either kind works or a start is on its way.
   protected readonly canStart = computed(() => {
