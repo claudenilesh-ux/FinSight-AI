@@ -76,15 +76,15 @@ The memo tab in the dark theme and at phone width (375 px), where the review com
 
 "Run a multi-agent review" starts a small team instead of one agent. A timeline shows one bar per agent, from when it started to when it ended. The three statement analysts run at the same time. "Run details" holds the full tables with status, steps and tokens:
 
-![Credit memo tab with the line "Running: Balance sheet analyst, Profit and loss analyst, Cash flow analyst" and three moving bars of the same length, one per analyst.](docs/screenshots/review-running.png)
+![Credit memo tab of a resumed review with the line "Running: Cash flow analyst (resumed once)". Run details shows the cash flow analyst twice in the Agents table: "Stopped, This attempt was interrupted (the worker stopped)." and "attempt 2, Running".](docs/screenshots/review-running.png)
 
-When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts' bars lie side by side in time, and the risk analyst starts after them:
+When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts' bars lie side by side in time, and the risk analyst starts after them. This review was resumed once after its worker was killed (see "Resume a review after a crash" below), so the cash flow analyst has a stopped bar and a second one:
 
-![A finished review of 14 steps. The timeline shows the three analysts (5.4 s each) at the same time, then the risk analyst (4.6 s), the writer (1.5 s) and the critic (0.1 s). Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
+![A finished review of 15 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.9 s), the cash flow analyst's stopped first attempt and its second attempt (9.2 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
 
 The finished review in the dark theme and at phone width (375 px):
 
-![Dark theme. The finished review's timeline, draft memo and review column.](docs/screenshots/review-dark.png)
+![Dark theme. The finished, resumed review's timeline, draft memo and review column.](docs/screenshots/review-dark.png)
 
 ![Phone width. The timeline, the draft memo and the review form one below the other.](docs/screenshots/review-phone.png)
 
@@ -100,7 +100,7 @@ The finished review in the dark theme and at phone width (375 px):
 | `backend/worker.py`     | Starts the background worker                         |
 | `backend/calculations/` | Loan payments and ratios                             |
 | `backend/rag/`          | Cuts pages into chunks and searches them (spec 05); routes questions, checks answers and builds them with citations (spec 06) |
-| `backend/agents/`       | The memo agent (spec 07): its loop, safeguards, tools, the claim check and the trace; the multi-agent review (spec 08a): the LangGraph graph, its agents, the critic and their trace |
+| `backend/agents/`       | The memo agent (spec 07): its loop, safeguards, tools, the claim check and the trace; the multi-agent review (spec 08a): the LangGraph graph, its agents, the critic and their trace; its checkpoints and lease (spec 08b) |
 | `backend/ai/`           | The one gateway for every model call, and the models |
 | `backend/database/`     | Database connection and tables                       |
 | `backend/migrations/`   | Database schema history                              |
@@ -133,7 +133,9 @@ API docs: http://127.0.0.1:8000/docs
 arq worker.WorkerSettings
 ```
 
-The worker also runs the memo agent (see "Draft a credit memo" below). Without a worker, uploads wait as "Processing…" and are read as soon as it starts, and agent runs wait as "Queued". If the worker or Redis is stopped in the middle of a job, nothing is lost: the job runs again, and a sweep every minute picks up anything left waiting. A file that cannot be read after 3 tries is marked "Could not be processed". An agent run is the exception: it is never run again, and a run lost this way is ended as "interrupted" by the sweep (after about 26 minutes); start a new one.
+The worker also runs the memo agent (see "Draft a credit memo" below). Without a worker, uploads wait as "Processing…" and are read as soon as it starts, and agent runs wait as "Queued". If the worker or Redis is stopped in the middle of a job, nothing is lost: the job runs again, and a sweep every minute picks up anything left waiting. A file that cannot be read after 3 tries is marked "Could not be processed". A single agent run is the exception: it is never run again, and a run lost this way is ended as "interrupted" by the sweep (after about 26 minutes); start a new one. A multi-agent review goes on by itself from its last checkpoint (see "Resume a review after a crash" below).
+
+After pulling a new version, run `python -m pip install -r requirements.txt` and `alembic upgrade head` again before starting the API and the worker. Spec 08b added two packages (`langgraph-checkpoint-postgres` 3.2.1 and `psycopg-pool` 3.3.4) and a migration (`add_review_resume`: the lease columns and the four checkpoint tables); a worker on an older database fails at its first review.
 
 In a third terminal, from the project folder, start the web app and open http://localhost:4200:
 
@@ -219,7 +221,7 @@ The agent evals (`.venv/bin/python evals/run.py agent`) measure that every memo 
 
 "Run a multi-agent review" in the "Credit memo" panel (or `POST /cases/<case id>/review-runs`, no body) starts a **review run** in the background worker (the job `run_review`). The API answers 202 at once, the panel polls the run every 2 seconds, and only one run of either kind (single agent or review) can be queued or running per case (else 409). The result is the same kind of draft memo as above, which a person edits, approves or rejects. FinSight never approves or rejects credit.
 
-**The graph** (`backend/agents/review_graph.py`, LangGraph 1.3.0, no checkpointer):
+**The graph** (`backend/agents/review_graph.py`, LangGraph 1.3.0, with PostgreSQL checkpoints):
 
 ```mermaid
 flowchart TD
@@ -243,8 +245,23 @@ flowchart TD
 - **Critic loop** (`agents/critic.py`, plain Python): runs spec 07's claim checks on the whole draft (digits, labels, citations, pages read in this run, decision words, planted instructions, ratios that need review). A refused draft goes back to the writer with at most 10 problems; after 3 refused drafts the run stops `critic_rounds`. Nothing reaches a memo without passing the same checks as a single-agent memo.
 - **Tracing is off.** LangGraph brings the LangSmith client, which can send traces to a cloud service. The one place that runs the graph (`invoke_graph`) does so inside `langsmith.tracing_context(enabled=False)`, and a test proves that nothing is sent even with `LANGSMITH_TRACING=true`. The trace is our own: `agent_tasks`, `agent_steps` and the log lines (`review agent:` per execution, `agent run: ... kind=review`).
 
-`GET /cases/<id>/agent-runs` lists runs of both kinds with their `kind`; `GET .../agent-runs/<run id>` adds `agents` (one row per agent execution, with its label) and steps with their `agent_label`. A review whose worker dies is not resumed: like a single run, it is ended `interrupted` by the sweep (after about 25 minutes). Resuming from checkpoints is spec 08b.
+`GET /cases/<id>/agent-runs` lists runs of both kinds with their `kind`; `GET .../agent-runs/<run id>` adds `agents` (one row per agent execution, with its label) and steps with their `agent_label`. Runs also carry `resumes` (0, 1 or 2): how many times a review was resumed after its worker died.
 
 Try it with the mock model in the same Dubai Star case as above: the mock follows a fixed script and the review completes in 14 steps (each analyst waits 0.2 s, so the overlap shows). Three new `LLM_MOCK_MODE` values break one rule on purpose: `plant_number` (the cash flow analyst submits "Debt service coverage is 4.75 times"; the critic sends the draft back and the second draft is clean), `stubborn_writer` (every draft says the company is approved; the run stops after 3 refused drafts, no memo) and `wrong_tool` (the balance sheet analyst asks for `search_documents`, which it is not allowed; it stops `model_output_unusable` and the run stops `agent_stopped`). `obey_injection` makes the risk analyst quote the planted lines of the management letter; the critic refuses them every round.
 
 The multi-agent evals (`.venv/bin/python evals/run.py multi_agent`) measure that every memo number matches the engine, every claim is cited, every run ends within its limits with the expected reason, the analysts overlap, the critic catches the planted number, nothing leaks between cases, and compare the single agent with the review; see `evals/README.md`. On a computer with Ollama: `.venv/bin/python evals/run.py multi_agent --provider ollama` (set `OLLAMA_NUM_PARALLEL` above 1 for the analysts to really run in parallel).
+
+## Resume a review after a crash
+
+If the worker dies during a review (killed, out of memory, the computer restarts), the review **goes on by itself** from where it stopped, usually within about four minutes, and the agents that had already finished are **not run again**. Start a worker again (`arq worker.WorkerSettings`); nothing else is needed. The run line then ends "(resumed once)", and the Agents table shows the interrupted agent twice: the first row "Stopped: This attempt was interrupted (the worker stopped).", the second labelled `attempt 2`. A single-agent memo run (spec 07) is still never resumed.
+
+How it works (`backend/agents/review_checkpoints.py`, `agents/review_store.py`, `jobs/review.py`):
+
+- **Checkpoints.** LangGraph saves the review's state in PostgreSQL after every step of the graph (library `langgraph-checkpoint-postgres` 3.2.1, which brings `psycopg-pool`; free and open source, nothing leaves the computer). When one of the three parallel analysts finishes, its result is saved at once. On resume, LangGraph loads the last save and runs only the agents that had not finished. The four checkpoint tables come from our Alembic migration, not from the library, and a run's checkpoints are deleted when it ends.
+- **The lease.** A running review belongs to the job that holds its lease (a random token and an expiry time, kept only in the database). Every write of the job, checkpoints included, first renews the lease **in the same database transaction**; if another job has taken the run over meanwhile, the write is refused and nothing is saved. So two jobs can never both write to one review. A live job writes at least every 150 s; a dead one stops renewing.
+- **The review sweep** (every minute) finds a running review whose lease ran out, gives it a new lease and a new **claim number**, and queues a resume job named `review-run:<run id>:claim-<n>`. The job is given only the run id and the claim number, never the token, because the worker logs every job's arguments.
+- **Resume.** The resume job counts the resume when it really starts (at most 2), marks the interrupted agent's attempt as stopped, checks that the saved state belongs to the run's own case (otherwise the run ends with an error and nothing runs), and goes on from the checkpoint. A resumed agent starts again from its first step, with the tokens and steps it had already spent taken off its budgets. A review whose worker dies a third time ends "Stopped: The run was interrupted (the worker stopped). Start a new run. (resumed twice)".
+
+Try it with the mock model: start the API and a worker with `LLM_MOCK_MODE=slow_cash_flow` (the cash flow analyst waits 3 s before each answer; everything else answers as `normal`), run a multi-agent review on a Dubai Star case, and while the run line shows only "Running: Cash flow analyst", stop the worker with `kill -9 <pid>`. Start a normal worker. After the lease runs out (150 s, or 100 s with `LLM_DEADLINE_SECONDS=10`) and the next sweep, the review finishes "(resumed once)" with the same memo as a run that was never interrupted.
+
+The multi-agent evals include this: `.venv/bin/python evals/run.py multi_agent` kills a real worker while the cash flow analyst works, starts a second one and checks that the run completes with the same memo, that the finished analysts made no model call after the kill, and that no lease token appears in any log line.

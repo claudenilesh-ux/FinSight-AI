@@ -42,7 +42,7 @@ it('draws a working agent to the end of the line, without a time', () => {
 
 it('names later rounds, and has no bars before the first agent starts', () => {
   const [, again] = timelineBars(run('completed', [task('critic', 0, 1), task('critic', 1, 2, 2)]));
-  expect(again.label).toBe('critic (2)');
+  expect(again.label).toBe('critic · attempt 2');
   expect(again.key).toBe('critic/2');
   expect(timelineBars(run('queued', []))).toEqual([]);
 });
