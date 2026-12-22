@@ -236,6 +236,19 @@ def end_execution(ex: Execution, reason: str) -> None:
     )
 
 
+# A skipped analyst (no ratio value in its statement) also writes its one
+# "review agent:" line, so every task row has a line (R19).
+def log_skipped(run_id, trace_id, agent: str, execution: int) -> None:
+    logger.info(
+        "review agent: run_id=%s trace_id=%s agent=%s execution=%d status=skipped "
+        "stop_reason=skipped steps=0 tokens_in=0 tokens_out=0 seconds=0.0",
+        run_id,
+        trace_id,
+        agent,
+        execution,
+    )
+
+
 # Only the type of the error: its message could hold document text.
 def log_agent_error(ex: Execution, error: Exception) -> None:
     logger.error(

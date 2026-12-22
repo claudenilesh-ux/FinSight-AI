@@ -1,4 +1,5 @@
-"""The agent job, its time limits and the sweep of lost runs (spec 07, R13 and R17)."""
+"""The agent job, its time limits and the sweep of lost runs (spec 07, R13 and R17;
+spec 08a, R13 and R14: the review job in the worker and the sweep of lost reviews)."""
 
 import asyncio
 import logging
@@ -8,7 +9,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 import jobs.agent
@@ -16,13 +17,15 @@ import worker
 from agents.loop import STOP_MESSAGES
 from ai.settings import MOCK_MODES
 from database.connection import engine
-from database.tables import AgentRunRow, MemoRow
+from database.tables import AgentRunRow, AgentTaskRow, MemoRow
 from jobs.agent import run_agent_job, sweep_agent_runs
-from jobs.queue import RUN_AGENT
+from jobs.queue import RUN_AGENT, RUN_REVIEW
+from jobs.review import run_review_job
 from jobs.settings import JobSettings, SettingsError, read_job_settings
 from jobs.time_limits import arq_agent_timeout, worker_lock_seconds
 from test_agent_loop import case_a, clock, new_run  # noqa: F401 (fixtures)
 from test_documents import new_case
+from test_review_loop import new_review_run
 
 ENV_EXAMPLE = Path(__file__).parents[2] / ".env.example"
 
@@ -260,18 +263,28 @@ def test_the_lock_follows_a_long_agent(monkeypatch):
     assert worker_lock_seconds(job_settings(agent_timeout=600)) == 900
 
 
-def test_the_worker_has_three_functions_with_their_timeouts():
+def test_the_worker_has_four_functions_with_their_timeouts():
     functions = worker.worker_functions(job_settings())
     by_name = {}
     for function in functions:
         by_name[function.name] = function
-    assert sorted(by_name) == ["index_document", "process_document", "run_agent"]
+    assert sorted(by_name) == ["index_document", "process_document", "run_agent", "run_review"]
     deadline = worker.ai.settings.read_settings().deadline_seconds
     assert by_name[RUN_AGENT].timeout_s == arq_agent_timeout(300, deadline)
     # A lost run is not run again: the sweep ends it (R17).
     assert by_name[RUN_AGENT].max_tries == 1
+    # The review (spec 08a, R13): the agent's own time limit, never run twice.
+    assert by_name[RUN_REVIEW].timeout_s == arq_agent_timeout(300, deadline)
+    assert by_name[RUN_REVIEW].max_tries == 1
+    assert by_name[RUN_REVIEW].coroutine is run_review_job
     assert by_name["process_document"].timeout_s == 570
     assert by_name["index_document"].timeout_s == 750
+
+
+def test_the_review_leaves_the_worker_lock_unchanged(monkeypatch):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    assert worker_lock_seconds(job_settings()) == 760
+    assert arq_agent_timeout(300, 60) == 450
 
 
 def test_the_worker_sweeps_agent_runs_every_minute():
@@ -304,17 +317,137 @@ def test_a_wrong_agent_timeout_gives_a_clear_error(monkeypatch, value):
         read_job_settings()
 
 
-def test_env_example_documents_the_agent_timeout_and_every_mock_mode():
-    lines = ENV_EXAMPLE.read_text().splitlines()
-    assert "AGENT_TIMEOUT_SECONDS=300" in lines
-    # The comment block right above LLM_MOCK_MODE lists the fourteen modes.
-    position = lines.index("LLM_MOCK_MODE=normal")
+# The comment block right above a line of .env.example, as one text.
+def comment_above(lines: list[str], line: str) -> str:
+    position = lines.index(line)
     comment = []
     number = position - 1
     while number >= 0 and lines[number].startswith("#"):
         comment.insert(0, lines[number])
         number = number - 1
-    comment_text = " ".join(comment)
-    assert len(MOCK_MODES) == 14
+    return " ".join(comment)
+
+
+def test_env_example_documents_the_agent_timeout_and_every_mock_mode():
+    lines = ENV_EXAMPLE.read_text().splitlines()
+    assert "AGENT_TIMEOUT_SECONDS=300" in lines
+    # The comment block right above LLM_MOCK_MODE lists the seventeen modes.
+    comment_text = comment_above(lines, "LLM_MOCK_MODE=normal")
+    assert len(MOCK_MODES) == 17
+    assert "seventeen modes" in comment_text
     for mode in MOCK_MODES:
         assert mode in comment_text, mode
+
+
+def test_env_example_says_langsmith_tracing_is_always_off():
+    text_of_file = ENV_EXAMPLE.read_text()
+    assert "LangSmith tracing is always off" in text_of_file
+    assert "Nothing is ever sent to LangSmith" in text_of_file
+    # No LangSmith setting is offered as a key to fill in.
+    for line in text_of_file.splitlines():
+        if not line.startswith("#"):
+            assert "LANGSMITH" not in line, line
+            assert "LANGCHAIN" not in line, line
+
+
+# ---------- The sweep of lost reviews (spec 08a, R14) ----------
+
+
+def new_queued_review(case_id) -> UUID:
+    run_id = new_review_run(case_id)
+    set_run(run_id, status="queued", started_at=None)
+    return run_id
+
+
+def add_task(run_id, agent: str, status: str, stop_reason=None) -> None:
+    finished_at = None
+    if status != "running":
+        finished_at = func.now()
+    with Session(engine) as session:
+        session.add(
+            AgentTaskRow(
+                run_id=run_id,
+                agent=agent,
+                execution=1,
+                status=status,
+                stop_reason=stop_reason,
+                finished_at=finished_at,
+            )
+        )
+        session.commit()
+
+
+def task_row(run_id, agent: str) -> AgentTaskRow:
+    with Session(engine) as session:
+        query = session.query(AgentTaskRow).filter_by(run_id=run_id, agent=agent)
+        return query.one()
+
+
+def test_the_sweep_ends_an_old_review_and_its_running_tasks(monkeypatch, caplog):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    old_review = new_review_run(new_case())
+    add_task(old_review, "balance_sheet_analyst", "running")
+    add_task(old_review, "cash_flow_analyst", "completed", "completed")
+    set_run(old_review, steps_used=4, tokens_in=120, tokens_out=30)
+    make_run_old(old_review, 1521)
+    caplog.set_level(logging.INFO, logger="ai.agent")
+
+    assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 1
+
+    run = run_row(old_review)
+    assert run.status == "stopped"
+    assert run.stop_reason == "interrupted"
+    assert run.finished_at is not None
+    running = task_row(old_review, "balance_sheet_analyst")
+    assert running.status == "stopped"
+    assert running.stop_reason == "interrupted"
+    assert running.finished_at is not None
+    # A task that had ended keeps its end.
+    done = task_row(old_review, "cash_flow_analyst")
+    assert (done.status, done.stop_reason) == ("completed", "completed")
+
+    lines = run_end_lines(caplog)
+    assert len(lines) == 1
+    assert f"run_id={old_review}" in lines[0]
+    assert "stop_reason=interrupted" in lines[0]
+    assert "steps=4 " in lines[0]
+    assert "tokens_in=120 tokens_out=30" in lines[0]
+    assert lines[0].endswith("kind=review stopped_agent=None")
+
+
+def test_the_sweep_leaves_a_fresh_review_and_its_tasks_alone(monkeypatch):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    fresh = new_review_run(new_case())
+    add_task(fresh, "writer", "running")
+    make_run_old(fresh, 1519)
+
+    assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 0
+
+    assert run_row(fresh).status == "running"
+    task = task_row(fresh, "writer")
+    assert task.status == "running"
+    assert task.stop_reason is None
+    assert task.finished_at is None
+
+
+def test_the_sweep_ends_an_old_queued_review(monkeypatch, caplog):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    queued = new_queued_review(new_case())
+    make_run_old(queued, 1521)
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 1
+    assert run_row(queued).stop_reason == "interrupted"
+    lines = run_end_lines(caplog)
+    assert len(lines) == 1
+    assert lines[0].endswith("kind=review stopped_agent=None")
+
+
+def test_the_sweep_line_of_a_single_run_says_kind_single(monkeypatch, caplog):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    single = new_run(new_case())
+    make_run_old(single, 1521)
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 1
+    lines = run_end_lines(caplog)
+    assert len(lines) == 1
+    assert lines[0].endswith("kind=single stopped_agent=None")

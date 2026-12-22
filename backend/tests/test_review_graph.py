@@ -1,3 +1,4 @@
+import logging
 """The graph of the multi-agent review (spec 08a, R3, R4, R6, R10, R18, R26).
 
 The graph runs on seeded cases with the mock (or a wrapper around it), the real tools
@@ -316,7 +317,7 @@ def test_a_case_without_a_ratio_value_stops_at_the_supervisor(clock):
     assert memos_of(run_id) == []
 
 
-def test_only_the_analysts_with_a_ratio_value_run(clock, case_a, monkeypatch):
+def test_only_the_analysts_with_a_ratio_value_run(clock, case_a, monkeypatch, caplog):
     # A hand-built analysis: only the cash flow ratios have a value.
     def only_cash_flow(case_id, session):
         analysis = analyse_case(case_id, session)
@@ -331,9 +332,19 @@ def test_only_the_analysts_with_a_ratio_value_run(clock, case_a, monkeypatch):
 
     monkeypatch.setattr(agents.review_graph, "analyse_case", only_cash_flow)
     provider = CountingProvider()
+    caplog.set_level(logging.INFO, logger="ai.agent")
     run_id, state = review(case_a["case_id"], provider)
 
     assert state["plan"] == ["cash_flow_analyst"]
+    # A skipped analyst also writes its one "review agent:" line (R19).
+    for agent in ["balance_sheet_analyst", "profit_and_loss_analyst"]:
+        lines = []
+        for record in caplog.records:
+            message = record.getMessage()
+            if message.startswith("review agent:") and f"agent={agent} " in message:
+                lines.append(message)
+        assert len(lines) == 1, lines
+        assert "status=skipped stop_reason=skipped steps=0 tokens_in=0 tokens_out=0" in lines[0]
     for agent in ["balance_sheet_analyst", "profit_and_loss_analyst"]:
         task = task_of(run_id, agent)
         assert task["status"] == "skipped"

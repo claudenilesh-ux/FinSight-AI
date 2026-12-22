@@ -30,6 +30,7 @@ from agents.claims import SECTIONS
 from agents.review_agents import AGENT_LIMITS, ANALYST_RATIOS, ANALYSTS
 from agents.review_loop import (
     agent_context,
+    log_skipped,
     run_critic,
     run_tool_agent,
     run_writer,
@@ -187,7 +188,8 @@ class ReviewNodes:
     # Writes only the analyst's own key of each channel.
     def analyst(self, agent: str, state: ReviewState) -> dict:
         if agent not in state.get("plan", []):
-            skip_task(self.run_id, agent)
+            execution = skip_task(self.run_id, agent)
+            log_skipped(self.run_id, self.trace_id, agent, execution)
             return {
                 "findings": {agent: []},
                 "agent_ends": {agent: "skipped"},
