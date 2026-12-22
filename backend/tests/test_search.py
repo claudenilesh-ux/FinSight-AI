@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 import ai.gateway
 import rag.search
-from ai.mock_embedding import DIMENSIONS
+from ai.mock_embedding import DIMENSIONS, mock_vector
 from ai.providers import (
     MOCK_EMBEDDING_MODEL,
     EmbeddingAnswer,
@@ -234,6 +234,80 @@ def test_a_document_indexed_with_another_model_is_not_indexed_yet(indexed_case):
         }
     ]
     assert indexed_case["trading_id"] not in document_ids_of(answer)
+
+
+# Chunks of another model stored for a searchable document are never returned, in the
+# keyword and vector halves: both SQL queries filter on the current model.
+OTHER_MODEL_QUESTION = "marmalade Zanzibar"
+
+
+def test_chunks_of_another_model_are_never_returned(indexed_case):
+    other_text = "The company exports marmalade to Zanzibar."
+    with Session(engine) as session:
+        row = ChunkRow(
+            document_id=UUID(indexed_case["notes_id"]),
+            case_id=UUID(indexed_case["case_id"]),
+            page_number=1,
+            chunk_index=900,
+            section=None,
+            text=other_text,
+            # The question's own vector: without the model filter it would be first.
+            embedding=mock_vector(OTHER_MODEL_QUESTION),
+            embedding_model="some-other-model",
+        )
+        session.add(row)
+        session.commit()
+        other_chunk_id = str(row.id)
+
+    # Setup check: the notes document is still searchable with the current model, and
+    # vector search returns every current-model chunk (k is larger than their count).
+    with Session(engine) as session:
+        current_chunks = session.scalar(
+            text("SELECT count(*) FROM chunks WHERE case_id = :id AND embedding_model = :model"),
+            {"id": indexed_case["case_id"], "model": MOCK_EMBEDDING_MODEL},
+        )
+    assert 0 < current_chunks < 20
+    answer = search(indexed_case["case_id"], OTHER_MODEL_QUESTION, "vector", k=20)
+    assert answer["documents_searched"] == 2
+    assert len(answer["results"]) == current_chunks
+
+    for mode in ("keyword", "vector", "hybrid"):
+        answer = search(indexed_case["case_id"], OTHER_MODEL_QUESTION, mode, k=20)
+        assert other_chunk_id not in chunk_ids_in(answer), mode
+        for result in answer["results"]:
+            assert result["text"] != other_text, mode
+    # No current-model chunk has these words, so keyword finds nothing at all.
+    assert search(indexed_case["case_id"], OTHER_MODEL_QUESTION, "keyword")["results"] == []
+
+
+# A document that matches several reasons gets the first one in the list.
+@pytest.mark.parametrize(
+    "columns, expected",
+    [
+        # not_read before index_failed
+        ({"status": "failed", "search_status": "failed"}, "not_read"),
+        # index_failed before not_indexed_yet (another model)
+        ({"search_status": "failed", "search_model": "some-other-model"}, "index_failed"),
+        # not_indexed_yet before other_company
+        ({"search_model": "some-other-model"}, "not_indexed_yet"),
+    ],
+)
+def test_the_first_matching_reason_wins(process_now, index_now, columns, expected):
+    case_id = new_case("Dubai Star Trading LLC")
+    al_noor_pdf = make_pdf(
+        "Al Noor Foods LLC\nNotes to the financial statements\n"
+        "Note 1. Pistachio orchards\nThe company grows pistachio orchards in Kerman."
+    )
+    document_id = add_document(process_now, index_now, case_id, al_noor_pdf, "al-noor.pdf")
+    # Setup check: as it is, the document is another company's.
+    answer = search(case_id, BANK_QUESTION, "keyword")
+    assert answer["not_searchable"][0]["reason"] == "other_company"
+
+    set_document_columns(document_id, **columns)
+    answer = search(case_id, BANK_QUESTION, "keyword")
+    assert answer["not_searchable"] == [
+        {"document_id": document_id, "filename": "al-noor.pdf", "reason": expected}
+    ]
 
 
 def test_model_down_and_nothing_indexed_makes_no_embedding_call(
@@ -674,6 +748,63 @@ def test_the_limits_themselves_are_accepted(parameters):
     case_id = new_case()
     response = client.get(f"/cases/{case_id}/search", params=parameters)
     assert response.status_code == 200, response.text
+
+
+# PostgreSQL text cannot hold a NUL character, so the question is refused with 422
+# before any query, in every mode.
+NUL_QUESTION = "cash\x00secret-question-words"
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "vector", "keyword"])
+def test_a_question_with_a_nul_character_is_422(indexed_case, mode):
+    parameters = {"q": NUL_QUESTION, "mode": mode}
+    response = client.get(f"/cases/{indexed_case['case_id']}/search", params=parameters)
+    assert response.status_code == 422, response.text
+    assert "The question must not contain a NUL character." in response.text
+
+
+def test_a_question_with_a_nul_character_is_never_logged(indexed_case, caplog):
+    caplog.set_level(logging.DEBUG)
+    for mode in ("hybrid", "vector", "keyword"):
+        parameters = {"q": NUL_QUESTION, "mode": mode}
+        response = client.get(f"/cases/{indexed_case['case_id']}/search", params=parameters)
+        assert response.status_code == 422, response.text
+    for record in caplog.records:
+        # httpx2 is the test client itself: it logs the URL it sent, not the server.
+        if record.name in ("httpx", "httpx2"):
+            continue
+        line = record.getMessage()
+        if record.exc_text:
+            line = line + record.exc_text
+        assert "secret-question-words" not in line, record.name
+
+
+# A document deleted by another request between the candidate queries and the loading
+# of the chunks: its candidates are skipped, the search does not fail.
+@pytest.mark.parametrize("mode", ["hybrid", "vector", "keyword"])
+def test_a_document_deleted_during_the_search_is_skipped(indexed_case, monkeypatch, mode):
+    original_load_chunks = rag.search.load_chunks
+    deleted = []
+
+    def load_chunks_after_a_delete(session, chunk_ids):
+        # Another session deletes the document of the first candidate right now.
+        with Session(engine) as other:
+            document_id = other.get(ChunkRow, chunk_ids[0]).document_id
+            other.execute(delete(DocumentRow).where(DocumentRow.id == document_id))
+            other.commit()
+            deleted.append(str(document_id))
+        return original_load_chunks(session, chunk_ids)
+
+    monkeypatch.setattr(rag.search, "load_chunks", load_chunks_after_a_delete)
+    answer = search(indexed_case["case_id"], "cash bank facility revenue", mode, k=20)
+
+    # Setup check: one document really was deleted during the search.
+    assert len(deleted) == 1
+    assert deleted[0] not in document_ids_of(answer)
+    # The other document still gives results.
+    assert len(answer["results"]) > 0
+    for result in answer["results"]:
+        assert result["document_id"] != deleted[0]
 
 
 def test_a_request_body_is_refused():

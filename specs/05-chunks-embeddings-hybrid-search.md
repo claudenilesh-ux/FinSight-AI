@@ -142,6 +142,7 @@ Worked by hand for the RRF test (R18): chunk X is rank 1 in keyword and rank 3 i
 
 - **Question empty, only spaces, only punctuation ("???"):** 422 "The question must contain a letter or a digit."
 - **Question of 500 characters:** accepted. **501:** 422.
+- **Question with a NUL character (`\x00`), in any mode:** 422 "The question must not contain a NUL character." (PostgreSQL text cannot hold it; added after the verifier found a 500, 2026-12-22).
 - **`k` = 1 and 20:** accepted. **0, 21, "abc":** 422. **`mode` = "semantic":** 422.
 - **Unknown query parameter (`?q=x&top=3`) or a request body:** 422 (mistakes.md: an endpoint without a body model refuses a body).
 - **Question of only stop words ("what is the"):** 200; no keyword candidates, so every result has `keyword_rank: null`; in `mode=keyword`, `results: []`.

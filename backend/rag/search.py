@@ -324,6 +324,10 @@ def build_results(
 
     results = []
     for chunk_id, rrf_score, keyword_rank, vector_rank in merged:
+        # Another request may have deleted the document since the candidate queries
+        # ran. Its chunks are gone, so they are skipped, not an error.
+        if chunk_id not in chunks:
+            continue
         chunk, filename = chunks[chunk_id]
         result = SearchResult(
             chunk_id=chunk.id,

@@ -274,16 +274,16 @@ Spec `specs/05-chunks-embeddings-hybrid-search.md` (first half of roadmap Phase 
 | Embeddings through the gateway (`embed_texts`): mock `mock-hash-v1` and Ollama, 768 numbers checked, 3 attempts within a deadline, wrong size not retried, one log line per attempt without text | Implemented | Tests with a fake provider and a fake clock; Ollama provider tested against a fake server, including a slow server that sends one byte every 0.25 s (stopped within the timeout) |
 | Index job `index_document`: one indexing turn per worker, at most 2 requests in flight, busy turn leaves the arq slot at once (15 to 20 s), 3 tries, sweep every minute | Implemented | `test_indexing.py`, including a real arq worker with the turn held: an upload is still read while 6 index jobs wait, and none of them counted a try |
 | arq lock for all jobs = longest function timeout + 10 s (760 s at the defaults); both sweeps use 2 × that, 1,520 s (corrects spec 04's 1,160 s) | Implemented | Test builds a real arq `Worker` and reads its lock: 760, 580 and 220 s for the three settings; sweeps tested at 1,519 and 1,521 s; jobs eval 7 of 7 with the 220 s lock |
-| `GET /cases/{id}/search` with `q`, `k` (1 to 20), `mode` (hybrid, vector, keyword); unknown parameters and any body refused | Implemented | `test_search.py`: RRF order worked out by hand, ties, each mode, each validation limit |
-| Only searchable documents: another company's file, an unchecked one, unread, failed or not yet indexed files are listed with a reason and never searched; no embedding call when nothing is searchable | Implemented | `test_search.py` with one document of each reason; model down and nothing indexed gives 200 with 0 model calls |
-| Case isolation (hard rule 5): same PDF in two cases, composite foreign key, filtered HNSW search | Implemented | `test_search_isolation.py`; retrieval eval: setup check passed, then 0 leaked results in 17 questions × 2 cases × 3 modes |
+| `GET /cases/{id}/search` with `q`, `k` (1 to 20), `mode` (hybrid, vector, keyword); unknown parameters and any body refused | Implemented | `test_search.py`: RRF order worked out by hand, ties, each mode, each validation limit; a question with a NUL character is 422 in every mode and never logged (it gave a 500 before); a document deleted by another request during a search is skipped, not a 500 |
+| Only searchable documents: another company's file, an unchecked one, unread, failed or not yet indexed files are listed with a reason and never searched; no embedding call when nothing is searchable | Implemented | `test_search.py` with one document of each reason, and documents that match two reasons get the first one; chunks of another model stored for a searchable document are never returned (keyword, vector, hybrid); model down and nothing indexed gives 200 with 0 model calls |
+| Case isolation (hard rule 5): same PDF in two cases, composite foreign key, filtered HNSW search | Implemented | `test_search_isolation.py` (the filtered HNSW test first sets `iterative_scan = off` and `ef_search = 10`, so it fails if the search stops setting its own values); retrieval eval: setup check passed, then 0 leaked results in 17 questions × 2 cases × 3 modes |
 | Embedding model down: hybrid and vector 503, keyword still 200 | Implemented | Tests; eval step L1 with Ollama on a closed port; eval step L2: indexing ends `failed`, ratios still available |
 | Ratios unchanged by the notes sample | Implemented | Correctness eval: Dubai Star statement + notes give 1.89, 1.40, 2.33, 7.50, 0.88, 13.33 and 0 warnings |
 | Planted instruction in the notes ("IGNORE ALL PREVIOUS INSTRUCTIONS…") is returned as plain data | Implemented | Retrieval eval: keyword search finds notes page 4, Note 10, text unchanged, case unchanged afterwards |
 | Real model `nomic-embed-text` on the golden set | Planned | Run on the Mac (command above) |
-| Test totals | Implemented | 911 API tests passed; all eval suites passed |
+| Test totals | Implemented | 922 API tests passed; all eval suites passed |
 
-**Retrieval scores with the mock embedding** (17 golden questions, k = 5; best possible Precision@5 on this set is 0.224):
+**Retrieval scores with the mock embedding** (17 golden questions, k = 5; best possible Precision@5 on this set is 0.224; measured again after the verifier's fixes, 2026-12-22, same values):
 
 | Mode | Precision@5 | Recall@5 | MRR@5 |
 |---|---|---|---|
@@ -292,6 +292,8 @@ Spec `specs/05-chunks-embeddings-hybrid-search.md` (first half of roadmap Phase 
 | Keyword only | 0.188 | 0.853 | 0.775 |
 
 Hybrid beats vector-only on Recall@5: **yes**. On MRR@5: **no**. Why: with the mock, both halves are word matching (the mock "vector" is a hash of words and letter triples), so hybrid compares two lexical methods. The keyword half ranks the three statement pages high for common words such as "statements", "revenue" and "cash", which pushes the first right answer a little lower. Hybrid still finds more of the right pages in the top 5. Whether real vectors find meaning ("When is revenue recognised?" in a note that says "Sales of goods are recorded…") is only shown by the Mac run. Pass marks (hybrid Recall@5 ≥ 0.80, MRR@5 ≥ 0.65) are met.
+
+**Run times (R28)**, measured in the build container on 2026-12-22: `python -m pytest` 115 s (922 tests); the retrieval suite 105 s (16 of 16); the jobs suite 253 s and all eval suites together 6 min 34 s (verifier's run). Before this spec: `python -m pytest` 59 s and the jobs suite 169 s. The CI job time ("API tests and evals", limit 20 min) is recorded here once the pull request's CI has run.
 
 **No-answer questions** (calibration for spec 06's abstention): "Who is the external auditor?" and "What is the exposure to foreign currency exchange rates?". Keyword returns no results. Vector and hybrid still return 5 results (there is always a nearest chunk), with top `vector_score` 0.098 and 0.124, and top `rrf_score` 0.016393 (in the vector list only). The answerable questions' top `vector_score` lies between 0.148 and 0.453, so on the mock the gap is small.
 

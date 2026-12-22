@@ -233,7 +233,8 @@ def test_filtered_hnsw_search_returns_the_right_rows(hnsw_cases):
         session.execute(text("SET LOCAL enable_seqscan = off"))
 
         # Positive case: the plan uses HNSW, and the real vector half (with its own
-        # SET LOCALs: strict_order, ef_search 100) returns A's 3 chunks.
+        # SET LOCALs: strict_order, ef_search 100) returns A's 3 chunks, even when the
+        # transaction had the bad settings before.
         # The same SQL as the search, with the vector bound as a pgvector value.
         explain = text("EXPLAIN " + VECTOR_SQL.text).bindparams(
             bindparam("vector", type_=Vector(DIMENSIONS))
@@ -243,6 +244,11 @@ def test_filtered_hnsw_search_returns_the_right_rows(hnsw_cases):
         for row in plan_rows:
             plan = plan + row[0] + "\n"
         assert "Index Scan using ix_chunks_embedding_hnsw" in plan, plan
+        # The bad settings first, so the test fails if vector_candidates ever stops
+        # setting strict_order and ef_search 100 itself (pgvector 1.0.0 already
+        # defaults to strict_order, which would hide a missing SET LOCAL).
+        session.execute(text("SET LOCAL hnsw.iterative_scan = off"))
+        session.execute(text("SET LOCAL hnsw.ef_search = 10"))
         candidates = vector_candidates(
             session, case_a, MOCK_EMBEDDING_MODEL, [document_a], vector, 3
         )
@@ -251,6 +257,10 @@ def test_filtered_hnsw_search_returns_the_right_rows(hnsw_cases):
             assert candidate.document_id == document_a
             found_texts.add(session.get(ChunkRow, candidate.chunk_id).text)
         assert found_texts == set(A_TEXTS)
+        # With strict_order even ef_search 10 finds the rows, so the setting itself is
+        # checked too: vector_candidates must have set both.
+        assert session.scalar(text("SHOW hnsw.iterative_scan")) == "strict_order"
+        assert session.scalar(text("SHOW hnsw.ef_search")) == "100"
 
         # Negative case: without the iterative scan and with a small ef_search, the
         # same filtered query loses rows. It proves the iterative scan is what keeps

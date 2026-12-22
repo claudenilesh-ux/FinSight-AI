@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MOST_QUESTION_CHARACTERS = 500
 NEEDS_LETTER_OR_DIGIT = "The question must contain a letter or a digit."
-QUESTION_TOO_LONG = f"The question can have at most {MOST_QUESTION_CHARACTERS} characters."
+HAS_NUL_CHARACTER = "The question must not contain a NUL character."
+QUESTION_TOO_LONG =f"The question can have at most {MOST_QUESTION_CHARACTERS} characters."
 
 # The three ways to search: both halves merged, or one half alone (for comparison).
 SearchMode = Literal["hybrid", "vector", "keyword"]
@@ -28,9 +29,12 @@ class SearchQuery(BaseModel):
     mode: SearchMode = "hybrid"
 
     # The question is stripped, must hold a letter or a digit, and is at most 500 long.
+    # A NUL character is refused: PostgreSQL text cannot hold it, so the query would fail.
     @field_validator("q")
     @classmethod
     def check_question(cls, question: str) -> str:
+        if "\x00" in question:
+            raise ValueError(HAS_NUL_CHARACTER)
         question = question.strip()
         if len(question) > MOST_QUESTION_CHARACTERS:
             raise ValueError(QUESTION_TOO_LONG)
