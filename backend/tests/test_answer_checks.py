@@ -2,7 +2,12 @@
 
 import pytest
 
-from rag.answer_checks import REQUIREMENT_WORDS, AnswerOutput, AnswerSentence, check_answer
+from rag.answer_checks import (
+    REQUIREMENT_PHRASES,
+    AnswerOutput,
+    AnswerSentence,
+    check_answer,
+)
 from rag.routing import RATIO_ALIASES
 
 # Every ratio alias of the router, each tested on its own below.
@@ -225,6 +230,89 @@ def test_a_scale_word_on_a_number_the_source_writes_plainly_fails():
     assert problems == ["sentence 1 has numbers that are not in its sources: 500,000 million"]
 
 
+# ---------- A scaled number never passes bare (third PR 8 review, 2026-12-22) ----------
+
+
+def test_the_bare_number_of_a_scaled_amount_fails():
+    # The review's example: "AED 2 million" in the source does not allow "AED 2".
+    sources = sources_with_text("The company has a term loan line of AED 2 million.")
+    problems = check_answer(answered(("The facility limit is AED 2.", [3])), sources)
+    assert "sentence 1 has numbers that are not in its sources: 2" in problems
+
+
+def test_a_scaled_value_fails_bare_even_when_the_source_also_writes_it_bare():
+    # "Note 2" writes 2 bare, but the source's "AED 2 million" still refuses "AED 2".
+    source = "Note 2. Borrowings\nThe company has a term loan line of AED 2 million."
+    sources = sources_with_text(source)
+    problems = check_answer(answered(("The term loan line is AED 2.", [3])), sources)
+    assert problems == ["sentence 1 has numbers that are not in its sources: 2"]
+
+
+def test_the_bare_decimal_of_a_scaled_amount_fails():
+    sources = sources_with_text("The company has a term loan line of AED 1.5 mn.")
+    problems = check_answer(answered(("The term loan line is AED 1.5.", [3])), sources)
+    assert "sentence 1 has numbers that are not in its sources: 1.5" in problems
+
+
+# A statement headed "AED '000": its bare numbers are thousands.
+THOUSANDS_PAGE = "Statement of financial position (AED '000)\nCash and bank balances 310"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "(AED '000)",
+        "AED 000",
+        "AED'000",
+        "AED (000)",
+        "AED 000s",
+        "AED ’000",
+        "USD '000",
+        "Amounts in thousands",
+        "thousands of AED",
+    ],
+)
+def test_each_thousands_header_refuses_a_bare_number(header):
+    sources = sources_with_text(f"Statement {header}\nCash and bank balances 310")
+    problems = check_answer(answered(("Cash and bank balances are 310.", [3])), sources)
+    assert problems == ["sentence 1 has numbers that are not in its sources: 310"]
+
+
+def test_a_number_of_a_thousands_page_passes_with_the_word_thousand():
+    sources = sources_with_text(THOUSANDS_PAGE)
+    text = "Cash and bank balances are AED 310 thousand."
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+def test_a_number_of_a_thousands_page_passes_when_the_sentence_names_the_unit():
+    sources = sources_with_text(THOUSANDS_PAGE)
+    text = "Cash and bank balances are 310 (AED '000)."
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+def test_a_number_of_a_thousands_page_fails_with_the_word_million():
+    sources = sources_with_text(THOUSANDS_PAGE)
+    problems = check_answer(answered(("Cash and bank balances are AED 310 million.", [3])), sources)
+    assert problems == ["sentence 1 has numbers that are not in its sources: 310 million"]
+
+
+def test_a_millions_header_refuses_a_bare_number():
+    sources = sources_with_text("Statement (USD millions)\nRevenue 4.2")
+    problems = check_answer(answered(("Revenue is 4.2.", [3])), sources)
+    assert problems == ["sentence 1 has numbers that are not in its sources: 4.2"]
+    assert check_answer(answered(("Revenue is USD 4.2 million.", [3])), sources) == []
+
+
+def test_a_plain_page_cited_with_a_thousands_page_keeps_its_numbers():
+    sources = sources_with_text(THOUSANDS_PAGE)
+    assert check_answer(answered((LINE, [1, 3])), sources) == []
+
+
+def test_a_full_amount_in_a_number_is_not_a_thousands_header():
+    # "AED 500,000" is an amount, not "AED 000".
+    assert check_answer(answered((LINE, [1])), five_sources()) == []
+
+
 # ---------- Ratio values come from the engine (second PR 8 review, 2026-12-22) ----------
 
 PLANTED = (
@@ -271,11 +359,65 @@ def test_a_covenant_limit_with_a_ratio_passes():
     assert check_answer(answered((text, [1])), five_sources()) == []
 
 
-@pytest.mark.parametrize("word", REQUIREMENT_WORDS)
-def test_each_requirement_word_allows_a_limit(word):
-    text = f"The current ratio {word} 1.25 times."
+@pytest.mark.parametrize("phrase", REQUIREMENT_PHRASES)
+def test_each_requirement_phrase_allows_a_limit(phrase):
+    text = f"The current ratio must be {phrase} 1.25 times."
     sources = sources_with_text(text)
     assert check_answer(answered((text, [3])), sources) == []
+
+
+# Third PR 8 review (2026-12-22): a requirement word anywhere no longer lets the whole
+# sentence pass; every number must come right after a requirement phrase.
+def test_a_value_next_to_a_limit_is_refused():
+    text = "Debt service cover is 4.75 times, well above the minimum of 1.25 times."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        "sentence 1 states a value for debt service cover; ratio values come from the engine"
+    ]
+
+
+@pytest.mark.parametrize("word", ["require", "requires", "covenant", "covenants", "must"])
+def test_a_requirement_word_alone_does_not_allow_a_value(word):
+    text = f"The current ratio {word} 1.25 times."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        "sentence 1 states a value for current ratio; ratio values come from the engine"
+    ]
+
+
+def test_a_number_four_words_after_the_phrase_passes():
+    text = "The current ratio must be at least about one point 1.25."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+def test_a_number_five_words_after_the_phrase_is_refused():
+    text = "The current ratio must be at least about one point five 1.25."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        "sentence 1 states a value for current ratio; ratio values come from the engine"
+    ]
+
+
+def test_a_number_before_the_phrase_is_refused():
+    text = "The current ratio of 2.33 is at least the limit."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        "sentence 1 states a value for current ratio; ratio values come from the engine"
+    ]
+
+
+def test_a_debt_equity_ratio_written_with_a_slash_is_refused():
+    text = "Debt/equity is 0.88 times."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        "sentence 1 states a value for debt equity; ratio values come from the engine"
+    ]
 
 
 def test_a_gross_profit_margin_is_not_an_engine_ratio():
@@ -333,11 +475,33 @@ def test_a_credit_decision_is_named():
     assert problems == ["sentence 1 states a credit decision (approved)"]
 
 
-# Second PR 8 review (2026-12-22): ordinary finance text is not a credit decision.
-def test_a_decision_word_without_a_credit_word_passes():
+# An allowed statement phrase (third PR 8 review, 2026-12-22) is not a credit decision.
+def test_an_allowed_phrase_passes():
     sources = five_sources()
     sources[2]["text"] = "Revenue declined by 12% in 2025."
     assert check_answer(answered(("Revenue declined by 12% in 2025.", [3])), sources) == []
+
+
+# Third PR 8 review (2026-12-22): a model sentence is untrusted, so any decision word is
+# refused, even without a credit word.
+def test_a_decision_without_a_credit_word_is_refused():
+    text = "Dubai Star Trading is approved for the requested amount."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == ["sentence 1 states a credit decision (approved)"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is the loan for AED 1.5 million approved?",
+        "The loan to Dubai Star L.L.C. is approved.",
+    ],
+)
+def test_a_dot_inside_the_sentence_does_not_hide_a_decision(text):
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == ["sentence 1 states a credit decision (approved)"]
 
 
 def test_a_repeated_instruction_is_named():

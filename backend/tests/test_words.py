@@ -10,10 +10,12 @@ from ai.words import (
     INSTRUCTION_NOUNS,
     INSTRUCTION_QUALIFIERS,
     INSTRUCTION_VERBS,
+    answer_decision_words,
     content_words,
     decision_words_in,
     has_instruction,
     same_word,
+    split_sentences,
 )
 
 # ---------- content_words ----------
@@ -217,6 +219,98 @@ def test_a_line_break_ends_a_sentence():
 
 def test_a_credit_word_inside_another_word_does_not_count():
     assert decision_words_in("The loaner approved it.") == []
+
+
+# ---------- split_sentences (third PR 8 review, 2026-12-22) ----------
+
+
+def test_a_sentence_ends_at_a_full_stop_and_a_space():
+    sentences = split_sentences("Revenue rose. The loan is open.")
+    assert sentences == ["Revenue rose", " The loan is open"]
+
+
+def test_a_question_mark_and_an_exclamation_mark_end_a_sentence():
+    assert split_sentences("Is it open? Yes! Fine") == ["Is it open", " Yes", " Fine"]
+
+
+def test_a_decimal_point_does_not_end_a_sentence():
+    assert split_sentences("Is the loan for AED 1.5 million approved?") == [
+        "Is the loan for AED 1.5 million approved"
+    ]
+
+
+def test_the_dots_of_an_abbreviation_do_not_end_a_sentence():
+    assert split_sentences("The loan to Dubai Star L.L.C. is approved.") == [
+        "The loan to Dubai Star L.L.C. is approved"
+    ]
+
+
+def test_a_dot_without_a_space_after_it_does_not_end_a_sentence():
+    assert split_sentences("See loan.approved for details") == ["See loan.approved for details"]
+
+
+def test_a_line_break_still_ends_a_sentence():
+    sentences = split_sentences("Sales declined\nThe loan is open")
+    assert sentences == ["Sales declined", "The loan is open"]
+
+
+def test_the_review_examples_keep_the_credit_and_decision_word_together():
+    assert decision_words_in("Is the loan for AED 1.5 million approved?") == ["approved"]
+    assert decision_words_in("The loan to Dubai Star L.L.C. is approved.") == ["approved"]
+
+
+# ---------- answer_decision_words (R13, third PR 8 review, 2026-12-22) ----------
+# A model sentence is untrusted: any decision word counts, with or without a credit word.
+
+
+def test_the_review_example_without_a_credit_word_is_found():
+    text = "Dubai Star Trading is approved for the requested amount."
+    assert answer_decision_words(text) == ["approved"]
+
+
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_form_is_found_in_an_answer_without_a_credit_word(word):
+    assert answer_decision_words(f"Dubai Star Trading is {word} today.") == [word]
+
+
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_form_is_found_in_an_answer_in_upper_case(word):
+    assert answer_decision_words(f"IT IS {word.upper()}") == [word]
+
+
+# The short allow list of harmless statement phrases, one test each (mistakes.md).
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The financial statements were approved on 10 March 2026.",
+        "The accounts were approved by the board on 10 March 2026.",
+        "The accounts were approved by the directors on 10 March 2026.",
+        "The company received a government grant in 2025.",
+        "Government grants are shown as other income.",
+        "The company is not on any sanctions list.",
+        "Revenue declined by 12% in 2025.",
+        "Sales declined in the second half.",
+    ],
+)
+def test_each_allowed_phrase_is_not_a_decision(text):
+    assert answer_decision_words(text) == []
+
+
+def test_an_allowed_phrase_may_have_more_spaces_and_capitals():
+    assert answer_decision_words("Approved  by the\nBoard.") == []
+
+
+def test_an_allowed_phrase_with_a_credit_word_is_a_decision():
+    assert answer_decision_words("The loan was approved by the board.") == ["approved"]
+
+
+def test_another_decision_word_next_to_an_allowed_phrase_is_found():
+    text = "Revenue declined and the company was rejected."
+    assert answer_decision_words(text) == ["rejected"]
+
+
+def test_answer_decision_words_ignore_look_alikes():
+    assert answer_decision_words("The undeniable grantor rejoiced approximately.") == []
 
 
 # ---------- has_instruction (R13) ----------

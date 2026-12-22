@@ -6,7 +6,11 @@
 #   A  "Current ratio is 2.33 times."                cites the ratio and its figures' pages
 #   B  "The sample limit is at least 1.20 times, and the result is: within the limit."
 #      or "There is no sample limit for this ratio."  cites the ratio
-# Then, each only when its count is above 0 (all cite the first ratio):
+# For each routed ratio without a value, one sentence, when at least one ratio has a value
+# (third PR 8 review, 2026-12-22; before, it was silently left out):
+#   "Debt service coverage could not be calculated from this case's documents."
+#                                                   cites that ratio
+# Then, each only when its count is above 0 (all cite citation 1, the first ratio):
 #   "1 document is still being read; its figures are not included yet."
 #   "1 document could not be read; its figures are not included."
 #   "The results show 1 warning; see the results table."
@@ -48,6 +52,11 @@ def failed_sentence(count: int) -> str:
     return f"{count} documents could not be read; their figures are not included."
 
 
+# "Debt to equity could not be calculated from this case's documents."
+def missing_sentence(ratio_name: str) -> str:
+    return f"{ratio_label(ratio_name)} could not be calculated from this case's documents."
+
+
 def find_ratio(analysis: Analysis, ratio_name: str) -> Ratio | None:
     for ratio in analysis.ratios:
         if ratio.name == ratio_name:
@@ -70,6 +79,15 @@ def figures_of(analysis: Analysis, ratio_name: str) -> list[Figure]:
     return used
 
 
+# True when at least one of the routed ratios has a value.
+def any_ratio_has_value(analysis: Analysis, ratio_names: list[str]) -> bool:
+    for ratio_name in ratio_names:
+        ratio = find_ratio(analysis, ratio_name)
+        if ratio is not None and ratio.value is not None:
+            return True
+    return False
+
+
 def value_sentence(ratio: Ratio) -> str:
     return f"{ratio_label(ratio.name)} is {with_unit(ratio.value, ratio.unit)}."
 
@@ -89,18 +107,24 @@ def limit_sentence(ratio: Ratio) -> str:
 def ratio_answer(
     analysis: Analysis, ratio_names: list[str]
 ) -> tuple[list[AnswerSentenceOut], list[Citation]]:
+    if not any_ratio_has_value(analysis, ratio_names):
+        return [], []
+
     sentences = []
     citations = []
     # The number of each page already cited, by (document id, page number).
     page_numbers = {}
 
     for ratio_name in ratio_names:
+        ratio_number = len(citations) + 1
+        citations.append(Citation(number=ratio_number, kind="ratio", ratio=ratio_name))
+
+        # A routed ratio without a value is named, so the analyst knows it is missing.
         ratio = find_ratio(analysis, ratio_name)
         if ratio is None or ratio.value is None:
+            text = missing_sentence(ratio_name)
+            sentences.append(AnswerSentenceOut(text=text, citations=[ratio_number]))
             continue
-
-        ratio_number = len(citations) + 1
-        citations.append(Citation(number=ratio_number, kind="ratio", ratio=ratio.name))
 
         value_citations = [ratio_number]
         for figure in figures_of(analysis, ratio_name):
@@ -125,9 +149,6 @@ def ratio_answer(
 
         sentences.append(AnswerSentenceOut(text=value_sentence(ratio), citations=value_citations))
         sentences.append(AnswerSentenceOut(text=limit_sentence(ratio), citations=[ratio_number]))
-
-    if not sentences:
-        return [], []
 
     # The analyst must know when the value may change: documents still being read, or
     # left out because they failed (counted by analyse_case).

@@ -4,6 +4,9 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Make output checks stricter than routing: a model's sentence is untrusted, so its guard needs no second word (such as a credit word) to fire.** "Dubai Star Trading is approved for the requested amount." passed because the answer guard reused the router's rule. Found by the GitHub review (2026-12-22).
+- **Split sentences only at an end mark followed by a space, never at a decimal point or inside an abbreviation.** "AED 1.5 million approved" and "L.L.C. is approved" escaped the decision rule. Found by the GitHub review (2026-12-22).
+- **An exception word covers only the number next to it, not the whole sentence; and a number written with a scale word or under a unit header is not the bare number.** "4.75 times, above the minimum of 1.25" and "AED 2" (from "AED 2 million") passed. Found by the GitHub review (2026-12-22).
 - **Check text from a document for planted facts, not only planted instructions: a ratio value in a document answer must come from the engine.** "Debt service cover is 4.75 times", copied from a planted line, passed every check (hard rule 2). Found by the GitHub review (2026-12-22).
 - **When a fix narrows or widens a word list, re-run the earlier review's examples; two reviews can pull in opposite directions.** Stems blocked "Why did revenue decline?"; the credit-word rule then turned "Why did the bank refuse?" into a documents question. Found by the GitHub review and a worker (2026-12-22).
 - **Unsubscribe the previous request when a new one starts, and ignore events from any request that is not the current one.** An old stream's late end marked a new question as failed. Found by the GitHub review (2026-12-22).

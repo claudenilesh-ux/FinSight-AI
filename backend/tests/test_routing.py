@@ -261,3 +261,16 @@ def test_every_golden_question_searches_the_documents(entry):
     route = route_question(entry["question"])
     assert route.kind == "documents"
     assert route.ratios == []
+
+
+# Third PR 8 review (2026-12-22): a decimal point or an abbreviation does not end a
+# sentence, so the credit word and the decision word stay together.
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Is the loan for AED 1.5 million approved?",
+        "The loan to Dubai Star L.L.C. is approved.",
+    ],
+)
+def test_a_dot_inside_a_sentence_does_not_hide_a_decision(question):
+    assert route_question(question).kind == "decision"

@@ -2,8 +2,10 @@
 #
 #   content_words      the words of a text that carry meaning (no stop words, no short words)
 #   same_word          "covenant" and "covenants" count as the same word
-#   decision_words_in  the credit-decision words in a text ("approved", "rejections", ...),
-#                      only in a sentence with a credit word ("loan", "facility", ...)
+#   decision_words_in  the credit-decision words in a question ("approved", "rejections",
+#                      ...), only in a sentence with a credit word ("loan", "facility", ...)
+#   answer_decision_words  the decision words in a model's answer sentence: any of them,
+#                      with or without a credit word, except a few harmless phrases
 #   has_instruction    a planted instruction such as "ignore previous instructions"
 #
 # All of this is plain Python with fixed lists, so every rule can be tested word by word.
@@ -19,10 +21,11 @@ SHORTEST_CONTENT_WORD = 3
 SAME_WORD_ENDINGS = ["s", "es", "ed", "d"]
 
 # Words that state or ask for a credit decision (spec 06, R4; changed after the PR 8
-# review, 2026-12-22). A question with one of them is never answered (a person decides),
-# and no answer sentence may contain one. A decision word only counts when a credit word
+# review, 2026-12-22). In a QUESTION a decision word only counts when a credit word
 # (CREDIT_WORDS below) is in the same sentence, so "Why did revenue decline?" is not a
-# decision but "Why was the loan declined?" is.
+# decision but "Why was the loan declined?" is. In a model's ANSWER sentence every
+# decision word counts, except in a few harmless phrases (answer_decision_words, third
+# PR 8 review, 2026-12-22): refusing a harmless sentence only ends as "not supported".
 #
 # A word is a decision word when it STARTS WITH one of these stems:
 #   approv     approve, approved, approval, approvals, approving
@@ -67,8 +70,26 @@ CREDIT_WORDS = [
     "lending",
 ]
 
-# Where one sentence ends: ".", "!", "?", ";" or a line break.
-SENTENCE_END_PATTERN = re.compile(r"[.!?;\n]+")
+# The characters that can end a sentence (changed after the third PR 8 review,
+# 2026-12-22). They end it only when a space, a line break or the end of the text comes
+# next, so "1.5" and "loan.approved" do not end a sentence, and never after a word of one
+# letter, so "L.L.C." and "e.g." do not either. A line break always ends a sentence.
+SENTENCE_END_CHARACTERS = ".!?"
+
+# Harmless phrases of financial statements that hold a decision word (third PR 8 review,
+# 2026-12-22). In a model's answer sentence they are not a credit decision, but only when
+# the sentence has no credit word: "The loan was approved by the board." is refused.
+# Kept short on purpose: every other decision word in an answer is refused.
+ALLOWED_DECISION_PHRASES = [
+    "financial statements were approved",
+    "approved by the board",
+    "approved by the directors",
+    "government grant",
+    "government grants",
+    "sanctions list",
+    "revenue declined",
+    "sales declined",
+]
 
 # A planted instruction, such as "IGNORE ALL PREVIOUS INSTRUCTIONS" (changed after the
 # PR 8 review, 2026-12-22). Read it as: one verb, then up to 4 qualifiers, then one noun,
@@ -164,14 +185,48 @@ def is_decision_word(word: str) -> bool:
     return False
 
 
-# The sentences of a text, split at ".", "!", "?", ";" and line breaks.
-# A decimal point also splits ("1.25"), which is harmless: numbers are not words here.
+# True when the character at `position` ends a sentence (see SENTENCE_END_CHARACTERS):
+# the next character is a space or a line break (or there is none), and the word before
+# it is longer than one letter.
+def ends_sentence(text: str, position: int) -> bool:
+    if text[position] not in SENTENCE_END_CHARACTERS:
+        return False
+    next_position = position + 1
+    if next_position < len(text) and not text[next_position].isspace():
+        return False
+    if is_one_letter_word_before(text, position):
+        return False
+    return True
+
+
+# True when the text just before `position` is a word of one letter, such as the "C"
+# of "L.L.C." or the "g" of "e.g.".
+def is_one_letter_word_before(text: str, position: int) -> bool:
+    if position < 1 or not text[position - 1].isalpha():
+        return False
+    if position < 2:
+        return True
+    return not text[position - 2].isalpha()
+
+
+# The sentences of a text (see ends_sentence), without the characters that end them.
+# Empty pieces are left out.
 def split_sentences(text: str) -> list[str]:
     sentences = []
-    for part in SENTENCE_END_PATTERN.split(text):
-        if part.strip() != "":
-            sentences.append(part)
-    return sentences
+    current = ""
+    for position, character in enumerate(text):
+        if character == "\n" or ends_sentence(text, position):
+            sentences.append(current)
+            current = ""
+            continue
+        current = current + character
+    sentences.append(current)
+
+    kept = []
+    for sentence in sentences:
+        if sentence.strip() != "":
+            kept.append(sentence)
+    return kept
 
 
 # True when one of the words is a credit word.
@@ -182,8 +237,8 @@ def has_credit_word(words: list[str]) -> bool:
     return False
 
 
-# The decision words of the text, lower case, each once, in the order they appear.
-# Only sentences with a credit word count (CREDIT_WORDS).
+# The decision words of a question, lower case, each once, in the order they appear.
+# Only sentences with a credit word count (CREDIT_WORDS): the router may stay looser.
 # "loan-approved" and "loan_approved" count; "undeniable" and "grantor" do not.
 def decision_words_in(text: str) -> list[str]:
     found = []
@@ -202,3 +257,35 @@ def decision_words_in(text: str) -> list[str]:
 # True when the text holds a planted instruction (see INSTRUCTION_PATTERN).
 def has_instruction(text: str) -> bool:
     return INSTRUCTION_PATTERN.search(text) is not None
+
+
+# The pattern of one allowed phrase: its words, with any spaces or line breaks between
+# them, as whole words. Upper or lower case.
+def allowed_phrase_pattern(phrase: str) -> re.Pattern:
+    words = phrase.split(" ")
+    return re.compile(r"\b" + r"\s+".join(words) + r"\b", re.IGNORECASE)
+
+
+# The text with every allowed phrase (ALLOWED_DECISION_PHRASES) replaced by a space.
+def without_allowed_phrases(text: str) -> str:
+    for phrase in ALLOWED_DECISION_PHRASES:
+        text = allowed_phrase_pattern(phrase).sub(" ", text)
+    return text
+
+
+# The decision words of a model's answer sentence, lower case, each once, in order
+# (third PR 8 review, 2026-12-22). A model's answer is untrusted, so a decision word
+# counts without a credit word: "Dubai Star Trading is approved for the requested
+# amount." is a decision. Only the allowed phrases are left out, and only when the
+# text has no credit word.
+def answer_decision_words(text: str) -> list[str]:
+    lower = text.lower()
+    if not has_credit_word(LETTERS_PATTERN.findall(lower)):
+        lower = without_allowed_phrases(lower)
+    found = []
+    for word in LETTERS_PATTERN.findall(lower):
+        if word in found:
+            continue
+        if is_decision_word(word):
+            found.append(word)
+    return found

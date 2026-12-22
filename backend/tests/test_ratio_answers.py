@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from rag.ratio_answers import (
+    missing_sentence,
     failed_sentence,
     processing_sentence,
     ratio_answer,
@@ -187,14 +188,59 @@ def test_no_value_gives_empty_lists():
     assert ratio_answer(analysis, ["debt_service_coverage"]) == ([], [])
 
 
-def test_a_ratio_without_value_is_left_out():
+# Third PR 8 review (2026-12-22): a routed ratio without a value is named, never dropped.
+def test_a_ratio_without_value_is_named():
     analysis = dubai_star()
     analysis.ratios[0] = ratio("debt_service_coverage", "times", None, minimum="1.25")
     sentences, citations = readable(
         ratio_answer(analysis, ["debt_service_coverage", "current_ratio"])
     )
-    assert sentences[0] == ("Current ratio is 2.33 times.", [1, 2])
-    assert len(sentences) == 2
+    assert sentences == [
+        ("Debt service coverage could not be calculated from this case's documents.", [1]),
+        ("Current ratio is 2.33 times.", [2, 3]),
+        ("The sample limit is at least 1.20 times, and the result is: within the limit.", [2]),
+    ]
+    assert citations == [
+        (1, "ratio", "debt_service_coverage"),
+        (2, "ratio", "current_ratio"),
+        (3, TRADING_FILE, 1),
+    ]
+
+
+def test_a_ratio_without_value_after_one_with_a_value():
+    analysis = dubai_star()
+    analysis.ratios[5] = ratio("net_profit_margin", "percent", None)
+    sentences, citations = readable(
+        ratio_answer(analysis, ["current_ratio", "net_profit_margin"])
+    )
+    assert sentences[2] == (
+        "Net profit margin could not be calculated from this case's documents.",
+        [3],
+    )
+    assert len(sentences) == 3
+    assert citations[2] == (3, "ratio", "net_profit_margin")
+
+
+def test_a_ratio_missing_from_the_analysis_is_named_too():
+    analysis = dubai_star()
+    analysis.ratios.pop(0)
+    sentences, citations = readable(
+        ratio_answer(analysis, ["debt_service_coverage", "current_ratio"])
+    )
+    assert sentences[0] == (
+        "Debt service coverage could not be calculated from this case's documents.",
+        [1],
+    )
+
+
+def test_a_missing_ratio_comes_before_the_warnings_sentence():
+    analysis = dubai_star(["a warning"])
+    analysis.ratios[0] = ratio("debt_service_coverage", "times", None, minimum="1.25")
+    sentences, citations = readable(
+        ratio_answer(analysis, ["debt_service_coverage", "current_ratio"])
+    )
+    assert sentences[-1] == ("The results show 1 warning; see the results table.", [1])
+    assert len(sentences) == 4
 
 
 def test_zero_warnings_add_no_sentence():
@@ -297,3 +343,9 @@ def test_no_value_with_documents_processing_still_gives_empty_lists():
     for one_ratio in analysis.ratios:
         one_ratio.value = None
     assert ratio_answer(analysis, ["current_ratio"]) == ([], [])
+
+
+def test_missing_sentence():
+    assert missing_sentence("debt_to_equity") == (
+        "Debt to equity could not be calculated from this case's documents."
+    )

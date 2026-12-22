@@ -7,7 +7,14 @@ from decimal import Decimal
 import pytest
 
 from ai.explanations import allowed_numbers, build_data
-from ai.number_check import disallowed_numbers, find_numbers, find_scaled_numbers
+from ai.number_check import (
+    disallowed_numbers,
+    find_numbers,
+    find_plain_numbers,
+    find_scaled_numbers,
+    has_unit_header,
+    units_of,
+)
 from validations.results import Figure, Period, Ratio
 
 
@@ -174,3 +181,47 @@ def test_a_scaled_number_with_another_scale_word_fails():
 def test_without_allowed_pairs_a_scale_word_still_always_fails():
     # Spec 03's explanations pass no pairs, so their rule is unchanged.
     assert disallowed_numbers("AED 2 million", [Decimal("2")]) == ["2 million"]
+
+
+# ---------- Plain numbers and unit headers (third PR 8 review, 2026-12-22) ----------
+
+
+def test_find_plain_numbers_leaves_out_numbers_with_a_scale_word():
+    text = "Note 5: a line of AED 2 million and AED 500,000."
+    assert find_plain_numbers(text) == [Decimal("5"), Decimal("500000")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Statement (AED '000)",
+        "AED 000",
+        "AED'000",
+        "AED (000)",
+        "AED 000s",
+        "AED \u2019000",
+        "usd '000",
+        "Amounts in thousands",
+        "Thousands of AED",
+    ],
+)
+def test_each_thousands_header_is_found(text):
+    assert units_of(text) == ["thousand"]
+
+
+@pytest.mark.parametrize("text", ["(USD millions)", "AED million", "Amounts in millions"])
+def test_each_millions_header_is_found(text):
+    assert units_of(text) == ["million"]
+
+
+@pytest.mark.parametrize(
+    "text", ["AED 500,000", "AED 1,000", "Revenue 4,200,000", "the company has 1000 staff"]
+)
+def test_an_amount_is_not_a_unit_header(text):
+    assert units_of(text) == []
+
+
+def test_has_unit_header():
+    assert has_unit_header("Cash is 310 (AED '000).", "thousand")
+    assert not has_unit_header("Cash is 310.", "thousand")
+    assert not has_unit_header("Cash is 310 (AED '000).", "million")
