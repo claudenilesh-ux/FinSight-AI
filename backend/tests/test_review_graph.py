@@ -5,6 +5,7 @@ The graph runs on seeded cases with the mock (or a wrapper around it), the real 
 and the real database. The run rows are inserted here (the job is task 5); the tests
 end the run with end_review_run the way the job will."""
 
+import inspect
 import json
 import os
 import random
@@ -12,10 +13,15 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
+from typing import TypedDict
 from uuid import UUID
 
-from langgraph.graph import END
+import pytest
+from langgraph.channels.delta import DeltaChannel
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
 
 import agents.review_graph
 import agents.review_loop
@@ -32,8 +38,9 @@ from agents.review_graph import (
     invoke_graph,
     memo_sections_of,
     merge_by_agent,
+    read_saved_state,
 )
-from agents.review_store import end_review_run
+from agents.review_store import Lease, end_review_run
 from ai.providers import MockEmbedder, MockProvider, read_data_from_prompt
 from database.connection import engine
 from database.tables import MemoRow
@@ -42,6 +49,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_agent_loop import case_a  # noqa: F401 (fixtures)
 from test_documents import new_case
+from test_review_lease import LEASE_SECONDS, leased_run
 from test_review_loop import (  # noqa: F401 (fixtures)
     clock,
     new_review_run,
@@ -62,13 +70,15 @@ CONFIG = {"recursion_limit": GRAPH_STEP_LIMIT, "max_concurrency": 3}
 def review(case_id, provider, nodes_class=ReviewNodes) -> tuple[UUID, dict]:
     run_id = new_review_run(case_id)
     deadline = agents.review_loop.now() + 300
-    nodes = nodes_class(provider, MockEmbedder(), run_id, case_id, deadline)
+    nodes = nodes_class(provider, MockEmbedder(), run_id, case_id, deadline, lease=None)
     graph = build_review_graph(nodes)
     state = invoke_graph(graph, {}, CONFIG)
     sections = None
     if state["stop_reason"] == "completed":
         sections = memo_sections_of(state)
-    assert end_review_run(run_id, state["stop_reason"], state["stopped_agent"], sections)
+    assert end_review_run(
+        run_id, state["stop_reason"], state["stopped_agent"], sections, lease=None
+    )
     return run_id, state
 
 
@@ -111,7 +121,9 @@ EXPECTED_EDGES = {
 
 
 def test_the_graph_has_exactly_the_sixteen_edges_of_the_spec():
-    nodes = ReviewNodes(MockProvider(), MockEmbedder(), UUID(int=1), UUID(int=2), 0.0, "0" * 32)
+    nodes = ReviewNodes(
+        MockProvider(), MockEmbedder(), UUID(int=1), UUID(int=2), 0.0, "0" * 32, lease=None
+    )
     graph = build_review_graph(nodes)
     edges = set()
     for edge in graph.get_graph().edges:
@@ -211,8 +223,8 @@ class RecordingNodes(ReviewNodes):
 def test_the_normal_review_of_case_a(clock, case_a):
     recorded = []
 
-    def nodes_class(*args):
-        nodes = RecordingNodes(*args)
+    def nodes_class(*args, **kwargs):
+        nodes = RecordingNodes(*args, **kwargs)
         recorded.append(nodes)
         return nodes
 
@@ -686,3 +698,149 @@ def test_only_invoke_graph_calls_graph_invoke():
 def test_importing_the_graph_switches_the_langsmith_variables_off():
     assert os.environ["LANGSMITH_TRACING"] == "false"
     assert os.environ["LANGCHAIN_TRACING_V2"] == "false"
+
+
+# ---------- The graph with checkpoints (spec 08b, R6) ----------
+
+
+def no_lease_nodes() -> ReviewNodes:
+    return ReviewNodes(
+        MockProvider(), MockEmbedder(), UUID(int=1), UUID(int=2), 0.0, "0" * 32, lease=None
+    )
+
+
+class TinyState(TypedDict, total=False):
+    visits: int
+
+
+# A one-node graph, compiled with the checkpointer given (or none).
+def tiny_graph(checkpointer=None):
+    def work(state: TinyState) -> dict:
+        return {"visits": state.get("visits", 0) + 1}
+
+    builder = StateGraph(TinyState)
+    builder.add_node("work", work)
+    builder.add_edge(START, "work")
+    builder.add_edge("work", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+def test_build_review_graph_uses_the_checkpointer_given():
+    saver = InMemorySaver()
+    assert build_review_graph(no_lease_nodes(), saver).checkpointer is saver
+    # Spec 08a's call without one is unchanged.
+    assert build_review_graph(no_lease_nodes()).checkpointer is None
+
+
+def test_invoke_graph_without_a_checkpointer_passes_no_durability_and_warns_nothing():
+    graph = tiny_graph()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        state = invoke_graph(graph, {"visits": 0}, {"recursion_limit": 5})
+    assert state == {"visits": 1}
+    assert caught == []
+
+
+def test_invoke_graph_with_a_checkpointer_passes_durability_sync():
+    graph = tiny_graph(InMemorySaver())
+    calls = []
+    real_invoke = graph.invoke
+
+    def spy(state, config, **options):
+        calls.append(options)
+        return real_invoke(state, config, **options)
+
+    graph.invoke = spy
+    config = {"configurable": {"thread_id": "t1"}, "recursion_limit": 5}
+    assert invoke_graph(graph, {"visits": 0}, config) == {"visits": 1}
+    assert calls == [{"durability": "sync"}]
+
+
+def test_invoke_graph_with_no_state_goes_on_from_the_checkpoint():
+    graph = tiny_graph(InMemorySaver())
+    config = {"configurable": {"thread_id": "t1"}, "recursion_limit": 5}
+    invoke_graph(graph, {"visits": 0}, config)
+    # The graph had ended: a resume runs no node and gives the final state.
+    assert invoke_graph(graph, None, config) == {"visits": 1}
+
+
+def test_read_saved_state_gives_the_last_checkpoint():
+    graph = tiny_graph(InMemorySaver())
+    config = {"configurable": {"thread_id": "t1"}, "recursion_limit": 5}
+    empty = read_saved_state(graph, config)
+    assert empty.created_at is None
+    assert empty.values == {}
+    invoke_graph(graph, {"visits": 0}, config)
+    saved = read_saved_state(graph, config)
+    assert saved.values == {"visits": 1}
+    assert saved.next == ()
+
+
+def test_the_state_has_a_case_id_key_that_no_node_reads():
+    assert "case_id" in agents.review_graph.ReviewState.__annotations__
+    source = inspect.getsource(ReviewNodes)
+    lines = source.splitlines()
+    # Setup check: the class body was read (its nodes are in it).
+    assert any("def supervisor(" in line for line in lines)
+    for line in lines:
+        assert '"case_id"]' not in line, line
+        assert 'get("case_id"' not in line, line
+
+
+def test_review_nodes_without_a_lease_is_a_type_error():
+    with pytest.raises(TypeError) as raised:
+        ReviewNodes(MockProvider(), MockEmbedder(), UUID(int=1), UUID(int=2), 0.0, "0" * 32)
+    assert "lease" in str(raised.value)
+
+
+def test_the_review_graph_has_no_delta_channel():
+    graph = build_review_graph(no_lease_nodes(), InMemorySaver())
+    # Setup check: the graph's channels were read.
+    assert "findings" in graph.channels
+    for name in graph.channels:
+        assert not isinstance(graph.channels[name], DeltaChannel), name
+
+
+# The nodes pass the job's lease to every loop and store call they make (S4). A call
+# without it would be a TypeError, so a completed run with the spies shows each call
+# got exactly this lease.
+def test_the_nodes_pass_their_lease_to_every_call(clock, case_a, monkeypatch):
+    seen = []
+
+    def spy_on(module, name):
+        real = getattr(module, name)
+
+        def spy(*args, **kwargs):
+            seen.append((name, kwargs["lease"]))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, spy)
+
+    for name in ["run_tool_agent", "run_writer", "run_critic", "skip_task"]:
+        spy_on(agents.review_graph, name)
+    for name in ["start_task", "end_task", "save_review_step"]:
+        spy_on(agents.review_loop, name)
+
+    run_id, token = leased_run(case_a["case_id"], seconds_left=LEASE_SECONDS)
+    lease = Lease(run_id=run_id, token=token, seconds=LEASE_SECONDS)
+    nodes = ReviewNodes(
+        MockProvider(), MockEmbedder(), run_id, case_a["case_id"], 1300.0, lease=lease
+    )
+    state = invoke_graph(build_review_graph(nodes), {}, CONFIG)
+    assert state["stop_reason"] == "completed"
+
+    names = set()
+    for name, given in seen:
+        names.add(name)
+        assert given is lease, name
+    # Setup check: every kind of call was made (skip_task needs a plan without an
+    # analyst; test_only_the_analysts_with_a_ratio_value_run covers that path).
+    assert names == {
+        "run_tool_agent",
+        "run_writer",
+        "run_critic",
+        "start_task",
+        "end_task",
+        "save_review_step",
+    }
+    assert end_review_run(run_id, "completed", None, memo_sections_of(state), lease=lease)

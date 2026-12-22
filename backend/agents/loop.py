@@ -163,16 +163,19 @@ def write_run_line(
     seconds: float,
     kind: str = "single",
     stopped_agent: str | None = None,
+    resumes: int | None = None,
 ) -> None:
     status = "stopped"
     if reason == "completed":
         status = "completed"
     if totals is None:
         totals = RunTotals(steps_used=0, step_budget=0, tokens_in=0, tokens_out=0)
-    logger.info(
+    message = (
         "agent run: case_id=%s run_id=%s trace_id=%s status=%s stop_reason=%s steps=%d "
         "step_budget=%d tokens_in=%d tokens_out=%d seconds=%.1f model=%s prompt=%s "
-        "kind=%s stopped_agent=%s",
+        "kind=%s stopped_agent=%s"
+    )
+    values = [
         case_id,
         run_id,
         trace_id,
@@ -187,7 +190,13 @@ def write_run_line(
         totals.prompt_version,
         kind,
         stopped_agent,
-    )
+    ]
+    # A review run's line ends with its resumes (spec 08b, R15). Single runs and the
+    # callers that pass none keep their exact line.
+    if resumes is not None:
+        message = message + " resumes=%d"
+        values.append(resumes)
+    logger.info(message, *values)
 
 
 # ---------- Starting ----------

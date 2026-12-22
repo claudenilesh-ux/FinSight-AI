@@ -728,3 +728,29 @@ def test_the_run_line_of_a_review_names_its_kind_and_stopped_agent(caplog):
     assert "status=stopped stop_reason=agent_stopped steps=7 step_budget=32" in lines[0]
     assert "tokens_in=1200 tokens_out=300 seconds=2.5 model=None prompt=None" in lines[0]
     assert lines[0].endswith(" kind=review stopped_agent=writer")
+
+
+# Spec 08b, R15: the review job and the review sweep pass the run's resumes; the line
+# then ends with " resumes=<n>" after stopped_agent. Without it the line is unchanged.
+def run_line_of(caplog, **extra) -> str:
+    from agents.loop import write_run_line
+    from agents.store import RunTotals
+
+    caplog.clear()
+    totals = RunTotals(steps_used=15, step_budget=32, tokens_in=900, tokens_out=100)
+    write_run_line("case-x", uuid4(), "t" * 32, "completed", totals, 1.0, "review", None, **extra)
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("agent run:"):
+            lines.append(record.getMessage())
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_the_run_line_ends_with_the_resumes_when_given(caplog):
+    caplog.set_level(logging.INFO)
+    assert run_line_of(caplog, resumes=1).endswith(" kind=review stopped_agent=None resumes=1")
+    assert run_line_of(caplog, resumes=0).endswith(" stopped_agent=None resumes=0")
+    without = run_line_of(caplog)
+    assert without.endswith(" kind=review stopped_agent=None")
+    assert "resumes" not in without

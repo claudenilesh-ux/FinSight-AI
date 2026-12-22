@@ -254,6 +254,22 @@ export function runLine(run: AgentRunDetail | null): string {
   if (run === null) {
     return '';
   }
+  return statusLine(run) + resumedText(run.resumes);
+}
+
+// " (resumed once)" or " (resumed twice)" after a review that was resumed; empty otherwise.
+export function resumedText(resumes: number): string {
+  if (resumes === 1) {
+    return ' (resumed once)';
+  }
+  if (resumes === 2) {
+    return ' (resumed twice)';
+  }
+  return '';
+}
+
+// The run's status in plain words, without the resumes.
+function statusLine(run: AgentRunDetail): string {
   if (run.status === 'queued') {
     return 'Queued';
   }
@@ -287,15 +303,16 @@ export function secondsAfter(runStartedAt: string | null, time: string | null): 
   return (milliseconds / 1000).toFixed(1);
 }
 
-// "round 2" for a later execution of an agent; empty for the first.
+// "attempt 2" for a later execution of an agent; empty for the first.
+// (The name stays roundText: a parallel UI redesign owns the names, spec 08b.)
 export function roundText(execution: number): string {
   if (execution > 1) {
-    return `round ${execution}`;
+    return `attempt ${execution}`;
   }
   return '';
 }
 
-// The text of a step's "Agent" cell: the label from the API, plus the round.
+// The text of a step's "Agent" cell: the label from the API, plus the attempt.
 export function stepAgentText(step: AgentStep): string {
   const round = roundText(step.execution);
   if (round === '') {

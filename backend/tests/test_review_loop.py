@@ -24,7 +24,16 @@ from agents.review_loop import (
     run_tool_agent,
     run_writer,
 )
-from agents.review_store import end_review_run, save_review_step, start_task, tokens_spent
+from agents.review_store import (
+    Lease,
+    LeaseLost,
+    end_review_run,
+    end_task,
+    save_review_step,
+    start_task,
+    tokens_spent,
+)
+from agents.safeguards import RunLimits
 from agents.store import StepRecord
 from agents.tools import REVIEW_TOOLS
 from ai.providers import (
@@ -38,6 +47,13 @@ from ai.providers import (
 from database.connection import engine
 from database.tables import AgentRunRow, AgentStepRow, AgentTaskRow, DocumentRow, PageRow
 from test_agent_loop import case_a, case_e  # noqa: F401 (fixtures)
+from test_review_lease import (
+    LEASE_SECONDS,
+    change_token,
+    lease_until_of,
+    leased_run,
+    set_lease_until,
+)
 
 # ---------- Fixtures and helpers (also used by test_review_graph.py) ----------
 
@@ -178,7 +194,7 @@ def run_one(agent, case_id, provider, limits=None, deadline_seconds=300.0, run_i
         limits = AGENT_LIMITS[agent]
     context = agent_context(agent, case_id, trace_of(run_id), MockEmbedder())
     deadline = agents.review_loop.now() + deadline_seconds
-    end = run_tool_agent(agent, context, provider, limits, deadline, run_id)
+    end = run_tool_agent(agent, context, provider, limits, deadline, run_id, lease=None)
     return run_id, end
 
 
@@ -476,6 +492,7 @@ def test_a_tool_outside_allowed_tools_ends_error_without_running_it(clock, case_
         AGENT_LIMITS["cash_flow_analyst"],
         agents.review_loop.now() + 300,
         run_id,
+        lease=None,
     )
     assert end.reason == "error"
     assert called == []
@@ -531,11 +548,15 @@ def test_three_analysts_saving_at_once_add_up_exactly(clock, case_a):
 
 def test_a_task_keeps_its_first_successful_model_and_prompt(case_a):
     run_id = new_review_run(case_a["case_id"])
-    execution = start_task(run_id, "writer")
+    execution = start_task(run_id, "writer", lease=None)
     step = StepRecord(1, "write_memo", {}, "ok", True, {}, 10, 1, 1, 5)
-    save_review_step(run_id, "writer", execution, step, 1, "model-a", "memo_writer v1")
+    save_review_step(
+        run_id, "writer", execution, step, 1, "model-a", "memo_writer v1", lease=None
+    )
     step = StepRecord(2, "write_memo", {}, "ok", True, {}, 10, 1, 1, 5)
-    save_review_step(run_id, "writer", execution, step, 1, "model-b", "memo_writer v2")
+    save_review_step(
+        run_id, "writer", execution, step, 1, "model-b", "memo_writer v2", lease=None
+    )
     task = task_of(run_id, "writer")
     assert task["model"] == "model-a"
     assert task["prompt_version"] == "memo_writer v1"
@@ -547,18 +568,18 @@ def test_a_task_keeps_its_first_successful_model_and_prompt(case_a):
 
 def test_ending_the_run_ends_its_running_tasks(case_a):
     run_id = new_review_run(case_a["case_id"])
-    start_task(run_id, "risk_analyst")
-    assert end_review_run(run_id, "error", None, None) is True
+    start_task(run_id, "risk_analyst", lease=None)
+    assert end_review_run(run_id, "error", None, None, lease=None) is True
     task = task_of(run_id, "risk_analyst")
     assert task["status"] == "stopped"
     assert task["stop_reason"] == "error"
     assert task["finished_at"] is not None
     # An ended run is left alone.
-    assert end_review_run(run_id, "completed", None, []) is False
+    assert end_review_run(run_id, "completed", None, [], lease=None) is False
 
     run_id = new_review_run(case_a["case_id"])
-    start_task(run_id, "writer")
-    assert end_review_run(run_id, "agent_stopped", "writer", None) is True
+    start_task(run_id, "writer", lease=None)
+    assert end_review_run(run_id, "agent_stopped", "writer", None, lease=None) is True
     assert task_of(run_id, "writer")["stop_reason"] == "interrupted"
     assert run_row(run_id)["stopped_agent"] == "writer"
 
@@ -625,7 +646,7 @@ def test_the_writers_data_is_exactly_as_the_spec_says(clock, case_a):
     run_id = new_review_run(case_a["case_id"])
     provider = ScriptProvider([DRAFT_ANSWER])
     context = writer_context(run_id, case_a["case_id"])
-    end = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context)
+    end = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context, lease=None)
     assert end.reason == "completed"
     assert provider.prompts[0].startswith("# memo_writer v")
     data = read_data_from_prompt(provider.prompts[0])
@@ -683,7 +704,7 @@ def test_a_draft_with_an_unknown_section_is_unusable(clock, case_a):
     answer = {"sections": [{"section": "summary", "claims": []}]}
     provider = ScriptProvider([answer])
     context = writer_context(run_id, case_a["case_id"])
-    end = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context)
+    end = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context, lease=None)
     assert end.reason == "model_output_unusable"
     assert end.draft is None
     assert provider.calls == 3
@@ -706,8 +727,8 @@ def test_the_writers_second_execution_gets_what_the_first_left(clock, case_a, mo
     run_id = new_review_run(case_a["case_id"])
     provider = ScriptProvider([DRAFT_ANSWER], tokens=(7000, 1000))
     context = writer_context(run_id, case_a["case_id"])
-    first = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context)
-    second = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context)
+    first = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context, lease=None)
+    second = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context, lease=None)
     assert first.reason == "completed"
     assert second.reason == "completed"
     assert budgets == [18000, 10000]
@@ -719,8 +740,8 @@ def test_a_writer_without_tokens_left_stops_without_a_model_call(clock, case_a):
     run_id = new_review_run(case_a["case_id"])
     provider = ScriptProvider([DRAFT_ANSWER], tokens=(18000, 0))
     context = writer_context(run_id, case_a["case_id"])
-    run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context)
-    end = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context)
+    run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context, lease=None)
+    end = run_writer(HAND_BUILT_STATE, provider, 1300.0, run_id, context, lease=None)
     assert end.reason == "token_budget"
     assert provider.calls == 1
 
@@ -747,7 +768,7 @@ def test_the_critic_allows_only_pages_of_documents_still_in_this_case(clock, cas
 def test_the_critic_saves_one_step_and_sends_a_bad_draft_back(clock, case_a):
     run_id = new_review_run(case_a["case_id"])
     state = {"draft": [{"section": "overview", "claims": []}], "rounds": 1, "pages_read": {}}
-    end = run_critic(state, run_id, case_a["case_id"], trace_of(run_id))
+    end = run_critic(state, run_id, case_a["case_id"], trace_of(run_id), lease=None)
     assert end.reason == "sent_back"
     assert end.problems == ["the memo needs the sections overview, ratios and document_findings once each"]
     steps = steps_of(run_id, "critic")
@@ -763,7 +784,7 @@ def test_the_critic_saves_one_step_and_sends_a_bad_draft_back(clock, case_a):
 
     # In the last round the same draft ends "critic_rounds".
     state["rounds"] = 3
-    assert run_critic(state, run_id, case_a["case_id"], trace_of(run_id)).reason == "critic_rounds"
+    assert run_critic(state, run_id, case_a["case_id"], trace_of(run_id), lease=None).reason == "critic_rounds"
 
 
 # ---------- Logging (R19) ----------
@@ -809,3 +830,280 @@ def test_a_refused_tool_names_only_the_tool_and_the_agent(clock, case_a, caplog)
     assert len(refused) == 3
     for message in refused:
         assert "tool search_documents is not allowed for balance_sheet_analyst" in message
+
+
+# ---------- Budgets across resumes (spec 08b, S5, M2, M5) ----------
+
+
+# An earlier execution of the agent that was interrupted (its worker died): "steps"
+# steps saved, with "tokens" tokens in all (in the first step). Returns its number.
+def seed_interrupted_execution(run_id, agent: str, steps: int, tokens: int) -> int:
+    execution = start_task(run_id, agent, 3, lease=None)
+    for number in range(1, steps + 1):
+        tokens_in = 0
+        if number == 1:
+            tokens_in = tokens
+        step = StepRecord(number, "get_ratios", {}, "ok", True, {}, tokens_in, 0, 1, 5)
+        save_review_step(run_id, agent, execution, step, 3, lease=None)
+    assert end_task(run_id, agent, execution, "interrupted", lease=None) is True
+    # Setup check: the task row holds exactly the seeded steps and tokens.
+    task = task_of(run_id, agent, execution)
+    assert task["steps_used"] == steps
+    assert task["tokens_in"] + task["tokens_out"] == tokens
+    return execution
+
+
+# Records the limits of every RunLimits the review loop builds (as they are at the
+# start: the step budget grows later), and every token budget it asks the gateway for.
+@pytest.fixture
+def budget_spy(monkeypatch):
+    seen = {"limits": [], "token_budgets": []}
+    real_generate = agents.review_loop.generate
+
+    class RecordedLimits(RunLimits):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            seen["limits"].append(
+                {
+                    "most_steps": self.most_steps,
+                    "token_budget": self.token_budget,
+                    "step_budget": self.step_budget,
+                }
+            )
+
+    def spy_generate(*args, **kwargs):
+        seen["token_budgets"].append(kwargs["token_budget"])
+        return real_generate(*args, **kwargs)
+
+    monkeypatch.setattr(agents.review_loop, "RunLimits", RecordedLimits)
+    monkeypatch.setattr(agents.review_loop, "generate", spy_generate)
+    return seen
+
+
+def review_agent_lines(caplog, agent: str) -> list[str]:
+    lines = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("review agent:") and f"agent={agent} " in message:
+            lines.append(message)
+    return lines
+
+
+def test_a_first_execution_gets_the_agents_own_budgets(clock, case_a, budget_spy):
+    run_id, end = run_one("cash_flow_analyst", case_a["case_id"], MockProvider())
+    assert end.reason == "completed"
+    limits = budget_spy["limits"][0]
+    assert limits["most_steps"] == 6
+    assert limits["token_budget"] == 12000
+    assert limits["step_budget"] == 3
+    assert budget_spy["token_budgets"][0] == 12000
+
+
+def test_a_resumed_analyst_gets_what_its_earlier_executions_left(clock, case_a, budget_spy):
+    run_id = new_review_run(case_a["case_id"])
+    seed_interrupted_execution(run_id, "cash_flow_analyst", steps=1, tokens=2000)
+    run_id, end = run_one("cash_flow_analyst", case_a["case_id"], MockProvider(), run_id=run_id)
+    assert end.reason == "completed"
+    limits = budget_spy["limits"][0]
+    assert limits["most_steps"] == 5
+    assert limits["token_budget"] == 10000
+    assert limits["step_budget"] == 3
+    # The first model call of execution 2 may use what execution 1 left.
+    assert budget_spy["token_budgets"][0] == 10000
+    assert task_of(run_id, "cash_flow_analyst", 2)["status"] == "completed"
+
+
+def test_a_resumed_analyst_with_two_steps_left_stops_after_two(clock, case_a, budget_spy):
+    run_id = new_review_run(case_a["case_id"])
+    seed_interrupted_execution(run_id, "cash_flow_analyst", steps=4, tokens=100)
+    run_id, end = run_one("cash_flow_analyst", case_a["case_id"], MockProvider(), run_id=run_id)
+    # The mock's normal script needs 3 steps; only 2 are left (6 - 4).
+    assert end.reason == "step_budget"
+    task = task_of(run_id, "cash_flow_analyst", 2)
+    assert task["steps_used"] == 2
+    assert task["step_budget"] == 2
+    assert budget_spy["limits"][0]["most_steps"] == 2
+
+
+def test_no_step_left_ends_step_budget_without_a_model_call(clock, case_a, caplog):
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    run_id = new_review_run(case_a["case_id"])
+    seed_interrupted_execution(run_id, "cash_flow_analyst", steps=6, tokens=100)
+    provider = ScriptProvider([action("get_ratios")])
+    run_id, end = run_one("cash_flow_analyst", case_a["case_id"], provider, run_id=run_id)
+    assert end.reason == "step_budget"
+    assert provider.calls == 0
+    task = task_of(run_id, "cash_flow_analyst", 2)
+    assert task["status"] == "stopped"
+    assert task["stop_reason"] == "step_budget"
+    assert task["steps_used"] == 0
+    lines = review_agent_lines(caplog, "cash_flow_analyst")
+    assert len(lines) == 1
+    assert "execution=2 status=stopped stop_reason=step_budget steps=0" in lines[0]
+
+
+def test_no_token_left_with_steps_left_ends_token_budget_without_a_model_call(
+    clock, case_a, caplog
+):
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    run_id = new_review_run(case_a["case_id"])
+    seed_interrupted_execution(run_id, "cash_flow_analyst", steps=1, tokens=12000)
+    provider = ScriptProvider([action("get_ratios")])
+    run_id, end = run_one("cash_flow_analyst", case_a["case_id"], provider, run_id=run_id)
+    assert end.reason == "token_budget"
+    assert provider.calls == 0
+    task = task_of(run_id, "cash_flow_analyst", 2)
+    assert task["stop_reason"] == "token_budget"
+    assert task["steps_used"] == 0
+    lines = review_agent_lines(caplog, "cash_flow_analyst")
+    assert len(lines) == 1
+    assert "execution=2 status=stopped stop_reason=token_budget steps=0" in lines[0]
+
+
+# An execution with nothing left ends on that budget before anything else, even when
+# its time has also run out (the spec's order: steps, then tokens).
+@pytest.mark.parametrize(
+    "steps, tokens, reason", [(6, 100, "step_budget"), (1, 12000, "token_budget")]
+)
+def test_nothing_left_comes_before_the_time_limit(clock, case_a, steps, tokens, reason):
+    run_id = new_review_run(case_a["case_id"])
+    seed_interrupted_execution(run_id, "cash_flow_analyst", steps=steps, tokens=tokens)
+    provider = ScriptProvider([action("get_ratios")])
+    run_id, end = run_one(
+        "cash_flow_analyst", case_a["case_id"], provider, deadline_seconds=0, run_id=run_id
+    )
+    assert end.reason == reason
+    assert provider.calls == 0
+
+
+# ---------- A lost lease is never the agent's "error" (spec 08b, S4) ----------
+
+
+class TokenChangingProvider(ScriptProvider):
+    """Answers as ScriptProvider, but first gives the run to another job (a claiming
+    sweep writes a new token)."""
+
+    def __init__(self, answers, run_id):
+        super().__init__(answers)
+        self.run_id = run_id
+
+    def complete(
+        self, prompt, schema, timeout, attempt=1, answer_tokens=300, context_tokens=None
+    ):
+        change_token(self.run_id)
+        return super().complete(prompt, schema, timeout, attempt, answer_tokens, context_tokens)
+
+
+def leased_review_run(case_id) -> Lease:
+    run_id, token = leased_run(case_id, seconds_left=LEASE_SECONDS)
+    return Lease(run_id=run_id, token=token, seconds=LEASE_SECONDS)
+
+
+# After LeaseLost: the task row is still running (end_execution was not called) and no
+# "review agent failed:" or "review agent:" line was written.
+def assert_left_on_lease_lost(caplog, run_id, agent: str) -> None:
+    task = task_of(run_id, agent)
+    assert task["status"] == "running"
+    assert task["stop_reason"] is None
+    for record in caplog.records:
+        message = record.getMessage()
+        assert not message.startswith("review agent failed:"), message
+        assert not message.startswith("review agent:"), message
+
+
+def test_a_lost_lease_leaves_a_tool_agent_without_error(clock, case_a, caplog):
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    lease = leased_review_run(case_a["case_id"])
+    context = agent_context(
+        "cash_flow_analyst", case_a["case_id"], trace_of(lease.run_id), MockEmbedder()
+    )
+    provider = TokenChangingProvider([action("get_ratios")], lease.run_id)
+    with pytest.raises(LeaseLost):
+        run_tool_agent(
+            "cash_flow_analyst",
+            context,
+            provider,
+            AGENT_LIMITS["cash_flow_analyst"],
+            agents.review_loop.now() + 300,
+            lease.run_id,
+            lease=lease,
+        )
+    # Setup check: the model was really called (the step's save found the new token).
+    assert provider.calls == 1
+    assert steps_of(lease.run_id) == []
+    assert_left_on_lease_lost(caplog, lease.run_id, "cash_flow_analyst")
+
+
+def test_a_lost_lease_leaves_the_writer_without_error(clock, case_a, caplog):
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    lease = leased_review_run(case_a["case_id"])
+    provider = TokenChangingProvider([DRAFT_ANSWER], lease.run_id)
+    context = writer_context(lease.run_id, case_a["case_id"])
+    with pytest.raises(LeaseLost):
+        run_writer(HAND_BUILT_STATE, provider, 1300.0, lease.run_id, context, lease=lease)
+    assert provider.calls == 1
+    assert steps_of(lease.run_id) == []
+    assert_left_on_lease_lost(caplog, lease.run_id, "writer")
+
+
+def test_a_lost_lease_leaves_the_critic_without_error(clock, case_a, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="ai.agent")
+    lease = leased_review_run(case_a["case_id"])
+    checked = []
+
+    def check_then_lose_the_lease(draft, facts):
+        checked.append(True)
+        change_token(lease.run_id)
+        return []
+
+    monkeypatch.setattr(agents.review_loop, "check_memo", check_then_lose_the_lease)
+    state = {"draft": [], "rounds": 1, "pages_read": {}}
+    with pytest.raises(LeaseLost):
+        run_critic(state, lease.run_id, case_a["case_id"], trace_of(lease.run_id), lease=lease)
+    assert checked == [True]
+    assert steps_of(lease.run_id) == []
+    assert_left_on_lease_lost(caplog, lease.run_id, "critic")
+
+
+def test_a_valid_lease_is_renewed_by_every_write_of_an_agent(clock, case_a):
+    lease = leased_review_run(case_a["case_id"])
+    # The lease runs out in 1 s; the agent's writes move it about 150 s ahead.
+    set_lease_until(lease.run_id, 1)
+    before = lease_until_of(lease.run_id)
+    context = agent_context(
+        "cash_flow_analyst", case_a["case_id"], trace_of(lease.run_id), MockEmbedder()
+    )
+    end = run_tool_agent(
+        "cash_flow_analyst",
+        context,
+        MockProvider(),
+        AGENT_LIMITS["cash_flow_analyst"],
+        agents.review_loop.now() + 300,
+        lease.run_id,
+        lease=lease,
+    )
+    assert end.reason == "completed"
+    assert len(steps_of(lease.run_id)) == 3
+    assert (lease_until_of(lease.run_id) - before).total_seconds() > 100
+
+
+# ---------- Every call needs the lease (spec 08b, S4) ----------
+
+
+def call_run_tool_agent():
+    run_tool_agent("cash_flow_analyst", None, None, AGENT_LIMITS["cash_flow_analyst"], 0.0, uuid4())
+
+
+def call_run_writer():
+    run_writer({}, None, 0.0, uuid4(), None)
+
+
+def call_run_critic():
+    run_critic({}, uuid4(), uuid4(), "t" * 32)
+
+
+@pytest.mark.parametrize("call", [call_run_tool_agent, call_run_writer, call_run_critic])
+def test_an_agent_without_a_lease_is_a_type_error(call):
+    with pytest.raises(TypeError) as raised:
+        call()
+    assert "lease" in str(raised.value)

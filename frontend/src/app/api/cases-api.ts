@@ -268,6 +268,8 @@ export interface AgentRun {
   finished_at: string | null;
   /** The memo the run drafted, only when it completed. */
   memo_id: string | null;
+  /** How many times a review was resumed after its worker stopped (0, 1 or 2); 0 for a single run. */
+  resumes: number;
 }
 
 // One step of a run: one model call and the tool it chose.
