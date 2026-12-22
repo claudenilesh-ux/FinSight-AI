@@ -1,0 +1,766 @@
+# Memo claims: the checks a drafted claim must pass, and how Python renders it (spec 07,
+# R10 and R11).
+#
+# A claim is one memo sentence written as a TEMPLATE with placeholders, plus citations:
+#   "Current ratio is {ratio:current_ratio}."   citing {"ratio": "current_ratio"}
+# The model (or a person) never writes a number. Python refuses any digit in a template
+# and fills every placeholder from the engine's results (hard rule 2).
+#
+# Placeholders, as {kind:name}:
+#   {ratio:x}    the ratio's value             "1.89 times", "7.50%"
+#   {limit:x}    the ratio's sample limit       "at least 1.25 times", "at most 10%"
+#   {result:x}   the engine's comparison        "needs review", "within the limit"
+#   {figure:x}   a found figure                 "AED 4,200,000.00"
+#   {case:company_name}, {case:requested_amount}, {case:loan_months}
+#
+# check_section() returns every problem of a section, in a fixed order, as short fixed
+# sentences. A problem never quotes document text or a template's words: only claim
+# numbers, section titles and placeholder names.
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+from uuid import UUID
+
+from ai.explanations import describe_limit, describe_result, format_amount, with_unit
+from ai.words import (
+    LETTERS_PATTERN,
+    answer_decision_words,
+    content_words,
+    has_instruction,
+    has_same_word,
+)
+from calculations.ratio_rules import RATIOS
+from pdf.figures import FIGURES
+from rag.answer_checks import MIN_SUPPORT_SHARE
+from validations.memos import (
+    CaseCitationIn,
+    CitationOut,
+    ClaimIn,
+    ClaimOut,
+    DocumentCitationIn,
+    RatioCitationIn,
+    SectionIn,
+    SectionOut,
+)
+from validations.results import Analysis, Figure, Ratio
+
+SECTIONS = ["overview", "ratios", "document_findings"]
+SECTION_TITLES = {
+    "overview": "Overview",
+    "ratios": "Ratios against sample limits",
+    "document_findings": "From the documents",
+}
+
+MOST_CLAIMS_PER_SECTION = 4
+MOST_TEMPLATE_CHARACTERS = 300
+MOST_CITATIONS_PER_CLAIM = 3
+
+# One placeholder: {kind:name}, both made of lower-case letters and "_".
+PLACEHOLDER = re.compile(r"\{([a-z_]+):([a-z_]+)\}")
+
+# The kinds of placeholder, and the fields of the case a claim may name.
+RATIO_KINDS = ["ratio", "limit", "result"]
+CASE_FIELDS = ["company_name", "requested_amount", "loan_months"]
+
+# The figures a claim may name: the names of pdf/figures.py without a digit. So
+# "receivables_over_60_days_late" is not a placeholder: its label would need a digit.
+# Its share is the ratio overdue_share.
+FIGURE_PLACEHOLDERS = []
+for figure_name in FIGURES:
+    if not re.search(r"\d", figure_name):
+        FIGURE_PLACEHOLDERS.append(figure_name)
+
+RATIO_NAMES = []
+for rule in RATIOS:
+    RATIO_NAMES.append(rule.name)
+
+# A label ("debt service coverage") may have at most this many words between its last
+# word and its placeholder: "Debt service coverage with new loan is {ratio:...}" has 1.
+MOST_WORDS_BETWEEN_LABEL_AND_PLACEHOLDER = 3
+
+# The engine's result words. A claim may write them only as {result:x}, so a claim can
+# never say "within the limit" while the engine says "needs review".
+RESULT_PHRASES = ["within the limit", "within limit", "needs review"]
+
+# The words a claim may write around its placeholders without a cited page that says them
+# (changed after the PR 9 review, 2026-12-22). Besides these, a claim may use the words
+# of every ratio and figure label ("debt", "service", "coverage", "net", "profit", ...),
+# and short or common words ("is", "the", "of", "with", "so") are never counted
+# (ai/words.py, content_words). The list is kept short on purpose: these are the words
+# the mock's sentences and the prompt's example use. Any other word must be on a cited page.
+MEMO_WORDS = ["asks", "loan", "over", "sample", "limit", "result"]
+
+SOURCES = ["agent", "person"]
+
+DIGIT_PROBLEM = (
+    "has a digit; numbers come only from placeholders such as {ratio:debt_service_coverage}"
+)
+
+
+# What the checks and the rendering know about the case.
+#   analysis       the engine's current results (figures and ratios)
+#   allowed_pages  the pages a claim may cite, each with its text:
+#                  for the agent, the pages read in the run; for a person, every page of
+#                  the case's searchable documents plus the figure pages.
+@dataclass
+class Facts:
+    analysis: Analysis
+    company_name: str
+    currency: str
+    requested_amount: Decimal
+    # None for a case made before the loan term existed: {case:loan_months} then has no
+    # value (changed after the PR 9 review, 2026-12-22).
+    loan_months: int | None
+    allowed_pages: dict[tuple[UUID, int], str]
+
+
+# ---------- Small helpers ----------
+
+
+# A claim may come as a ClaimIn or as a plain dictionary (as stored in the memos table).
+def to_claim(item) -> ClaimIn:
+    if isinstance(item, ClaimIn):
+        return item
+    return ClaimIn.model_validate(item)
+
+
+def to_section(item) -> SectionIn:
+    if isinstance(item, SectionIn):
+        return item
+    return SectionIn.model_validate(item)
+
+
+# "debt_service_coverage" becomes ["debt", "service", "coverage"].
+def label_words(name: str) -> list[str]:
+    return name.split("_")
+
+
+def find_ratio(analysis: Analysis, name: str) -> Ratio | None:
+    for ratio in analysis.ratios:
+        if ratio.name == name:
+            return ratio
+    return None
+
+
+def find_figure(analysis: Analysis, name: str) -> Figure | None:
+    for figure in analysis.figures:
+        if figure.name == name:
+            return figure
+    return None
+
+
+# The figure, only when it was found with an amount.
+def found_figure(analysis: Analysis, name: str) -> Figure | None:
+    figure = find_figure(analysis, name)
+    if figure is None or figure.status != "found" or figure.amount is None:
+        return None
+    return figure
+
+
+# The placeholders of a template, as (kind, name) pairs, each once, in order.
+def placeholders_in(template: str) -> list[tuple[str, str]]:
+    found = []
+    for match in PLACEHOLDER.finditer(template):
+        pair = (match.group(1), match.group(2))
+        if pair not in found:
+            found.append(pair)
+    return found
+
+
+# The template with every placeholder replaced by a space.
+def without_placeholders(template: str) -> str:
+    return PLACEHOLDER.sub(" ", template)
+
+
+# True when the kind and name form a placeholder Python can know about.
+def is_known_placeholder(kind: str, name: str) -> bool:
+    if kind in RATIO_KINDS:
+        return name in RATIO_NAMES
+    if kind == "figure":
+        return name in FIGURE_PLACEHOLDERS
+    if kind == "case":
+        return name in CASE_FIELDS
+    return False
+
+
+# The names of the known ratios a claim uses through {ratio:x}, {limit:x} or {result:x}.
+def ratios_used(template: str) -> list[str]:
+    names = []
+    for kind, name in placeholders_in(template):
+        if kind in RATIO_KINDS and name in RATIO_NAMES and name not in names:
+            names.append(name)
+    return names
+
+
+# The template as a list of tokens: each word in lower case ("-" and "_" separate
+# words), and each placeholder as it is written ("{ratio:current_ratio}").
+def tokens_of(template: str) -> list[str]:
+    tokens = []
+    position = 0
+    for match in PLACEHOLDER.finditer(template):
+        text = template[position : match.start()]
+        tokens.extend(LETTERS_PATTERN.findall(text.lower()))
+        tokens.append(match.group())
+        position = match.end()
+    tokens.extend(LETTERS_PATTERN.findall(template[position:].lower()))
+    return tokens
+
+
+# True when the words of the label stand in the tokens, ending at position `end`.
+def label_ends_at(tokens: list[str], words: list[str], end: int) -> bool:
+    start = end - len(words) + 1
+    if start < 0:
+        return False
+    return tokens[start : end + 1] == words
+
+
+# True when the words of the phrase stand one after another somewhere in the tokens.
+def has_phrase(tokens: list[str], words: list[str]) -> bool:
+    for end in range(len(tokens)):
+        if label_ends_at(tokens, words, end):
+            return True
+    return False
+
+
+# ---------- Citations ----------
+
+
+# A key that is the same for the same citation: ("document", id, page), ("ratio", name)
+# or ("case",).
+def citation_key(citation) -> tuple:
+    if isinstance(citation, DocumentCitationIn):
+        return ("document", citation.document_id, citation.page)
+    if isinstance(citation, RatioCitationIn):
+        return ("ratio", citation.ratio)
+    return ("case",)
+
+
+def distinct_citations(claim: ClaimIn) -> list[tuple]:
+    keys = []
+    for citation in claim.citations:
+        key = citation_key(citation)
+        if key not in keys:
+            keys.append(key)
+    return keys
+
+
+def cited_ratios(claim: ClaimIn) -> list[str]:
+    names = []
+    for citation in claim.citations:
+        if isinstance(citation, RatioCitationIn) and citation.ratio not in names:
+            names.append(citation.ratio)
+    return names
+
+
+def cited_pages(claim: ClaimIn) -> list[tuple[UUID, int]]:
+    pages = []
+    for citation in claim.citations:
+        if isinstance(citation, DocumentCitationIn):
+            page = (citation.document_id, citation.page)
+            if page not in pages:
+                pages.append(page)
+    return pages
+
+
+def cites_case(claim: ClaimIn) -> bool:
+    for citation in claim.citations:
+        if isinstance(citation, CaseCitationIn):
+            return True
+    return False
+
+
+def uses_case(template: str) -> bool:
+    for kind, name in placeholders_in(template):
+        if kind == "case" and name in CASE_FIELDS:
+            return True
+    return False
+
+
+# ---------- Rendering (R11) ----------
+
+
+# "At least 1.25 times" becomes "at least 1.25 times".
+def lower_first(text: str) -> str:
+    return text[0].lower() + text[1:]
+
+
+def money(currency: str, amount: Decimal) -> str:
+    return f"{currency} {format_amount(amount)}"
+
+
+# The text of one placeholder, or None when it cannot be filled (unknown, no value,
+# no limit, figure not found).
+def fill_placeholder(kind: str, name: str, facts: Facts) -> str | None:
+    if kind in RATIO_KINDS:
+        ratio = find_ratio(facts.analysis, name)
+        if ratio is None:
+            return None
+        if kind == "ratio":
+            if ratio.value is None:
+                return None
+            return with_unit(ratio.value, ratio.unit)
+        if kind == "limit":
+            limit = describe_limit(ratio)
+            if limit is None:
+                return None
+            return lower_first(limit)
+        return describe_result(ratio)
+
+    if kind == "figure":
+        if name not in FIGURE_PLACEHOLDERS:
+            return None
+        figure = found_figure(facts.analysis, name)
+        if figure is None:
+            return None
+        currency = figure.currency
+        if currency is None:
+            currency = facts.currency
+        return money(currency, figure.amount)
+
+    if kind == "case":
+        if name == "company_name":
+            return facts.company_name
+        if name == "requested_amount":
+            return money(facts.currency, facts.requested_amount)
+        if name == "loan_months":
+            if facts.loan_months is None:
+                return None
+            return f"{facts.loan_months} months"
+    return None
+
+
+# The claim's text: each placeholder replaced by Python's text. A placeholder that
+# cannot be filled stays as it is written, so the text never shows a wrong value;
+# check_section names it as a problem.
+def render_claim(template: str, facts: Facts) -> str:
+    text = ""
+    position = 0
+    for match in PLACEHOLDER.finditer(template):
+        text = text + template[position : match.start()]
+        filled = fill_placeholder(match.group(1), match.group(2), facts)
+        if filled is None:
+            filled = match.group()
+        text = text + filled
+        position = match.end()
+    return text + template[position:]
+
+
+# The file name of a document of the case, from the analysis, or None.
+def filename_of(document_id: UUID, analysis: Analysis) -> str | None:
+    for document in analysis.documents:
+        if document.document_id == document_id:
+            return document.filename
+    for figure in analysis.figures:
+        if figure.document_id == document_id and figure.filename is not None:
+            return figure.filename
+    return None
+
+
+# The output form of one citation, with its number and label.
+def citation_out(number: int, citation, facts: Facts) -> CitationOut:
+    if isinstance(citation, DocumentCitationIn):
+        filename = filename_of(citation.document_id, facts.analysis)
+        shown_name = filename
+        if shown_name is None:
+            shown_name = "Unknown document"
+        return CitationOut(
+            number=number,
+            kind="document",
+            label=f"{shown_name}, page {citation.page}",
+            document_id=citation.document_id,
+            filename=filename,
+            page=citation.page,
+        )
+    if isinstance(citation, RatioCitationIn):
+        return CitationOut(
+            number=number,
+            kind="ratio",
+            label="Ratio: " + citation.ratio.replace("_", " "),
+            ratio=citation.ratio,
+        )
+    return CitationOut(number=number, kind="case", label="Case: loan request")
+
+
+# The memo as the screen shows it: each section with its title and rendered claims, and
+# one citation list for the whole memo. Citations are numbered from 1 in order of first
+# use; the same citation keeps its first number.
+def render_memo(sections: list, facts: Facts) -> tuple[list[SectionOut], list[CitationOut]]:
+    numbers = {}
+    citations = []
+    rendered_sections = []
+    for item in sections:
+        section = to_section(item)
+        rendered_claims = []
+        for claim in section.claims:
+            claim_numbers = []
+            for citation in claim.citations:
+                key = citation_key(citation)
+                if key not in numbers:
+                    numbers[key] = len(citations) + 1
+                    citations.append(citation_out(numbers[key], citation, facts))
+                if numbers[key] not in claim_numbers:
+                    claim_numbers.append(numbers[key])
+            rendered_claims.append(
+                ClaimOut(
+                    template=claim.template,
+                    text=render_claim(claim.template, facts),
+                    citations=claim_numbers,
+                )
+            )
+        rendered_sections.append(
+            SectionOut(
+                section=section.section,
+                title=SECTION_TITLES[section.section],
+                claims=rendered_claims,
+            )
+        )
+    return rendered_sections, citations
+
+
+# ---------- The checks of one claim (R10), in the order of the spec ----------
+
+
+def length_problems(i: int, template: str) -> list[str]:
+    stripped = template.strip()
+    if stripped == "":
+        return [f"claim {i} is empty"]
+    if len(stripped) > MOST_TEMPLATE_CHARACTERS:
+        return [f"claim {i} is longer than {MOST_TEMPLATE_CHARACTERS} characters"]
+    return []
+
+
+# Any number character outside placeholders: "1", but also "٤" (Arabic-Indic), "²"
+# (superscript), "½" (fraction), "Ⅳ" (Roman numeral) and "五" (Chinese numeral),
+# because str.isnumeric() is true for them all.
+def digit_problems(i: int, template: str) -> list[str]:
+    for character in without_placeholders(template):
+        if character.isnumeric():
+            return [f"claim {i} {DIGIT_PROBLEM}"]
+    return []
+
+
+# A "{" or "}" that is not part of a well-formed placeholder.
+def broken_placeholder_problems(i: int, template: str) -> list[str]:
+    rest = without_placeholders(template)
+    if "{" in rest or "}" in rest:
+        return [f"claim {i} has a broken placeholder"]
+    return []
+
+
+def unknown_placeholder_problems(i: int, template: str) -> list[str]:
+    problems = []
+    for kind, name in placeholders_in(template):
+        if not is_known_placeholder(kind, name):
+            problems.append(f"claim {i} has an unknown placeholder {{{kind}:{name}}}")
+    return problems
+
+
+# A {ratio:x} without a value, a {limit:x} without a limit, a {figure:x} not found, and
+# {case:loan_months} of a case without a term.
+def missing_value_problems(i: int, template: str, facts: Facts) -> list[str]:
+    analysis = facts.analysis
+    no_value = []
+    no_limit = []
+    not_found = []
+    no_case_value = []
+    for kind, name in placeholders_in(template):
+        if not is_known_placeholder(kind, name):
+            continue
+        if kind == "ratio":
+            ratio = find_ratio(analysis, name)
+            if ratio is None or ratio.value is None:
+                no_value.append(f"claim {i} uses ratio {name}, which has no value")
+        if kind == "limit":
+            ratio = find_ratio(analysis, name)
+            if ratio is None or describe_limit(ratio) is None:
+                no_limit.append(
+                    f"claim {i} uses the limit of {name}, which has no sample limit"
+                )
+        if kind == "figure":
+            if found_figure(analysis, name) is None:
+                not_found.append(f"claim {i} uses figure {name}, which was not found")
+        if kind == "case":
+            if fill_placeholder(kind, name, facts) is None:
+                no_case_value.append(f"claim {i} uses case {name}, which has no value")
+    return no_value + no_limit + not_found + no_case_value
+
+
+# Every label a number may carry: (kind, name, words) for each ratio and figure.
+def all_labels() -> list[tuple[str, str, list[str]]]:
+    labels = []
+    for name in RATIO_NAMES:
+        labels.append(("ratio", name, label_words(name)))
+    for name in FIGURE_PLACEHOLDERS:
+        labels.append(("figure", name, label_words(name)))
+    return labels
+
+
+# True when the placeholder at `position` of the tokens is named right before it: its
+# own label ends at most 3 words before it, and no other label that ends there is as
+# long or longer. So "Debt service coverage with new loan {ratio:debt_service_coverage}"
+# is refused: the longer label "debt service coverage with new loan" is right there.
+def is_named_right_before(tokens: list[str], position: int, kind: str, name: str) -> bool:
+    first_end = position - 1 - MOST_WORDS_BETWEEN_LABEL_AND_PLACEHOLDER
+    if first_end < 0:
+        first_end = 0
+    own_found = False
+    longest_other = 0
+    for label_kind, label_name, words in all_labels():
+        for end in range(first_end, position):
+            if not label_ends_at(tokens, words, end):
+                continue
+            if label_kind == kind and label_name == name:
+                own_found = True
+            elif len(words) > longest_other:
+                longest_other = len(words)
+    if not own_found:
+        return False
+    return len(label_words(name)) > longest_other
+
+
+# Each known {ratio:x} and {figure:x} must carry its own name right before it.
+def label_problems(i: int, template: str) -> list[str]:
+    tokens = tokens_of(template)
+    problems = []
+    for position, token in enumerate(tokens):
+        match = PLACEHOLDER.fullmatch(token)
+        if match is None:
+            continue
+        kind = match.group(1)
+        name = match.group(2)
+        if kind not in ["ratio", "figure"]:
+            continue
+        if not is_known_placeholder(kind, name):
+            continue
+        if is_named_right_before(tokens, position, kind, name):
+            continue
+        problem = f"claim {i} does not name {kind} {name} right before its placeholder"
+        if problem not in problems:
+            problems.append(problem)
+    return problems
+
+
+# A {limit:x} or {result:x} needs the value {ratio:x} in the same claim.
+def limit_without_value_problems(i: int, template: str) -> list[str]:
+    pairs = placeholders_in(template)
+    problems = []
+    for kind, name in pairs:
+        if kind not in ["limit", "result"] or name not in RATIO_NAMES:
+            continue
+        if ("ratio", name) in pairs:
+            continue
+        problem = f"claim {i} uses the limit or result of {name} without its value"
+        if problem not in problems:
+            problems.append(problem)
+    return problems
+
+
+# The engine's result words may appear only as {result:x}, never written out.
+def result_words_problems(i: int, template: str) -> list[str]:
+    words = LETTERS_PATTERN.findall(without_placeholders(template).lower())
+    for phrase in RESULT_PHRASES:
+        if has_phrase(words, phrase.split(" ")):
+            name = example_ratio(template)
+            return [f"claim {i} writes a ratio result in words; use {{result:{name}}}"]
+    return []
+
+
+# The ratio to name in the result-words problem: the claim's first ratio, if any.
+def example_ratio(template: str) -> str:
+    names = ratios_used(template)
+    if len(names) > 0:
+        return names[0]
+    return "ratio_name"
+
+
+def citation_count_problems(i: int, claim: ClaimIn) -> list[str]:
+    count = len(distinct_citations(claim))
+    if count == 0:
+        return [f"claim {i} has no citation"]
+    if count > MOST_CITATIONS_PER_CLAIM:
+        return [f"claim {i} has more than {MOST_CITATIONS_PER_CLAIM} citations"]
+    return []
+
+
+# A ratio used must be cited, and a ratio cited must be used. A cited name that is not
+# a ratio is not repeated in the problem: it is the writer's text, not a placeholder.
+def ratio_citation_problems(i: int, claim: ClaimIn) -> list[str]:
+    used = ratios_used(claim.template)
+    cited = cited_ratios(claim)
+    problems = []
+    for name in used:
+        if name not in cited:
+            problems.append(f"claim {i} uses ratio {name} but does not cite it")
+    for name in cited:
+        if name not in RATIO_NAMES:
+            problem = f"claim {i} cites an unknown ratio"
+            if problem not in problems:
+                problems.append(problem)
+        elif name not in used:
+            problems.append(f"claim {i} cites ratio {name} but does not use it")
+    return problems
+
+
+# A found figure must cite the page it was read from.
+def figure_citation_problems(i: int, claim: ClaimIn, analysis: Analysis) -> list[str]:
+    pages = cited_pages(claim)
+    problems = []
+    for kind, name in placeholders_in(claim.template):
+        if kind != "figure" or name not in FIGURE_PLACEHOLDERS:
+            continue
+        figure = found_figure(analysis, name)
+        if figure is None:
+            continue
+        if (figure.document_id, figure.page_number) not in pages:
+            problems.append(f"claim {i} uses figure {name} but does not cite its page")
+    return problems
+
+
+def case_citation_problems(i: int, claim: ClaimIn) -> list[str]:
+    used = uses_case(claim.template)
+    cited = cites_case(claim)
+    if used and not cited:
+        return [f"claim {i} uses the loan request but does not cite it"]
+    if cited and not used:
+        return [f"claim {i} cites the loan request but does not use it"]
+    return []
+
+
+def page_citation_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
+    for page in cited_pages(claim):
+        if page in facts.allowed_pages:
+            continue
+        if source == "agent":
+            return [f"claim {i} cites a page that was not read in this run"]
+        return [f"claim {i} cites a page that is not in this case"]
+    return []
+
+
+# ---------- Support (agent only) ----------
+#
+# Two rules, by the kind of claim:
+#   - a claim with no placeholder that cites only document pages (a line from a page):
+#     at least half of its content words are in the cited pages (spec 06's rule);
+#   - any other claim (changed after the PR 9 review, 2026-12-22): with its placeholders
+#     taken out, EVERY content word is a label word, one of MEMO_WORDS, or a word of a
+#     cited page. So "{case:company_name} has defaulted on its bank facilities" citing
+#     the loan request is refused: no source says "defaulted".
+
+
+def only_document_citations(claim: ClaimIn) -> bool:
+    for citation in claim.citations:
+        if not isinstance(citation, DocumentCitationIn):
+            return False
+    return True
+
+
+# The content words of the claim's cited pages (only pages the claim may cite).
+def cited_page_words(claim: ClaimIn, facts: Facts) -> list[str]:
+    page_texts = []
+    for page in cited_pages(claim):
+        if page in facts.allowed_pages:
+            page_texts.append(facts.allowed_pages[page])
+    return content_words("\n".join(page_texts))
+
+
+# Every word of a ratio or figure label, and MEMO_WORDS.
+def words_without_a_page() -> list[str]:
+    words = list(MEMO_WORDS)
+    for kind, name, label in all_labels():
+        for word in label:
+            if word not in words:
+                words.append(word)
+    return words
+
+
+# Spec 06's rule for a line from a page: at least half of its words are on the pages.
+def line_is_supported(claim: ClaimIn, facts: Facts) -> bool:
+    page_words = cited_page_words(claim, facts)
+    claim_words = content_words(claim.template)
+    found = 0
+    for word in claim_words:
+        if has_same_word(word, page_words):
+            found = found + 1
+    total = len(claim_words)
+    return total > 0 and found / total >= MIN_SUPPORT_SHARE
+
+
+# The rule for a claim with placeholders: every word outside them has a source.
+def every_word_is_supported(claim: ClaimIn, facts: Facts) -> bool:
+    page_words = cited_page_words(claim, facts)
+    allowed = words_without_a_page()
+    for word in content_words(without_placeholders(claim.template)):
+        if has_same_word(word, allowed):
+            continue
+        if has_same_word(word, page_words):
+            continue
+        return False
+    return True
+
+
+def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
+    if source != "agent":
+        return []
+    if len(claim.citations) == 0:
+        return []
+    has_placeholder = len(placeholders_in(claim.template)) > 0
+    if not has_placeholder and only_document_citations(claim):
+        if line_is_supported(claim, facts):
+            return []
+        return [f"claim {i} is not supported by its cited pages"]
+    if every_word_is_supported(claim, facts):
+        return []
+    return [f"claim {i} says something its sources do not support"]
+
+
+# On the rendered text: no credit decision (one problem, naming the first word) and no
+# repeated instruction.
+def guard_problems(i: int, text: str) -> list[str]:
+    problems = []
+    decision_words = answer_decision_words(text)
+    if len(decision_words) > 0:
+        problems.append(f"claim {i} states a credit decision ({decision_words[0]})")
+    if has_instruction(text):
+        problems.append(f"claim {i} repeats an instruction from a document")
+    return problems
+
+
+# Every problem of one claim, in the order of the spec.
+def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
+    template = claim.template
+    problems = []
+    problems = problems + length_problems(i, template)
+    problems = problems + digit_problems(i, template)
+    problems = problems + broken_placeholder_problems(i, template)
+    problems = problems + unknown_placeholder_problems(i, template)
+    problems = problems + missing_value_problems(i, template, facts)
+    problems = problems + label_problems(i, template)
+    problems = problems + limit_without_value_problems(i, template)
+    problems = problems + result_words_problems(i, template)
+    problems = problems + citation_count_problems(i, claim)
+    problems = problems + ratio_citation_problems(i, claim)
+    problems = problems + figure_citation_problems(i, claim, facts.analysis)
+    problems = problems + case_citation_problems(i, claim)
+    problems = problems + page_citation_problems(i, claim, facts, source)
+    problems = problems + support_problems(i, claim, facts, source)
+    problems = problems + guard_problems(i, render_claim(template, facts))
+    return problems
+
+
+# Every problem of one section's claims; an empty list means the section passes.
+# source is "agent" (the run's drafts) or "person" (an analyst's edit).
+def check_section(section: str, claims: list, facts: Facts, source: str) -> list[str]:
+    if section not in SECTIONS:
+        raise ValueError("Unknown memo section.")
+    if source not in SOURCES:
+        raise ValueError("Unknown claim source.")
+
+    problems = []
+    if len(claims) < 1 or len(claims) > MOST_CLAIMS_PER_SECTION:
+        title = SECTION_TITLES[section]
+        problems.append(f"{title} needs 1 to {MOST_CLAIMS_PER_SECTION} claims")
+
+    for i, item in enumerate(claims, start=1):
+        problems = problems + claim_problems(i, to_claim(item), facts, source)
+    return problems

@@ -577,3 +577,84 @@ def test_any_other_provider_error_is_retried_and_logged_by_type(clock, caplog, e
         assert "result=error" in line
         assert f"detail=unexpected error: {type(error).__name__}" in line
         assert "secret text" not in line
+
+
+# ---------- Spec 07: tokens on the errors, and the answer limit ----------
+
+
+def test_the_errors_have_zero_tokens_by_default():
+    assert ModelUnavailableError("x").tokens_in == 0
+    assert ModelUnavailableError("x").tokens_out == 0
+    assert ModelOutputError("x").tokens_in == 0
+    assert ModelOutputError("x").tokens_out == 0
+
+
+def test_an_output_error_carries_the_tokens_of_every_attempt(clock):
+    provider = ScriptedProvider(clock, [(1, "not json"), (1, "not json"), (1, "not json")])
+    with pytest.raises(ModelOutputError) as raised:
+        run(provider)
+    assert raised.value.attempts == 3
+    assert raised.value.tokens_in == 300
+    assert raised.value.tokens_out == 30
+
+
+def test_an_answer_check_error_carries_its_tokens(clock):
+    provider = TokenProvider(5000)
+    with pytest.raises(ModelOutputError) as raised:
+        run_answer_check(provider, two_problems, token_budget=8000)
+    assert raised.value.tokens_in == 10000
+    assert raised.value.tokens_out == 0
+
+
+def test_an_unavailable_error_carries_the_tokens_of_the_answers_before(clock):
+    error = ProviderUnavailable("down")
+    provider = ScriptedProvider(clock, [(1, "not json"), (1, error), (1, error)])
+    with pytest.raises(ModelUnavailableError) as raised:
+        run(provider)
+    assert raised.value.attempts == 3
+    assert raised.value.tokens_in == 100
+    assert raised.value.tokens_out == 10
+
+
+def test_a_refused_request_carries_the_tokens_of_the_answers_before(clock):
+    provider = ScriptedProvider(clock, [(1, "not json"), (1, ProviderRefused("404"))])
+    with pytest.raises(ModelUnavailableError) as raised:
+        run(provider)
+    assert raised.value.attempts == 2
+    assert raised.value.tokens_in == 100
+    assert raised.value.tokens_out == 10
+
+
+class LimitProvider(Provider):
+    """Records the answer limit it was given."""
+
+    name = "limit"
+    model = "limit-model"
+
+    def __init__(self):
+        self.limits = []
+
+    def complete(self, prompt, schema, timeout, attempt=1, answer_tokens=300):
+        self.limits.append(answer_tokens)
+        return ProviderAnswer(text=GOOD, tokens_in=1, tokens_out=1, model=self.model)
+
+
+def test_answer_tokens_reach_the_provider(clock):
+    provider = LimitProvider()
+    generate(
+        "explain_ratio", DATA, ExplanationOutput, "case-1", "trace-1",
+        provider=provider, answer_tokens=700,
+    )  # fmt: skip
+    assert provider.limits == [700]
+
+
+def test_without_answer_tokens_the_providers_own_limit_is_used(clock):
+    provider = LimitProvider()
+    run(provider)
+    assert provider.limits == [300]
+
+
+def test_a_fake_without_the_parameter_still_works_when_it_is_not_given(clock):
+    # ScriptedProvider.complete has no answer_tokens parameter.
+    provider = ScriptedProvider(clock, [(1, GOOD)])
+    assert run(provider).attempts == 1

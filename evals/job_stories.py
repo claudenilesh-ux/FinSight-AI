@@ -141,12 +141,16 @@ def story_uploads_wait_for_a_worker(api, lab):
 
 def story_a_killed_worker_loses_no_job(api, lab):
     """A worker killed in the middle of a job: a new worker finishes it, and no pool process is left."""
-    # INDEX_TIMEOUT_SECONDS 60 (the lowest allowed) keeps the worker's lock short (see below).
-    slow = {
+    # INDEX_TIMEOUT_SECONDS 60 and AGENT_TIMEOUT_SECONDS 30 (the lowest allowed) keep the
+    # worker's lock short (see below). LLM_DEADLINE_SECONDS is pinned to 60, so a value in
+    # .env cannot make the lock longer (spec 07, R13).
+    short_lock = {
         "JOB_TIMEOUT_SECONDS": "10",
         "INDEX_TIMEOUT_SECONDS": "60",
-        "PROCESSING_DELAY_SECONDS": "6",
+        "AGENT_TIMEOUT_SECONDS": "30",
+        "LLM_DEADLINE_SECONDS": "60",
     }
+    slow = {**short_lock, "PROCESSING_DELAY_SECONDS": "6"}
     first = lab.start_worker(slow)
     case_id = create_case(api)
     # 20 pages, so the pages are read in the process pool.
@@ -160,10 +164,11 @@ def story_a_killed_worker_loses_no_job(api, lab):
     first.process.send_signal(signal.SIGKILL)
     first.process.wait()
 
-    # arq's lock on the job runs out after worker_lock_seconds (jobs/time_limits.py, spec 05 R15):
-    # max(reading job 3 x 10 + 10 + 2 x 30 + 30 = 130, index job 60 + 90 + 30 + 30 = 210) + 10
+    # arq's lock on the job runs out after worker_lock_seconds (jobs/time_limits.py, spec 05 R15
+    # and spec 07 R13): max(reading job 3 x 10 + 10 + 2 x 30 + 30 = 130,
+    # index job 60 + 90 + 30 + 30 = 210, agent job 30 + 60 + 30 + 30 + 30 = 180) + 10
     # = 220 seconds. Then the new worker takes the job. We wait 270 s, a margin of 50 s.
-    lab.start_worker({"JOB_TIMEOUT_SECONDS": "10", "INDEX_TIMEOUT_SECONDS": "60"})
+    lab.start_worker(short_lock)
     ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 270)
     assert ready["status"] == "ready", ready
     assert ready["tries"] == 2

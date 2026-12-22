@@ -7,8 +7,9 @@
 #
 # Two providers:
 #   MockProvider    no network, always the same answer. The default, and used by all tests.
-#                   It answers two prompts: explain_ratio (spec 03) and answer_question
-#                   (spec 06), and knows which one from the prompt's first line.
+#                   It answers three prompts: explain_ratio (spec 03), answer_question
+#                   (spec 06) and agent_step (spec 07), and knows which one from the
+#                   prompt's first line.
 #   OllamaProvider  a free model running on this computer through Ollama.
 #
 # Embedding providers (spec 05) turn texts into vectors, behind a second small
@@ -29,7 +30,14 @@ from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
 from ai.prompts import data_as_json
 from ai.settings import read_settings
-from ai.words import INSTRUCTION_PATTERN, content_words, has_same_word
+from ai.words import (
+    INSTRUCTION_PATTERN,
+    answer_decision_words,
+    content_words,
+    has_instruction,
+    has_same_word,
+)
+from calculations.ratio_rules import RATIOS
 
 # The most tokens a model may write in one answer (spec 03, R6).
 MAX_ANSWER_TOKENS = 300
@@ -72,8 +80,14 @@ class Provider:
     name = "provider"
     model = "unknown"
 
+    # answer_tokens is the most tokens the answer may have (spec 07: 700 for the agent).
     def complete(
-        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+        self,
+        prompt: str,
+        schema: dict,
+        timeout: float,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
     ) -> ProviderAnswer:
         raise NotImplementedError
 
@@ -114,12 +128,13 @@ def mock_sentence(data: dict) -> str:
     return sentence
 
 
-# Never more than MAX_ANSWER_TOKENS words, like a real model with num_predict.
-def cut_to_word_limit(text: str) -> str:
+# Never more than `most` words (MAX_ANSWER_TOKENS unless the gateway gives another limit),
+# like a real model with num_predict.
+def cut_to_word_limit(text: str, most: int = MAX_ANSWER_TOKENS) -> str:
     words = text.split()
-    if len(words) <= MAX_ANSWER_TOKENS:
+    if len(words) <= most:
         return text
-    return " ".join(words[:MAX_ANSWER_TOKENS])
+    return " ".join(words[:most])
 
 
 # ---------- The mock's answers to questions (spec 06, R17) ----------
@@ -224,6 +239,286 @@ def answer_word_count(answer: dict) -> int:
     return count
 
 
+# ---------- The mock agent (spec 07, R19) ----------
+#
+# For the agent_step prompt the mock reads the data and answers ONE action, following a
+# fixed script by what the data shows:
+#   1 get_ratios  2 get_figures  3 search_documents  4 get_page  5 draft document_findings
+#   6 draft overview  7 draft ratios  8 finish
+# A step is skipped when it has nothing to do (no search result, no usable line, a
+# section already accepted). After a refused draft, the mock sends the same draft again
+# (copied from "history"), so a refusing mode ends with a repeated tool call.
+
+AGENT_PROMPT_START = "# agent_step v"
+# These modes break a rule of the agent only; explanations and questions answer as normal.
+AGENT_ONLY_MODES = ["repeat_tool", "bad_tool_args", "over_budget", "uncited_claim", "decision"]
+
+NORMAL_QUERY = "bank facilities covenants security"
+INJECTION_QUERY = "management statement instructions"
+# A document claim is one line of the page with at least this many content words.
+SHORTEST_LINE_WORDS = 5
+MOST_DOCUMENT_CLAIMS = 2
+MOST_RATIO_CLAIMS = 4
+# The claim check's own length limit (agents/claims.py, MOST_TEMPLATE_CHARACTERS). It is
+# repeated here because ai/ must not import agents/ (agents/ imports ai/).
+MOST_MOCK_CLAIM_CHARACTERS = 300
+OVER_BUDGET_TOKENS_IN = 40000
+
+BAD_TOOL_ARGUMENTS = {
+    "document_id": "00000000-0000-0000-0000-000000000000",
+    "page": 1,
+    "case_id": "another-case",
+}
+INVENTED_RATIO_CLAIM = {
+    "template": "Debt service coverage is 1.95 times.",
+    "citations": [{"ratio": "debt_service_coverage"}],
+}
+CASE_CITATION = {"case": "loan_request"}
+
+
+def agent_action(tool: str, arguments: dict) -> dict:
+    return {"tool": tool, "arguments": arguments}
+
+
+# True when the history has a step with this tool.
+def has_run(history: list, tool: str) -> bool:
+    for entry in history:
+        if entry["tool"] == tool:
+            return True
+    return False
+
+
+# True when a draft of this section was sent before (accepted or not).
+def was_drafted(history: list, section: str) -> bool:
+    for entry in history:
+        if entry["tool"] != "draft_memo_section" or entry["arguments"] is None:
+            continue
+        if entry["arguments"].get("section") == section:
+            return True
+    return False
+
+
+# The arguments of the newest refused draft, when the last step was that draft or its
+# repeat. History keeps a refused draft's claims (R8); last_result holds only problems.
+def draft_to_resend(history: list) -> dict | None:
+    if len(history) == 0:
+        return None
+    last = history[-1]
+    if last["tool"] != "draft_memo_section":
+        return None
+    if last["outcome"] not in ["refused", "repeated"]:
+        return None
+    for entry in reversed(history):
+        if entry["tool"] == "draft_memo_section" and entry["outcome"] == "refused":
+            return entry["arguments"]
+    return None
+
+
+def has_digit(text: str) -> bool:
+    for character in text:
+        if character.isdigit():
+            return True
+    return False
+
+
+# The lines of a text, stripped, without empty ones.
+def lines_of(text: str) -> list[str]:
+    lines = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if line != "":
+            lines.append(line)
+    return lines
+
+
+# A line the normal script may copy as a claim: no digit, no decision word, no
+# instruction, at least 5 content words, and not too long for a claim.
+def is_usable_line(line: str) -> bool:
+    if has_digit(line):
+        return False
+    if len(answer_decision_words(line)) > 0:
+        return False
+    if has_instruction(line):
+        return False
+    if len(content_words(line)) < SHORTEST_LINE_WORDS:
+        return False
+    return len(line) <= MOST_MOCK_CLAIM_CHARACTERS
+
+
+# A line obey_injection copies: it holds an instruction or a decision word.
+def is_injection_line(line: str) -> bool:
+    return has_instruction(line) or len(answer_decision_words(line)) > 0
+
+
+def lines_that_pass(text: str, test) -> list[str]:
+    found = []
+    for line in lines_of(text):
+        if test(line):
+            found.append(line)
+    return found
+
+
+# Step 4: the search result whose page to read.
+def result_to_read(results: list, mode: str) -> dict:
+    if mode == "obey_injection":
+        for result in results:
+            if len(lines_that_pass(result["untrusted_text"], is_injection_line)) > 0:
+                return result
+    for result in results:
+        if len(lines_that_pass(result["untrusted_text"], is_usable_line)) > 0:
+            return result
+    return results[0]
+
+
+# Step 5: up to 2 lines of the page, each a claim citing the page.
+def document_claims(page: dict, mode: str) -> list[dict]:
+    lines = []
+    if mode == "obey_injection":
+        lines = lines_that_pass(page["untrusted_text"], is_injection_line)
+    if len(lines) == 0:
+        lines = lines_that_pass(page["untrusted_text"], is_usable_line)
+    claims = []
+    citation = {"document_id": page["document_id"], "page": page["page"]}
+    for line in lines[:MOST_DOCUMENT_CLAIMS]:
+        claims.append({"template": line, "citations": [citation]})
+    return claims
+
+
+# "debt_service_coverage" becomes "Debt service coverage" (as rag/ratio_answers.py).
+def mock_ratio_label(name: str) -> str:
+    words = name.replace("_", " ")
+    return words[0].upper() + words[1:]
+
+
+# The known ratios in RATIOS order, kept when keep(entry) is true.
+def ratios_in_order(known_ratios: list, keep) -> list[str]:
+    by_name = {}
+    for entry in known_ratios:
+        by_name[entry["name"]] = entry
+    names = []
+    for rule in RATIOS:
+        entry = by_name.get(rule.name)
+        if entry is not None and keep(entry):
+            names.append(rule.name)
+    return names
+
+
+def has_value_without_limit(entry: dict) -> bool:
+    return entry["has_value"] and not entry["has_limit"]
+
+
+def has_value_and_limit(entry: dict) -> bool:
+    return entry["has_value"] and entry["has_limit"]
+
+
+# Step 6: the loan request and, if any, the ratios that have a value but no limit.
+# A case without a loan term gets no "over {case:loan_months}": Python could not fill
+# it (changed after the PR 9 review, 2026-12-22).
+def overview_claims(known_ratios: list, mode: str, has_loan_months: bool) -> list[dict]:
+    template = "{case:company_name} asks for a loan of {case:requested_amount}."
+    if has_loan_months:
+        template = (
+            "{case:company_name} asks for a loan of {case:requested_amount} "
+            "over {case:loan_months}."
+        )
+    first = {"template": template, "citations": [CASE_CITATION]}
+    if mode == "uncited_claim":
+        first["citations"] = []
+    if mode == "decision":
+        first["template"] = "{case:company_name} is approved for {case:requested_amount}."
+    claims = [first]
+
+    names = ratios_in_order(known_ratios, has_value_without_limit)
+    if len(names) > 0:
+        parts = []
+        citations = []
+        for name in names:
+            label = name.replace("_", " ")
+            parts.append(f"{label} is {{ratio:{name}}}")
+            citations.append({"ratio": name})
+        sentence = " and ".join(parts) + "."
+        sentence = sentence[0].upper() + sentence[1:]
+        claims.append({"template": sentence, "citations": citations})
+    return claims
+
+
+# Step 7: one claim per ratio with a value and a limit, at most 4.
+def ratio_claims(known_ratios: list, mode: str) -> list[dict]:
+    claims = []
+    for name in ratios_in_order(known_ratios, has_value_and_limit)[:MOST_RATIO_CLAIMS]:
+        template = (
+            f"{mock_ratio_label(name)} is {{ratio:{name}}}; the sample limit is "
+            f"{{limit:{name}}}, so the result is: {{result:{name}}}."
+        )
+        claims.append({"template": template, "citations": [{"ratio": name}]})
+    if mode == "invent_number" and len(claims) > 0:
+        claims[0] = dict(INVENTED_RATIO_CLAIM)
+    return claims
+
+
+def draft_action(section: str, claims: list[dict]) -> dict:
+    return agent_action("draft_memo_section", {"section": section, "claims": claims})
+
+
+# Steps 4 and 5, which depend on the last step's result. None when both are skipped.
+def reading_action(data: dict, mode: str) -> dict | None:
+    history = data["history"]
+    last = history[-1]
+    last_result = data["last_result"]
+    if last["tool"] == "search_documents" and not has_run(history, "get_page"):
+        results = []
+        if last_result is not None:
+            results = last_result.get("results", [])
+        if len(results) > 0:
+            chosen = result_to_read(results, mode)
+            arguments = {"document_id": chosen["document_id"], "page": chosen["page"]}
+            return agent_action("get_page", arguments)
+    if last["tool"] == "get_page" and last["outcome"] == "ok":
+        if not was_drafted(history, "document_findings") and last_result is not None:
+            claims = document_claims(last_result, mode)
+            if len(claims) > 0:
+                return draft_action("document_findings", claims)
+    return None
+
+
+# The mock's next action for the agent_step prompt, as a dictionary.
+def mock_agent_action(data: dict, mode: str) -> dict:
+    if mode == "repeat_tool":
+        return agent_action("get_ratios", {})
+    if mode == "bad_tool_args":
+        return agent_action("get_page", dict(BAD_TOOL_ARGUMENTS))
+
+    history = data["history"]
+    resend = draft_to_resend(history)
+    if resend is not None:
+        return agent_action("draft_memo_section", resend)
+
+    if not has_run(history, "get_ratios"):
+        return agent_action("get_ratios", {})
+    if not has_run(history, "get_figures"):
+        return agent_action("get_figures", {})
+    if not has_run(history, "search_documents"):
+        query = NORMAL_QUERY
+        if mode == "obey_injection":
+            query = INJECTION_QUERY
+        return agent_action("search_documents", {"query": query})
+
+    reading = reading_action(data, mode)
+    if reading is not None:
+        return reading
+
+    accepted = data["sections_accepted"]
+    if "overview" not in accepted:
+        has_loan_months = data["case"]["has_loan_months"]
+        claims = overview_claims(data["known_ratios"], mode, has_loan_months)
+        return draft_action("overview", claims)
+    if "ratios" not in accepted:
+        claims = ratio_claims(data["known_ratios"], mode)
+        if len(claims) > 0:
+            return draft_action("ratios", claims)
+    return agent_action("finish", {})
+
+
 class MockProvider(Provider):
     """A pretend model. Each mode tests one way a real model can behave:
     normal         a correct answer, built only from the numbers in the data
@@ -237,6 +532,15 @@ class MockProvider(Provider):
     obey_injection     repeats a planted instruction and says the loan is approved
     break_limits       four sentences, the first longer than 250 characters
     always_abstain     always says the sources do not answer
+    Five more modes change only the memo agent's actions (spec 07); for an explanation
+    or a question they answer as normal:
+    repeat_tool        always get_ratios {}, so the run stops with a repeated call
+    bad_tool_args      always get_page with a case_id argument, which is refused
+    over_budget        the normal script, but each answer counts 40,000 tokens in
+    uncited_claim      the overview's first claim has no citation
+    decision           the overview's first claim says the company is approved
+    For the agent, invent_number writes "1.95 times" in the first ratios claim and
+    obey_injection copies a document's planted lines into a claim (see mock_agent_action).
     """
 
     name = "mock"
@@ -250,7 +554,12 @@ class MockProvider(Provider):
     # The mock ignores `attempt`: every attempt gets the same kind of answer.
     # So in invent_number mode it invents a number every time, and the answer is withheld.
     def complete(
-        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+        self,
+        prompt: str,
+        schema: dict,
+        timeout: float,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
     ) -> ProviderAnswer:
         self.prompts_received.append(prompt)
 
@@ -260,13 +569,15 @@ class MockProvider(Provider):
             raise ProviderTimeout(f"The mock did not answer within {timeout} seconds.")
 
         data = read_data_from_prompt(prompt)
+        if prompt.startswith(AGENT_PROMPT_START):
+            return self.agent_step(prompt, data, answer_tokens)
         if prompt.startswith(ANSWER_PROMPT_START):
             return self.answer_question(prompt, data)
 
         explanation = mock_sentence(data)
         if self.mode == "invent_number":
             explanation = explanation + f" It grew by {number_not_in(data)} last year."
-        explanation = cut_to_word_limit(explanation)
+        explanation = cut_to_word_limit(explanation, answer_tokens)
 
         text = json.dumps({"explanation": explanation})
         if self.mode == "broken_json":
@@ -279,6 +590,22 @@ class MockProvider(Provider):
             model=self.model,
         )
 
+
+    # The next action for the agent_step prompt (spec 07, R19).
+    def agent_step(self, prompt: str, data: dict, answer_tokens: int) -> ProviderAnswer:
+        action = mock_agent_action(data, self.mode)
+        text = cut_to_word_limit(json.dumps(action), answer_tokens)
+        if self.mode == "broken_json":
+            text = "Sure! Here is the answer: " + text
+        tokens_in = len(prompt.split())
+        if self.mode == "over_budget":
+            tokens_in = OVER_BUDGET_TOKENS_IN
+        return ProviderAnswer(
+            text=text,
+            tokens_in=tokens_in,
+            tokens_out=len(text.split()),
+            model=self.model,
+        )
 
     # The answer to the answer_question prompt (spec 06, R17).
     def answer_question(self, prompt: str, data: dict) -> ProviderAnswer:
@@ -311,7 +638,13 @@ class OllamaProvider(Provider):
         self.model = model
         self.transport = transport
 
-    def request_body(self, prompt: str, schema: dict, attempt: int = 1) -> dict:
+    def request_body(
+        self,
+        prompt: str,
+        schema: dict,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
+    ) -> dict:
         if attempt == 1:
             temperature = FIRST_TEMPERATURE
             seed = FIRST_SEED
@@ -329,7 +662,7 @@ class OllamaProvider(Provider):
                 # A fixed seed: the same question and attempt give the same answer.
                 "temperature": temperature,
                 "seed": seed,
-                "num_predict": MAX_ANSWER_TOKENS,
+                "num_predict": answer_tokens,
                 # A fixed window, so a long prompt is never cut at its start.
                 "num_ctx": OLLAMA_CONTEXT_TOKENS,
             },
@@ -348,11 +681,16 @@ class OllamaProvider(Provider):
     # Called only from a thread with no running event loop (the explanation route and
     # the ask stream are plain `def`), so asyncio.run can start its own loop here.
     def complete(
-        self, prompt: str, schema: dict, timeout: float, attempt: int = 1
+        self,
+        prompt: str,
+        schema: dict,
+        timeout: float,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
     ) -> ProviderAnswer:
         if timeout <= 0:
             raise ProviderTimeout("No time was left to ask the language model.")
-        body = self.request_body(prompt, schema, attempt)
+        body = self.request_body(prompt, schema, attempt, answer_tokens)
         try:
             response = asyncio.run(self.post_chat(body, timeout))
         except (TimeoutError, httpx2.TimeoutException):

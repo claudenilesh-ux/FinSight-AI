@@ -93,25 +93,40 @@ class ModelOutputError(Exception):
     problem is INVALID_OUTPUT (wrong shape), NUMBER_CHECK_FAILED or ANSWER_CHECK_FAILED
     (the check failed) or, for embeddings, WRONG_SIZE. For WRONG_SIZE, size is the size
     the model gave and detail says it in a sentence. attempts is how many attempts were
-    made (0 when not set, as in embed_texts)."""
+    made (0 when not set, as in embed_texts). tokens_in and tokens_out are the tokens of
+    all attempts added up, like GatewayResult (spec 07: a failed agent step still costs
+    tokens); embeddings keep 0."""
 
     def __init__(
-        self, problem: str, detail: str = "", size: int | None = None, attempts: int = 0
+        self,
+        problem: str,
+        detail: str = "",
+        size: int | None = None,
+        attempts: int = 0,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
     ):
         super().__init__(f"The model did not give a usable answer: {problem}")
         self.problem = problem
         self.detail = detail
         self.size = size
         self.attempts = attempts
+        self.tokens_in = tokens_in
+        self.tokens_out = tokens_out
 
 
 class ModelUnavailableError(Exception):
     """The model could not be reached, was too slow, or refused the request.
-    attempts is how many attempts were made (0 when not set, as in embed_texts)."""
+    attempts is how many attempts were made (0 when not set, as in embed_texts).
+    tokens_in and tokens_out are the tokens of all attempts added up (0 for embeddings)."""
 
-    def __init__(self, message: str = "", attempts: int = 0):
+    def __init__(
+        self, message: str = "", attempts: int = 0, tokens_in: int = 0, tokens_out: int = 0
+    ):
         super().__init__(message)
         self.attempts = attempts
+        self.tokens_in = tokens_in
+        self.tokens_out = tokens_out
 
 
 # What happened in one attempt.
@@ -159,6 +174,21 @@ def first_problems(problems: list[str]) -> str:
     return "; ".join(problems[:MOST_PROBLEMS_NAMED])
 
 
+# Asks the provider. Without answer_tokens, complete() is called exactly as before, so
+# providers and test fakes without that parameter keep working.
+def ask_provider(
+    provider: Provider,
+    prompt_text: str,
+    schema: dict,
+    timeout: float,
+    number: int,
+    answer_tokens: int | None,
+):
+    if answer_tokens is None:
+        return provider.complete(prompt_text, schema, timeout, number)
+    return provider.complete(prompt_text, schema, timeout, number, answer_tokens=answer_tokens)
+
+
 # One attempt: ask the provider, then check the answer.
 # check_result is the attempt's result when the check finds problems.
 def try_once(
@@ -169,10 +199,11 @@ def try_once(
     timeout: float,
     number: int,
     check_result: str = NUMBER_CHECK_FAILED,
+    answer_tokens: int | None = None,
 ) -> Attempt:
     schema = output_model.model_json_schema()
     try:
-        answer = provider.complete(prompt_text, schema, timeout, number)
+        answer = ask_provider(provider, prompt_text, schema, timeout, number, answer_tokens)
     except ProviderTimeout:
         return Attempt(TIMEOUT, provider.model, detail=f"no answer within {timeout:.1f} s")
     except ProviderUnavailable as error:
@@ -288,6 +319,8 @@ def log_attempt(
 #                  NUMBER_CHECK_FAILED (explanations) or ANSWER_CHECK_FAILED (answers)
 #   token_budget   the most tokens (in and out, all attempts) before no new attempt
 #                  starts. It is checked after an attempt, so one attempt can go over it.
+#   answer_tokens  the most tokens the model may write (Ollama's num_predict). Without
+#                  it, the provider's own limit (MAX_ANSWER_TOKENS) is used.
 def generate(
     prompt_name: str,
     data: dict,
@@ -299,6 +332,7 @@ def generate(
     provider: Provider | None = None,
     check_result: str = NUMBER_CHECK_FAILED,
     token_budget: int | None = None,
+    answer_tokens: int | None = None,
 ) -> GatewayResult:
     if provider is None:
         provider = get_provider()
@@ -329,7 +363,14 @@ def generate(
 
         started = now()
         attempt = try_once(
-            provider, attempt_prompt, output_model, check, timeout, number, check_result
+            provider,
+            attempt_prompt,
+            output_model,
+            check,
+            timeout,
+            number,
+            check_result,
+            answer_tokens,
         )
         latency_ms = round((now() - started) * 1000)
         log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)
@@ -350,7 +391,12 @@ def generate(
             )
         if attempt.refused:
             # A 4xx answer would be the same next time, so stop now.
-            raise ModelUnavailableError(attempt.detail, attempts=attempts_made)
+            raise ModelUnavailableError(
+                attempt.detail,
+                attempts=attempts_made,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+            )
 
         # The token budget is checked after the attempt: no new attempt starts once
         # the attempts so far used it up.
@@ -362,9 +408,14 @@ def generate(
 
     # Out of attempts, time or tokens. Say what the last problem was.
     if last_result in (INVALID_OUTPUT, NUMBER_CHECK_FAILED, ANSWER_CHECK_FAILED):
-        raise ModelOutputError(last_result, attempts=attempts_made)
+        raise ModelOutputError(
+            last_result, attempts=attempts_made, tokens_in=tokens_in, tokens_out=tokens_out
+        )
     raise ModelUnavailableError(
-        f"The last attempt ended with: {last_result}", attempts=attempts_made
+        f"The last attempt ended with: {last_result}",
+        attempts=attempts_made,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
     )
 
 

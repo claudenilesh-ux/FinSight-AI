@@ -5,8 +5,10 @@
 #   validations/   the rules for data coming in and the shape of data going out
 #   pdf/           opening PDFs and finding figures in their text
 #   calculations/  loan payments and ratios
-#   jobs/          the queue and the background job that reads the pages (spec 04)
+#   jobs/          the queue and the background jobs: reading pages (spec 04), the
+#                  search index (spec 05) and the memo agent (spec 07)
 #   ai/            the language model: gateway, prompts, number check
+#   agents/        the memo agent: its loop, tools, safeguards and claim checks (spec 07)
 #   rag/           chunks, the search of a case's documents (spec 05) and answers to
 #                  questions with citations (spec 06)
 #   database/      the connection and the tables
@@ -25,6 +27,7 @@
 import logging
 
 from fastapi import FastAPI, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from ai.settings import read_settings
@@ -32,10 +35,13 @@ from ai.settings import read_settings
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import database_is_reachable
 from jobs.queue import JobQueue
+from routes.agent_runs import router as agent_runs_router
 from routes.ask import router as ask_router
 from routes.cases import router as cases_router
+from routes.common import validation_error_answer
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
+from routes.memos import router as memos_router
 from routes.search import router as search_router
 
 # Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
@@ -65,12 +71,16 @@ app = FastAPI(
     title="FinSight AI",
     version="1.0.0"
 )
+# A 422 that repeats a wrong value UTF-8 cannot hold (a lone surrogate) is still a 422.
+app.add_exception_handler(RequestValidationError, validation_error_answer)
 # Add the endpoints from the routes folder.
 app.include_router(cases_router)
 app.include_router(documents_router)
 app.include_router(explanations_router)
 app.include_router(search_router)
 app.include_router(ask_router)
+app.include_router(agent_runs_router)
+app.include_router(memos_router)
 
 
 # Checks that the API is running and can reach the database and the queue (Redis).

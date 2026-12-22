@@ -8,13 +8,22 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Subscription } from 'rxjs';
 import { CaseAsk } from './ask/case-ask';
 import { CaseDocuments } from './documents/case-documents';
+import { CaseMemo } from './memo/case-memo';
 import { CaseCreate, CasesApi, CreditCase } from './api/cases-api';
 
 // How many cases the list shows at a time.
 const PAGE_SIZE = 20;
 
 @Component({
-  imports: [CaseAsk, CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule, TitleCasePipe],
+  imports: [
+    CaseAsk,
+    CaseDocuments,
+    CaseMemo,
+    DatePipe,
+    DecimalPipe,
+    ReactiveFormsModule,
+    TitleCasePipe,
+  ],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',

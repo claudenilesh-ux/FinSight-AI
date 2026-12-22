@@ -233,6 +233,154 @@ export function parseServerSentEvents(text: string): AskEvent[] {
   return events;
 }
 
+// ---------- The agent and the credit memo (spec 07) ----------
+
+// Where an agent run is: waiting for the worker, working, or ended.
+export type AgentRunStatus = 'queued' | 'running' | 'completed' | 'stopped';
+
+// One run of the agent that drafts a credit memo. A run that is 'queued' or 'running'
+// has no stop reason yet.
+export interface AgentRun {
+  id: string;
+  case_id: string;
+  status: AgentRunStatus;
+  stop_reason: string | null;
+  /** The stop reason in plain words. */
+  stop_message: string | null;
+  trace_id: string;
+  model: string | null;
+  prompt_version: string | null;
+  steps_used: number;
+  /** How many steps the agent may take now. It grows with progress, up to most_steps. */
+  step_budget: number;
+  most_steps: number;
+  tokens_in: number;
+  tokens_out: number;
+  token_budget: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  /** The memo the run drafted, only when it completed. */
+  memo_id: string | null;
+}
+
+// One step of a run: one model call and the tool it chose.
+export interface AgentStep {
+  step_number: number;
+  /** null when the model call itself failed. */
+  tool: string | null;
+  /** The model's own words. They may copy document text, so show them only as plain text. */
+  arguments: Record<string, unknown> | null;
+  outcome: 'ok' | 'tool_error' | 'refused' | 'repeated' | 'stopped' | 'model_error';
+  /** True when the step found new information. */
+  progress: boolean;
+  /** A short result: counts, file names and pages, problems. Never page text. */
+  summary: Record<string, unknown>;
+  tokens_in: number;
+  tokens_out: number;
+  attempts: number;
+  latency_ms: number;
+  created_at: string;
+}
+
+// A run with every step, in order.
+export interface AgentRunDetail extends AgentRun {
+  steps: AgentStep[];
+}
+
+// The three sections of a memo, in their fixed order.
+export type MemoSectionName = 'overview' | 'ratios' | 'document_findings';
+
+// A citation we send when editing: a page, a ratio, or the case's loan request.
+export type MemoCitationIn =
+  { document_id: string; page: number } | { ratio: string } | { case: 'loan_request' };
+
+// One claim we send: a template with placeholders such as {ratio:current_ratio}.
+export interface MemoClaimIn {
+  template: string;
+  citations: MemoCitationIn[];
+}
+
+export interface MemoSectionIn {
+  section: MemoSectionName;
+  claims: MemoClaimIn[];
+}
+
+// What we send to save an edited memo. "version" is the version we edited.
+export interface MemoEdit {
+  reviewer: string;
+  comment: string | null;
+  version: number;
+  sections: MemoSectionIn[];
+}
+
+// What we send to approve or reject a memo. Reject needs a comment.
+// Approve needs rendered_hash: the Memo.rendered_hash of the text the person read, so
+// the API never freezes a text that changed since (PR 9 review, 2026-12-22).
+export interface MemoDecision {
+  reviewer: string;
+  comment: string | null;
+  version: number;
+  rendered_hash?: string;
+}
+
+// One citation of a memo, numbered from 1 for the whole memo.
+export interface MemoCitation {
+  number: number;
+  kind: 'document' | 'ratio' | 'case';
+  /** "Ratio: debt service coverage", "Case: loan request" or "<filename>, page <n>". */
+  label: string;
+  document_id: string | null;
+  filename: string | null;
+  page: number | null;
+  ratio: string | null;
+}
+
+// One sentence of a memo: its template, the text Python filled in, and its citation numbers.
+export interface MemoClaim {
+  template: string;
+  text: string;
+  citations: number[];
+}
+
+export interface MemoSection {
+  section: string;
+  title: string;
+  claims: MemoClaim[];
+}
+
+// One thing a person did with the memo.
+export interface MemoAction {
+  action: 'edited' | 'approved' | 'rejected';
+  reviewer: string;
+  comment: string | null;
+  memo_version: number;
+  created_at: string;
+}
+
+// A credit memo drafted by the agent. Only a person approves or rejects it.
+export interface Memo {
+  id: string;
+  case_id: string;
+  run_id: string;
+  status: 'draft' | 'approved' | 'rejected';
+  version: number;
+  sections: MemoSection[];
+  citations: MemoCitation[];
+  notes: string[];
+  /** What the checks found in the current text. A memo with problems cannot be approved. */
+  problems: string[];
+  can_approve: boolean;
+  /** A fingerprint (sha256) of the text as shown. Sent back to approve this exact text. */
+  rendered_hash: string;
+  decided_by: string | null;
+  decision_comment: string | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  history: MemoAction[];
+}
+
 // A service: one shared object that any component can ask for.
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
@@ -303,6 +451,49 @@ export class CasesApi {
       `/api/cases/${caseId}/ratios/${ratioName}/explanation`,
       null,
     );
+  }
+
+  // ---------- The agent and the credit memo (spec 07) ----------
+
+  // Start an agent run that drafts a credit memo. The request has no body.
+  // The API answers 202 at once: the run works in the background.
+  startAgentRun(caseId: string): Observable<AgentRun> {
+    return this.http.post<AgentRun>(`/api/cases/${caseId}/agent-runs`, null);
+  }
+
+  // The newest runs of a case (at most 20), newest first, without their steps.
+  listAgentRuns(caseId: string): Observable<AgentRun[]> {
+    return this.http.get<AgentRun[]>(`/api/cases/${caseId}/agent-runs`);
+  }
+
+  // One run with all its steps.
+  getAgentRun(caseId: string, runId: string): Observable<AgentRunDetail> {
+    return this.http.get<AgentRunDetail>(`/api/cases/${caseId}/agent-runs/${runId}`);
+  }
+
+  // The memos of a case, newest first.
+  listMemos(caseId: string): Observable<Memo[]> {
+    return this.http.get<Memo[]>(`/api/cases/${caseId}/memos`);
+  }
+
+  // One memo with its history.
+  getMemo(caseId: string, memoId: string): Observable<Memo> {
+    return this.http.get<Memo>(`/api/cases/${caseId}/memos/${memoId}`);
+  }
+
+  // Save a person's edit. The API checks it again and answers 422 with the problems.
+  editMemo(caseId: string, memoId: string, edit: MemoEdit): Observable<Memo> {
+    return this.http.put<Memo>(`/api/cases/${caseId}/memos/${memoId}`, edit);
+  }
+
+  // Approve the memo's text. This is not a credit decision.
+  approveMemo(caseId: string, memoId: string, decision: MemoDecision): Observable<Memo> {
+    return this.http.post<Memo>(`/api/cases/${caseId}/memos/${memoId}/approve`, decision);
+  }
+
+  // Reject the memo. The decision needs a comment.
+  rejectMemo(caseId: string, memoId: string, decision: MemoDecision): Observable<Memo> {
+    return this.http.post<Memo>(`/api/cases/${caseId}/memos/${memoId}/reject`, decision);
   }
 }
 

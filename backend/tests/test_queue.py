@@ -23,6 +23,7 @@ import jobs.queue as queue_module
 import worker
 from database.connection import engine
 from database.tables import CaseRow, DocumentRow
+from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.indexing import IndexingTurn, index_document, sweep_search_index
 from jobs.queue import (
@@ -199,15 +200,15 @@ def test_the_worker_does_not_start_with_a_wrong_redis_url(value):
 
 def test_worker_settings():
     settings = worker.WorkerSettings
-    # Both jobs (spec 05, R15). Each function's own timeout and tries are checked in
+    # The three jobs (spec 05, R15; spec 07, R13). Each function's own timeout and tries are checked in
     # test_indexing.py.
     names = []
     coroutines = []
     for function in settings.functions:
         names.append(function.name)
         coroutines.append(function.coroutine)
-    assert names == ["process_document", "index_document"]
-    assert coroutines == [process_document, index_document]
+    assert names == ["process_document", "index_document", "run_agent"]
+    assert coroutines == [process_document, index_document, run_agent_job]
     assert settings.max_jobs == 4
     # A high safety cap: the document's tries column decides, this only stops an endless loop.
     assert settings.max_tries == 50
@@ -223,11 +224,12 @@ def test_worker_settings():
     assert settings.redis_settings.conn_retries == RedisSettings().conn_retries
 
 
-def test_both_sweeps_run_every_minute():
-    [sweep, index_sweep] = worker.WorkerSettings.cron_jobs
+def test_every_sweep_runs_every_minute():
+    [sweep, index_sweep, agent_sweep] = worker.WorkerSettings.cron_jobs
     assert sweep.coroutine is sweep_documents
     assert index_sweep.coroutine is sweep_search_index
-    for cron_job in [sweep, index_sweep]:
+    assert agent_sweep.coroutine is sweep_agent_runs
+    for cron_job in [sweep, index_sweep, agent_sweep]:
         assert cron_job.second == 0
         assert cron_job.minute is None
 

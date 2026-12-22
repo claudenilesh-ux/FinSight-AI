@@ -110,12 +110,15 @@ def status_just_changed(document_id: UUID) -> bool:
         return connection.execute(text(query), {"id": document_id}).scalar()
 
 
-def settings(timeout: float = 120, delay: float = 0, index_timeout: float = 600) -> JobSettings:
+def settings(
+    timeout: float = 120, delay: float = 0, index_timeout: float = 600, agent_timeout: float = 300
+) -> JobSettings:
     return JobSettings(
         redis_url="redis://unused",
         job_timeout_seconds=timeout,
         processing_delay_seconds=delay,
         index_timeout_seconds=index_timeout,
+        agent_timeout_seconds=agent_timeout,
     )
 
 
@@ -1027,8 +1030,11 @@ class FakeRedis:
         return "queued"
 
 
-def run_sweep(redis: FakeRedis, timeout: float = 120, index_timeout: float = 600) -> int:
-    ctx = {"settings": settings(timeout, index_timeout=index_timeout), "redis": redis}
+def run_sweep(
+    redis: FakeRedis, timeout: float = 120, index_timeout: float = 600, agent_timeout: float = 300
+) -> int:
+    job_settings = settings(timeout, index_timeout=index_timeout, agent_timeout=agent_timeout)
+    ctx = {"settings": job_settings, "redis": redis}
     return asyncio.run(sweep_documents(ctx))
 
 
@@ -1049,10 +1055,13 @@ def test_the_sweep_requeues_queued_documents_older_than_30_seconds():
     assert redis.jobs == [("process_document", str(old), f"process-document:{old}")]
 
 
-def test_the_sweep_requeues_stuck_processing_documents():
+def test_the_sweep_requeues_stuck_processing_documents(monkeypatch):
+    # The agent job's timeout uses one model call's deadline (spec 07, R13).
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     case_id = new_case()
     # Twice arq's lock, which is one value for every job of the worker (spec 05, R15):
-    # 2 x (max(4 x 120 + 2 x 30 + 30, 600 + 90 + 30 + 30) + 10) = 2 x 760 = 1520 seconds.
+    # 2 x (max(4 x 120 + 2 x 30 + 30, 600 + 90 + 30 + 30, 300 + 60 + 90) + 10)
+    # = 2 x 760 = 1520 seconds.
     young = new_document(case_id, filename="young.pdf")
     stuck = new_document(case_id, filename="stuck.pdf")
     make_old(young, "status_changed_at", 1519, "processing")
@@ -1065,18 +1074,30 @@ def test_the_sweep_requeues_stuck_processing_documents():
     assert redis.jobs == [("process_document", str(stuck), f"process-document:{stuck}")]
 
 
-def test_the_threshold_follows_the_job_timeout():
+@pytest.mark.parametrize(
+    "agent_timeout, threshold",
+    [
+        # JOB_TIMEOUT_SECONDS=10, INDEX_TIMEOUT_SECONDS=60 and AGENT_TIMEOUT_SECONDS=30
+        # (the jobs eval's settings):
+        # 2 x (max(4 x 10 + 2 x 30 + 30, 60 + 90 + 30 + 30, 30 + 60 + 90) + 10)
+        # = 2 x 220 = 440 seconds.
+        (30, 440),
+        # The default agent timeout: its 300 + 60 + 90 = 450 s wins, 2 x 460 = 920 seconds.
+        (300, 920),
+    ],
+)
+def test_the_threshold_follows_the_job_timeout(monkeypatch, agent_timeout, threshold):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     case_id = new_case()
     document_id = new_document(case_id)
-    # JOB_TIMEOUT_SECONDS=10 and INDEX_TIMEOUT_SECONDS=60 (the jobs eval's settings):
-    # 2 x (max(4 x 10 + 2 x 30 + 30, 60 + 90 + 30 + 30) + 10) = 2 x 220 = 440 seconds.
-    make_old(document_id, "status_changed_at", 439, "processing")
-    assert run_sweep(FakeRedis(), timeout=10, index_timeout=60) == 0
-    make_old(document_id, "status_changed_at", 441, "processing")
-    assert run_sweep(FakeRedis(), timeout=10, index_timeout=60) == 1
+    make_old(document_id, "status_changed_at", threshold - 1, "processing")
+    assert run_sweep(FakeRedis(), timeout=10, index_timeout=60, agent_timeout=agent_timeout) == 0
+    make_old(document_id, "status_changed_at", threshold + 1, "processing")
+    assert run_sweep(FakeRedis(), timeout=10, index_timeout=60, agent_timeout=agent_timeout) == 1
 
 
-def test_the_threshold_follows_the_reading_job_when_it_is_longer():
+def test_the_threshold_follows_the_reading_job_when_it_is_longer(monkeypatch):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     case_id = new_case()
     document_id = new_document(case_id)
     # JOB_TIMEOUT_SECONDS=120, INDEX_TIMEOUT_SECONDS=60: the reading job's 570 s wins.

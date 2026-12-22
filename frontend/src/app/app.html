@@ -101,6 +101,8 @@
     <app-case-documents [case]="case" />
     <!-- Questions about the documents, with citations: ask/case-ask.ts. -->
     <app-case-ask [case]="case" />
+    <!-- The AI-drafted credit memo that a person approves: memo/case-memo.ts. -->
+    <app-case-memo [case]="case" />
   } @else if (listState() === 'ready') {
     <div class="empty">
       <h1>No cases yet</h1>

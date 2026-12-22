@@ -21,6 +21,8 @@ Run only the tests for your change. The API tests share one database, so always 
 
     lockf -k /tmp/finsight-tests.lock ../.venv/bin/python -m pytest tests/test_main.py
 
+On Linux, use `flock -w 900 /tmp/finsight-tests.lock ...` instead.
+
 Web tests, from `frontend/`: `npm test -- --watch=false`.
 
 A failure in a file you do not own may be another worker's unfinished change. Report it, do not fix it.

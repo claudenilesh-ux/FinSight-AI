@@ -1,9 +1,10 @@
 # The time limits of the worker's jobs, in one place (spec 04 R8, spec 05 R15).
 #
-# Both jobs (jobs/documents.py and jobs/indexing.py) and worker.py read these.
-# This file imports only the settings and one pool constant, never a job module,
-# so the job modules can import it without an import loop.
+# The three jobs (jobs/documents.py, jobs/indexing.py and jobs/agent.py) and worker.py
+# read these. This file imports only the settings and one pool constant, never a job
+# module, so the job modules can import it without an import loop.
 
+from ai.settings import read_settings
 from jobs.settings import JobSettings
 from pdf.parallel import WARM_UP_SECONDS
 
@@ -20,6 +21,11 @@ ARQ_LOCK_EXTRA_SECONDS = 10
 BATCH_DEADLINE_SECONDS = 90
 # Extra room in the index job's arq timeout.
 INDEX_MARGIN_SECONDS = 30
+# The most one tool call of the memo agent may take: one search with its query
+# embedding (spec 07, R13).
+AGENT_TOOL_SECONDS = 30
+# Extra room in the agent job's arq timeout.
+AGENT_MARGIN_SECONDS = 30
 
 
 # The most time a reading job waits for its reading turn: as long as every other job
@@ -52,11 +58,26 @@ def arq_index_timeout(index_timeout_seconds: float) -> float:
     return index_timeout_seconds + BATCH_DEADLINE_SECONDS + DATABASE_WORK_SECONDS + INDEX_MARGIN_SECONDS
 
 
+# arq's own timeout for the agent job (spec 07, R13). The loop checks its time limit
+# only between steps, so one step can start just before the limit: it covers the agent's
+# own time (AGENT_TIMEOUT_SECONDS), one more model call (LLM_DEADLINE_SECONDS), one tool
+# call, the database steps and a margin. 300 + 60 + 30 + 30 + 30 = 450 s at the defaults.
+def arq_agent_timeout(agent_timeout_seconds: float, llm_deadline_seconds: float) -> float:
+    one_more_step = llm_deadline_seconds + AGENT_TOOL_SECONDS
+    return agent_timeout_seconds + one_more_step + DATABASE_WORK_SECONDS + AGENT_MARGIN_SECONDS
+
+
+# The deadline of one model call (LLM_DEADLINE_SECONDS), read from the AI settings.
+def llm_deadline_seconds() -> float:
+    return read_settings().deadline_seconds
+
+
 # How long arq's lock on a running job lasts. arq uses one value for every job of the
 # worker: the longest function timeout plus 10 seconds. While it lasts, no other worker
-# takes the job. 760 s at the defaults: max(570, 750) + 10.
+# takes the job. 760 s at the defaults: max(570, 750, 450) + 10.
 def worker_lock_seconds(settings: JobSettings) -> float:
     reading = arq_job_timeout(settings.job_timeout_seconds)
     indexing = arq_index_timeout(settings.index_timeout_seconds)
-    longest = max(reading, indexing)
+    agent = arq_agent_timeout(settings.agent_timeout_seconds, llm_deadline_seconds())
+    longest = max(reading, indexing, agent)
     return longest + ARQ_LOCK_EXTRA_SECONDS

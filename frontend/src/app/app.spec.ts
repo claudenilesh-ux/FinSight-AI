@@ -54,7 +54,17 @@ describe('App', () => {
   });
 
   // Runs after every test: fail if a request was sent that we did not expect.
-  afterEach(() => http.verify());
+  // The memo panel (spec 07) asks for the open case's agent runs; these tests are not
+  // about it, so it gets an empty list first.
+  afterEach(() => {
+    // A request of a case that is no longer open was cancelled, and needs no answer.
+    for (const request of http.match((sent) => sent.url.endsWith('/agent-runs'))) {
+      if (!request.cancelled) {
+        request.flush([]);
+      }
+    }
+    http.verify();
+  });
 
   // Type into the form and submit it, like a user would.
   async function fillAndSubmit(company: string, amount: string, months = '36', rate = '8') {
