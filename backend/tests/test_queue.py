@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 import redis
 from arq.connections import RedisSettings, create_pool
+from arq.jobs import Job
 from arq.worker import Worker, create_worker
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -27,14 +28,18 @@ from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.indexing import IndexingTurn, index_document, sweep_search_index
 from jobs.queue import (
+    RUN_REVIEW,
     api_redis_settings,
     FakeQueue,
     RedisQueue,
     enqueue_document,
+    enqueue_review_run,
     get_queue,
     job_id_for,
     queue_is_reachable,
+    review_job_id_for,
 )
+from jobs.review import run_review_job
 from jobs.settings import JobSettings, SettingsError, read_job_settings
 from jobs.time_limits import worker_lock_seconds
 from main import app
@@ -200,15 +205,15 @@ def test_the_worker_does_not_start_with_a_wrong_redis_url(value):
 
 def test_worker_settings():
     settings = worker.WorkerSettings
-    # The three jobs (spec 05, R15; spec 07, R13). Each function's own timeout and tries are checked in
-    # test_indexing.py.
+    # The four jobs (spec 05, R15; spec 07, R13; spec 08a, R13). Each function's own timeout
+    # and tries are checked in test_indexing.py and test_agent_job.py.
     names = []
     coroutines = []
     for function in settings.functions:
         names.append(function.name)
         coroutines.append(function.coroutine)
-    assert names == ["process_document", "index_document", "run_agent"]
-    assert coroutines == [process_document, index_document, run_agent_job]
+    assert names == ["process_document", "index_document", "run_agent", "run_review"]
+    assert coroutines == [process_document, index_document, run_agent_job, run_review_job]
     assert settings.max_jobs == 4
     # A high safety cap: the document's tries column decides, this only stops an endless loop.
     assert settings.max_tries == 50
@@ -366,6 +371,48 @@ def test_the_fake_queue_writes_down_ids():
     assert queue.enqueue_document(uuid4()) is False
     assert queue.enqueued == [document_id]
     assert queue.queue_is_reachable() is False
+
+
+def test_the_fake_queue_writes_down_review_runs_apart():
+    queue = FakeQueue()
+    run_id = uuid4()
+    assert queue.enqueue_review_run(run_id) is True
+    assert queue.enqueued_reviews == [run_id]
+    assert queue.enqueued_runs == []
+    queue.reachable = False
+    assert queue.enqueue_review_run(uuid4()) is False
+    assert queue.enqueued_reviews == [run_id]
+
+
+def test_enqueue_puts_one_review_job_per_run_on_redis(test_redis):
+    run_id = uuid4()
+    assert review_job_id_for(run_id) == f"review-run:{run_id}"
+    assert enqueue_review_run(run_id) is True
+    # The same run again: still one job, with the same id.
+    assert enqueue_review_run(run_id) is True
+    assert test_redis.zrange("arq:queue", 0, -1) == [f"review-run:{run_id}".encode()]
+
+    # The job names the function run_review and has the run id as its one argument.
+    async def read_job():
+        connection = await create_pool(api_redis_settings())
+        try:
+            job = Job(f"review-run:{run_id}", connection)
+            return await job.info()
+        finally:
+            await connection.aclose()
+
+    info = asyncio.run(read_job())
+    assert info.function == RUN_REVIEW
+    assert info.args == (str(run_id),)
+    assert RedisQueue().enqueue_review_run(uuid4()) is True
+    assert test_redis.zcard("arq:queue") == 2
+
+
+def test_a_review_with_redis_down_is_not_queued(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", CLOSED_PORT_URL)
+    started = time.monotonic()
+    assert enqueue_review_run(uuid4()) is False
+    assert time.monotonic() - started < 2
 
 
 def test_get_queue_gives_the_real_queue():

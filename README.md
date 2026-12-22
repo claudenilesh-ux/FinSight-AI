@@ -62,6 +62,20 @@ The memo panel in the dark theme and at phone width (375 px), where the step tab
 
 ![Phone width. The run line, the step table cut at the right edge of its own scrolling box, and the draft memo wrapped to the narrow screen with the review buttons below.](docs/screenshots/memo-phone.png)
 
+"Run a multi-agent review" starts a small team instead of one agent. The **Agents** table shows each agent's status, steps, tokens and the seconds (after the run started) when it started and ended. The three statement analysts run at the same time:
+
+![Credit memo panel with the line "Running: Balance sheet analyst, Profit and loss analyst, Cash flow analyst". The Agents table shows the three analysts Running, each started at 0.1 s, and the step table shows one get_ratios step of each analyst.](docs/screenshots/review-running.png)
+
+When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts started at 0.1 s and ended at 10.0 s, before the risk analyst started:
+
+![A finished review, "Finished: the memo is drafted (14 steps, 6,056 tokens)". The Agents table lists the balance sheet, profit and loss and cash flow analysts (0.1 to 10.0 s), the risk analyst (10.0 to 19.1 s), the writer and the critic, all Done. Below, 14 steps with an Agent column and the draft memo with its three cited sections.](docs/screenshots/review-memo.png)
+
+The finished review in the dark theme and at phone width (375 px), where both tables scroll inside their own boxes:
+
+![Dark theme. The finished review's Agents table, step table and draft memo.](docs/screenshots/review-dark.png)
+
+![Phone width. The run line, the Agents table and the step table cut at the right edge of their own scrolling boxes, and the draft memo wrapped to the narrow screen.](docs/screenshots/review-phone.png)
+
 ## Project folders
 
 | Folder                  | Contents                                             |
@@ -74,7 +88,7 @@ The memo panel in the dark theme and at phone width (375 px), where the step tab
 | `backend/worker.py`     | Starts the background worker                         |
 | `backend/calculations/` | Loan payments and ratios                             |
 | `backend/rag/`          | Cuts pages into chunks and searches them (spec 05); routes questions, checks answers and builds them with citations (spec 06) |
-| `backend/agents/`       | The memo agent (spec 07): its loop, safeguards, tools, the claim check and the trace |
+| `backend/agents/`       | The memo agent (spec 07): its loop, safeguards, tools, the claim check and the trace; the multi-agent review (spec 08a): the LangGraph graph, its agents, the critic and their trace |
 | `backend/ai/`           | The one gateway for every model call, and the models |
 | `backend/database/`     | Database connection and tables                       |
 | `backend/migrations/`   | Database schema history                              |
@@ -188,3 +202,37 @@ Every action is stored with the reviewer's name in `memo_approvals`. The API: `G
 Try it with the mock model: in a Dubai Star case with `dubai-star-trading-2025.pdf` and `dubai-star-notes-2025.pdf` indexed, press "Draft a credit memo". The mock follows a fixed script of 8 steps and drafts the memo in a few seconds. `LLM_MOCK_MODE` has five agent modes that break one rule on purpose: `repeat_tool` (the same call again and again), `bad_tool_args` (an argument the tool does not have), `over_budget` (40,000 tokens a step), `uncited_claim` and `decision` (a claim that says the loan is approved); `invent_number`, `obey_injection` (copies the planted lines of `dubai-star-management-letter-2025.pdf`), `broken_json` and `slow` affect the agent too. Each one ends without a memo, with its reason. With `LLM_PROVIDER=ollama` the agent uses `llama3.2:3b`.
 
 The agent evals (`.venv/bin/python evals/run.py agent`) measure that every memo number matches the engine, every claim is cited, every run ends within its limits with the expected reason, and that nothing leaks between cases; see `evals/README.md`. On a computer with Ollama: `.venv/bin/python evals/run.py agent --provider ollama`.
+
+## Run a multi-agent credit review
+
+"Run a multi-agent review" in the "Credit memo" panel (or `POST /cases/<case id>/review-runs`, no body) starts a **review run** in the background worker (the job `run_review`). The API answers 202 at once, the panel polls the run every 2 seconds, and only one run of either kind (single agent or review) can be queued or running per case (else 409). The result is the same kind of draft memo as above, which a person edits, approves or rejects. FinSight never approves or rejects credit.
+
+**The graph** (`backend/agents/review_graph.py`, LangGraph 1.3.0, no checkpointer):
+
+```mermaid
+flowchart TD
+  START([start]) --> S[Supervisor: Python, plans the review]
+  S --> BS[Balance sheet analyst]
+  S --> PL[Profit and loss analyst]
+  S --> CF[Cash flow analyst]
+  S -. no ratio value .-> END([end])
+  BS & PL & CF --> G[gather]
+  G --> R[Risk analyst: red flags in the documents]
+  R --> WR[Writer: draft memo]
+  WR --> CR{Critic: Python checks}
+  CR -- problems, rounds left --> WR
+  CR -- passed, or 3 drafts refused --> END
+```
+
+- **Supervisor** (plain Python, no model): no ratio with a value ends the run at once (`no_ratio_value`, no model call). Otherwise an analyst runs only when one of its statement's ratios has a value; the others are marked "skipped".
+- **Parallel analysts** (fan-out, fan-in): the supervisor's conditional edge returns the three analyst nodes, which LangGraph runs in the same step on its thread pool (`max_concurrency` 3); `gather` waits for all three. Each analyst writes only its own key of the shared state, so parallel writes never collide, and readers always take the findings in the same fixed order. Each analyst is a small bounded tool loop (`agents/review_loop.py`) with spec 07's safeguards and its own limits: a step budget of 3 growing to at most 6, 12,000 tokens, 120 s. Every agent execution has an `agent_tasks` row with its start and end time from the database clock, so the overlap can be proved, not only claimed.
+- **Least-privilege tools** (`AGENT_TOOLS` in `agents/review_agents.py`): each statement analyst has `get_ratios`, `get_figures`, `get_page` and `submit_findings`, scoped to **its own** statement's ratios and figures; only the risk analyst has `search_documents` (plus `get_page` and `submit_risks`); the writer and the critic have no tools. The list is checked twice: in the gateway check (a refused tool is retried, then the agent ends `model_output_unusable`) and again before any tool function runs (`ToolNotAllowed`).
+- **Writer**: one structured answer (`MemoDraft`) per round, written as spec 07's templates with placeholders, never digits. Every finding and risk reaches it only as an `untrusted_text` field, because the risk analyst's claims are copied document lines.
+- **Critic loop** (`agents/critic.py`, plain Python): runs spec 07's claim checks on the whole draft (digits, labels, citations, pages read in this run, decision words, planted instructions, ratios that need review). A refused draft goes back to the writer with at most 10 problems; after 3 refused drafts the run stops `critic_rounds`. Nothing reaches a memo without passing the same checks as a single-agent memo.
+- **Tracing is off.** LangGraph brings the LangSmith client, which can send traces to a cloud service. The one place that runs the graph (`invoke_graph`) does so inside `langsmith.tracing_context(enabled=False)`, and a test proves that nothing is sent even with `LANGSMITH_TRACING=true`. The trace is our own: `agent_tasks`, `agent_steps` and the log lines (`review agent:` per execution, `agent run: ... kind=review`).
+
+`GET /cases/<id>/agent-runs` lists runs of both kinds with their `kind`; `GET .../agent-runs/<run id>` adds `agents` (one row per agent execution, with its label) and steps with their `agent_label`. A review whose worker dies is not resumed: like a single run, it is ended `interrupted` by the sweep (after about 25 minutes). Resuming from checkpoints is spec 08b.
+
+Try it with the mock model in the same Dubai Star case as above: the mock follows a fixed script and the review completes in 14 steps (each analyst waits 0.2 s, so the overlap shows). Three new `LLM_MOCK_MODE` values break one rule on purpose: `plant_number` (the cash flow analyst submits "Debt service coverage is 4.75 times"; the critic sends the draft back and the second draft is clean), `stubborn_writer` (every draft says the company is approved; the run stops after 3 refused drafts, no memo) and `wrong_tool` (the balance sheet analyst asks for `search_documents`, which it is not allowed; it stops `model_output_unusable` and the run stops `agent_stopped`). `obey_injection` makes the risk analyst quote the planted lines of the management letter; the critic refuses them every round.
+
+The multi-agent evals (`.venv/bin/python evals/run.py multi_agent`) measure that every memo number matches the engine, every claim is cited, every run ends within its limits with the expected reason, the analysts overlap, the critic catches the planted number, nothing leaks between cases, and compare the single agent with the review; see `evals/README.md`. On a computer with Ollama: `.venv/bin/python evals/run.py multi_agent --provider ollama` (set `OLLAMA_NUM_PARALLEL` above 1 for the analysts to really run in parallel).

@@ -8,7 +8,8 @@
 #   2. otherwise the agent loop (agents/loop.py) runs in a thread, because it is plain
 #      synchronous code and the Ollama client starts its own event loop
 #
-# Once a minute the sweep ends runs whose worker died. A run is never resumed.
+# Once a minute the sweep ends runs whose worker died, of either kind (a single run or
+# a multi-agent review, spec 08a R14). A run is never resumed.
 
 import asyncio
 import logging
@@ -19,11 +20,11 @@ from uuid import UUID
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
-from agents.loop import log_run_end, run_agent
-from agents.store import ACTIVE_STATUSES, end_run, load_run
+from agents.loop import log_run_end, run_agent, write_run_line
+from agents.store import ACTIVE_STATUSES, RunTotals, end_run, load_run
 from ai.providers import get_embedder, get_provider
 from database.connection import engine
-from database.tables import AgentRunRow
+from database.tables import AgentRunRow, AgentTaskRow
 from jobs.settings import JobSettings, read_job_settings
 from jobs.time_limits import worker_lock_seconds
 
@@ -62,12 +63,14 @@ async def run_agent_job(ctx: dict, run_id: str) -> str:
     )
 
 
-# ---------- The sweep (R17 b) ----------
+# ---------- The sweep (R17 b; spec 08a R14) ----------
 
 
-# Ends every queued or running run whose status has not changed for twice arq's lock:
-# its worker died, or its job was lost. One UPDATE, so a run that changes meanwhile is
-# not touched. Returns the ended runs as (id, case_id, trace_id).
+# Ends every queued or running run, of either kind, whose status has not changed for
+# twice arq's lock: its worker died, or its job was lost. One UPDATE, so a run that
+# changes meanwhile is not touched. In the same transaction, the "running" agent_tasks
+# rows of those runs (a review's agents) are ended "stopped" / "interrupted".
+# Returns the ended runs as rows with their id, case, trace id, kind and counts.
 def end_lost_runs(settings: JobSettings) -> list:
     lost_seconds = 2 * worker_lock_seconds(settings)
     cutoff = func.now() - timedelta(seconds=lost_seconds)
@@ -80,19 +83,62 @@ def end_lost_runs(settings: JobSettings) -> list:
             finished_at=func.now(),
             status_changed_at=func.now(),
         )
-        .returning(AgentRunRow.id, AgentRunRow.case_id, AgentRunRow.trace_id)
+        .returning(
+            AgentRunRow.id,
+            AgentRunRow.case_id,
+            AgentRunRow.trace_id,
+            AgentRunRow.kind,
+            AgentRunRow.steps_used,
+            AgentRunRow.step_budget,
+            AgentRunRow.tokens_in,
+            AgentRunRow.tokens_out,
+            AgentRunRow.model,
+            AgentRunRow.prompt_version,
+        )
     )
     with Session(engine) as session:
         ended = list(session.execute(statement))
+        run_ids = []
+        for run in ended:
+            run_ids.append(run.id)
+        end_running_tasks_of(session, run_ids)
         session.commit()
     return ended
+
+
+# The review agents still "running" in these runs: their worker died with the run.
+def end_running_tasks_of(session: Session, run_ids: list) -> None:
+    if len(run_ids) == 0:
+        return
+    statement = (
+        update(AgentTaskRow)
+        .where(AgentTaskRow.run_id.in_(run_ids), AgentTaskRow.status == "running")
+        .values(status="stopped", stop_reason="interrupted", finished_at=func.now())
+    )
+    session.execute(statement)
+
+
+# The "agent run:" line of a run the sweep ended, with its kind and the counts of its
+# row. The sweep never saw the run work, so its time is 0 seconds.
+def log_swept_run(run) -> None:
+    totals = RunTotals(
+        steps_used=run.steps_used,
+        step_budget=run.step_budget,
+        tokens_in=run.tokens_in,
+        tokens_out=run.tokens_out,
+        model=run.model,
+        prompt_version=run.prompt_version,
+    )
+    write_run_line(
+        run.case_id, run.id, run.trace_id, "interrupted", totals, 0.0, kind=run.kind
+    )
 
 
 async def sweep_agent_runs(ctx: dict) -> int:
     settings = job_settings(ctx)
     ended = await asyncio.to_thread(end_lost_runs, settings)
-    for run_id, case_id, trace_id in ended:
-        log_run_end(case_id, run_id, trace_id, "interrupted", None, time.monotonic())
+    for run in ended:
+        log_swept_run(run)
     if len(ended) > 0:
         logger.info("Agent sweep: ended %d lost runs as interrupted.", len(ended))
     return len(ended)

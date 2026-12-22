@@ -24,6 +24,8 @@ PROCESS_DOCUMENT = "process_document"
 INDEX_DOCUMENT = "index_document"
 # The name of the memo agent job in jobs/agent.py (spec 07).
 RUN_AGENT = "run_agent"
+# The name of the multi-agent review job in jobs/review.py (spec 08a).
+RUN_REVIEW = "run_review"
 # The API gives up on Redis after this long, so an upload still answers quickly.
 ENQUEUE_DEADLINE_SECONDS = 1.5
 # The health check waits at most this long for Redis.
@@ -44,6 +46,11 @@ def index_job_id_for(document_id: UUID | str) -> str:
 # The same for the agent job: one job id per run.
 def agent_job_id_for(run_id: UUID | str) -> str:
     return f"agent-run:{run_id}"
+
+
+# The same for the review job: one job id per review run (spec 08a, R1).
+def review_job_id_for(run_id: UUID | str) -> str:
+    return f"review-run:{run_id}"
 
 
 # Redis settings for the API: try once, and wait at most 1 second for a connection.
@@ -96,19 +103,21 @@ def enqueue_document(document_id: UUID) -> bool:
     return True
 
 
-# Open a short-lived connection, put the agent job on the queue, close the connection.
-async def put_agent_job(run_id: UUID, settings: RedisSettings) -> None:
+# Open a short-lived connection, put one run's job on the queue, close the connection.
+#   function_name  RUN_AGENT or RUN_REVIEW
+#   job_id         agent_job_id_for(run_id) or review_job_id_for(run_id)
+async def put_run_job(function_name: str, run_id: UUID, job_id: str, settings: RedisSettings):
     connection = await create_pool(settings)
     try:
-        await connection.enqueue_job(RUN_AGENT, str(run_id), _job_id=agent_job_id_for(run_id))
+        await connection.enqueue_job(function_name, str(run_id), _job_id=job_id)
     finally:
         await connection.aclose()
 
 
-# Queue the agent job for one run (spec 07, R1). Returns False when Redis cannot be
-# reached; the route then ends the run with "queue_unavailable" and answers 503.
+# Queue the job of one run (spec 07 R1, spec 08a R1). Returns False when Redis cannot
+# be reached; the route then ends the run with "queue_unavailable" and answers 503.
 # Sync, like enqueue_document, for the same reason.
-def enqueue_agent_run(run_id: UUID) -> bool:
+def enqueue_run_job(function_name: str, run_id: UUID, job_id: str) -> bool:
     # Step 1: read REDIS_URL and build the connection settings.
     try:
         settings = api_redis_settings()
@@ -120,12 +129,23 @@ def enqueue_agent_run(run_id: UUID) -> bool:
         return False
 
     # Step 2: connect and put the job on the queue, within the deadline.
+    job = put_run_job(function_name, run_id, job_id, settings)
     try:
-        asyncio.run(asyncio.wait_for(put_agent_job(run_id, settings), ENQUEUE_DEADLINE_SECONDS))
+        asyncio.run(asyncio.wait_for(job, ENQUEUE_DEADLINE_SECONDS))
     except (OSError, redis.RedisError, TimeoutError) as error:
         logger.warning("Could not queue agent run %s: %s", run_id, type(error).__name__)
         return False
     return True
+
+
+# Queue the memo agent's job for one single run (spec 07).
+def enqueue_agent_run(run_id: UUID) -> bool:
+    return enqueue_run_job(RUN_AGENT, run_id, agent_job_id_for(run_id))
+
+
+# Queue the review's job for one review run (spec 08a).
+def enqueue_review_run(run_id: UUID) -> bool:
+    return enqueue_run_job(RUN_REVIEW, run_id, review_job_id_for(run_id))
 
 
 # The Redis client for the health check, with at most 3 seconds for each wait.
@@ -178,16 +198,21 @@ class RedisQueue:
     def enqueue_agent_run(self, run_id: UUID) -> bool:
         return enqueue_agent_run(run_id)
 
+    def enqueue_review_run(self, run_id: UUID) -> bool:
+        return enqueue_review_run(run_id)
+
     def queue_is_reachable(self) -> bool:
         return queue_is_reachable()
 
 
 class FakeQueue:
-    """A queue for tests: it only writes down which documents and agent runs were queued."""
+    """A queue for tests: it only writes down which documents and runs were queued."""
 
     def __init__(self) -> None:
         self.enqueued: list[UUID] = []
+        # Single runs (run_agent) and review runs (run_review), each in its own list.
         self.enqueued_runs: list[UUID] = []
+        self.enqueued_reviews: list[UUID] = []
         # A test sets this to False to act as if Redis were down.
         self.reachable = True
 
@@ -201,6 +226,12 @@ class FakeQueue:
         if not self.reachable:
             return False
         self.enqueued_runs.append(run_id)
+        return True
+
+    def enqueue_review_run(self, run_id: UUID) -> bool:
+        if not self.reachable:
+            return False
+        self.enqueued_reviews.append(run_id)
         return True
 
     def queue_is_reachable(self) -> bool:

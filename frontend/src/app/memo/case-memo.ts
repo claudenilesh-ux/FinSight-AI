@@ -1,9 +1,11 @@
 // The "Credit memo" panel of one case (spec 07, R23): a button that starts the agent,
 // the run's status and its steps, and the drafted memo that a person edits, approves
-// or rejects.
+// or rejects. Spec 08a (R22) adds a second button for a multi-agent review and a table
+// of its agents.
 //
 // Step arguments are the model's own words and may copy document text, so everything
-// is shown as plain text ({{ }}), never as HTML.
+// is shown as plain text ({{ }}), never as HTML. Agent names on screen come from the API
+// (AgentTask.label, AgentStep.agent_label); this file keeps no list of them.
 
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -20,7 +22,10 @@ import {
 import { Observable, Subscription } from 'rxjs';
 import {
   AgentRunDetail,
+  AgentRun,
   AgentStep,
+  AgentTask,
+  AgentTaskStatus,
   CasesApi,
   CreditCase,
   Memo,
@@ -52,6 +57,14 @@ const SECTION_TITLES: Record<string, string> = {
   overview: 'Overview',
   ratios: 'Ratios against sample limits',
   document_findings: 'From the documents',
+};
+
+// What an agent's status means on screen.
+const TASK_STATUS_TEXT: Record<AgentTaskStatus, string> = {
+  running: 'Running',
+  completed: 'Done',
+  stopped: 'Stopped',
+  skipped: 'Skipped',
 };
 
 // One claim while a person edits it.
@@ -189,6 +202,53 @@ export function stepResult(step: AgentStep): string {
   return '';
 }
 
+// The latest execution of each agent, in the order the API lists the agents.
+export function latestTasks(tasks: AgentTask[]): AgentTask[] {
+  const latest: AgentTask[] = [];
+  for (const task of tasks) {
+    let found = false;
+    for (let index = 0; index < latest.length; index++) {
+      if (latest[index].agent === task.agent) {
+        found = true;
+        if (task.execution > latest[index].execution) {
+          latest[index] = task;
+        }
+      }
+    }
+    if (!found) {
+      latest.push(task);
+    }
+  }
+  return latest;
+}
+
+// "Running: Balance sheet analyst, Cash flow analyst": the agents working right now.
+function reviewRunningLine(run: AgentRunDetail): string {
+  const labels: string[] = [];
+  for (const task of latestTasks(run.agents)) {
+    if (task.status === 'running') {
+      labels.push(task.label);
+    }
+  }
+  if (labels.length === 0) {
+    return 'Running';
+  }
+  return `Running: ${labels.join(', ')}`;
+}
+
+// For a review that stopped because one agent stopped: "<label>: <its stop message>".
+function stoppedAgentText(run: AgentRunDetail): string | null {
+  if (run.stop_reason !== 'agent_stopped' || run.stopped_agent === null) {
+    return null;
+  }
+  for (const task of latestTasks(run.agents)) {
+    if (task.agent === run.stopped_agent) {
+      return `${task.label}: ${task.stop_message ?? task.stop_reason}`;
+    }
+  }
+  return null;
+}
+
 // The line that says where the run is.
 export function runLine(run: AgentRunDetail | null): string {
   if (run === null) {
@@ -198,6 +258,9 @@ export function runLine(run: AgentRunDetail | null): string {
     return 'Queued';
   }
   if (run.status === 'running') {
+    if (run.kind === 'review') {
+      return reviewRunningLine(run);
+    }
     return `Running: step ${run.steps_used} of at most ${run.step_budget}`;
   }
   if (run.status === 'completed') {
@@ -208,7 +271,42 @@ export function runLine(run: AgentRunDetail | null): string {
   if (message === null) {
     message = run.stop_reason;
   }
+  const agentText = stoppedAgentText(run);
+  if (agentText !== null) {
+    return `Stopped: ${message} ${agentText}`;
+  }
   return `Stopped: ${message}`;
+}
+
+// Seconds from the run's start to a time, with one decimal ("1.4"); empty when unknown.
+export function secondsAfter(runStartedAt: string | null, time: string | null): string {
+  if (runStartedAt === null || time === null) {
+    return '';
+  }
+  const milliseconds = Date.parse(time) - Date.parse(runStartedAt);
+  return (milliseconds / 1000).toFixed(1);
+}
+
+// "round 2" for a later execution of an agent; empty for the first.
+export function roundText(execution: number): string {
+  if (execution > 1) {
+    return `round ${execution}`;
+  }
+  return '';
+}
+
+// The text of a step's "Agent" cell: the label from the API, plus the round.
+export function stepAgentText(step: AgentStep): string {
+  const round = roundText(step.execution);
+  if (round === '') {
+    return step.agent_label;
+  }
+  return `${step.agent_label} · ${round}`;
+}
+
+// One key per step. Steps of different agents can have the same number.
+function stepKey(step: AgentStep): string {
+  return `${step.agent}/${step.execution}/${step.step_number}`;
 }
 
 // The citation a client sends back for a memo citation (Shared contract).
@@ -289,8 +387,8 @@ export class CaseMemo {
   // True while an edit, approval or rejection is on its way.
   protected readonly saving = signal(false);
   protected readonly error = signal<PanelError | null>(null);
-  // The steps whose arguments are shown, by step number.
-  protected readonly openSteps = signal<number[]>([]);
+  // The steps whose arguments are shown, by step key (agent, execution, step number).
+  protected readonly openSteps = signal<string[]>([]);
   protected readonly reviewer = signal('');
   protected readonly comment = signal('');
   // The sections being edited, or null when the memo is not being edited.
@@ -306,7 +404,7 @@ export class CaseMemo {
 
   protected readonly runText = computed(() => runLine(this.run()));
 
-  // "Draft a credit memo" waits while a run works or a start is on its way.
+  // Both start buttons wait while a run of either kind works or a start is on its way.
   protected readonly canStart = computed(() => {
     if (this.starting()) {
       return false;
@@ -458,24 +556,36 @@ export class CaseMemo {
     this.loadRun(run.id);
   }
 
-  // Runs when the analyst presses "Draft a credit memo".
+  // Runs when the analyst presses "Draft a credit memo" (one agent, spec 07).
   protected start() {
     if (!this.canStart()) {
       return;
     }
+    this.startWith(this.api.startAgentRun(this.case().id));
+  }
+
+  // Runs when the analyst presses "Run a multi-agent review" (spec 08a).
+  protected startReview() {
+    if (!this.canStart()) {
+      return;
+    }
+    this.startWith(this.api.startReviewRun(this.case().id));
+  }
+
+  // Sends a start request of either kind and shows the new run.
+  private startWith(request: Observable<AgentRun>) {
     // Old results go away at the start of every attempt.
     this.error.set(null);
     this.starting.set(true);
-    const caseId = this.case().id;
     this.send(
-      this.api.startAgentRun(caseId),
+      request,
       (run) => {
         this.starting.set(false);
         this.memo.set(null);
         this.editing.set(null);
         this.openSteps.set([]);
         // A new run has no steps yet.
-        this.showRun({ ...run, steps: [] });
+        this.showRun({ ...run, steps: [], agents: [] });
       },
       (error) => {
         this.starting.set(false);
@@ -512,24 +622,52 @@ export class CaseMemo {
     return JSON.stringify(step.arguments, null, 2);
   }
 
+  protected key(step: AgentStep): string {
+    return stepKey(step);
+  }
+
   protected isOpen(step: AgentStep): boolean {
-    return this.openSteps().includes(step.step_number);
+    return this.openSteps().includes(stepKey(step));
   }
 
   // Show or hide the arguments of one step.
   protected toggle(step: AgentStep) {
+    const key = stepKey(step);
     const open = this.openSteps();
-    if (!open.includes(step.step_number)) {
-      this.openSteps.set([...open, step.step_number]);
+    if (!open.includes(key)) {
+      this.openSteps.set([...open, key]);
       return;
     }
-    const stillOpen: number[] = [];
-    for (const number of open) {
-      if (number !== step.step_number) {
-        stillOpen.push(number);
+    const stillOpen: string[] = [];
+    for (const openKey of open) {
+      if (openKey !== key) {
+        stillOpen.push(openKey);
       }
     }
     this.openSteps.set(stillOpen);
+  }
+
+  protected stepAgent(step: AgentStep): string {
+    return stepAgentText(step);
+  }
+
+  // ---------- The agents of a review ----------
+
+  protected round(task: AgentTask): string {
+    return roundText(task.execution);
+  }
+
+  protected statusText(task: AgentTask): string {
+    return TASK_STATUS_TEXT[task.status] ?? task.status;
+  }
+
+  protected startedText(run: AgentRunDetail, task: AgentTask): string {
+    return secondsAfter(run.started_at, task.started_at);
+  }
+
+  // Empty while the agent is still running.
+  protected endedText(run: AgentRunDetail, task: AgentTask): string {
+    return secondsAfter(run.started_at, task.finished_at);
   }
 
   // ---------- The memo ----------

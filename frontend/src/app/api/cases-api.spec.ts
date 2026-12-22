@@ -146,6 +146,8 @@ const DECISION: MemoDecision = {
 // Each row: what the test calls, then the method, URL and body the API should get.
 const CALLS: [string, (api: CasesApi) => unknown, string, string, unknown][] = [
   ['startAgentRun', (api) => api.startAgentRun('c1'), 'POST', '/api/cases/c1/agent-runs', null],
+  // Spec 08a, R22: a multi-agent review, also with no body.
+  ['startReviewRun', (api) => api.startReviewRun('c1'), 'POST', '/api/cases/c1/review-runs', null],
   ['listAgentRuns', (api) => api.listAgentRuns('c1'), 'GET', '/api/cases/c1/agent-runs', null],
   ['getAgentRun', (api) => api.getAgentRun('c1', 'r1'), 'GET', '/api/cases/c1/agent-runs/r1', null],
   ['listMemos', (api) => api.listMemos('c1'), 'GET', '/api/cases/c1/memos', null],

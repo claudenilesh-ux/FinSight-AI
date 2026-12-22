@@ -6,9 +6,11 @@
 #   pdf/           opening PDFs and finding figures in their text
 #   calculations/  loan payments and ratios
 #   jobs/          the queue and the background jobs: reading pages (spec 04), the
-#                  search index (spec 05) and the memo agent (spec 07)
+#                  search index (spec 05), the memo agent (spec 07) and the
+#                  multi-agent review (spec 08a)
 #   ai/            the language model: gateway, prompts, number check
-#   agents/        the memo agent: its loop, tools, safeguards and claim checks (spec 07)
+#   agents/        the memo agent: its loop, tools, safeguards and claim checks (spec 07),
+#                  and the review's graph of agents and its critic (spec 08a)
 #   rag/           chunks, the search of a case's documents (spec 05) and answers to
 #                  questions with citations (spec 06)
 #   database/      the connection and the tables
@@ -42,6 +44,7 @@ from routes.common import validation_error_answer
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
 from routes.memos import router as memos_router
+from routes.review_runs import router as review_runs_router
 from routes.search import router as search_router
 
 # Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
@@ -80,6 +83,7 @@ app.include_router(explanations_router)
 app.include_router(search_router)
 app.include_router(ask_router)
 app.include_router(agent_runs_router)
+app.include_router(review_runs_router)
 app.include_router(memos_router)
 
 

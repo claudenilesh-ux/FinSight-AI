@@ -7,9 +7,9 @@
 #
 # Two providers:
 #   MockProvider    no network, always the same answer. The default, and used by all tests.
-#                   It answers three prompts: explain_ratio (spec 03), answer_question
-#                   (spec 06) and agent_step (spec 07), and knows which one from the
-#                   prompt's first line.
+#                   It answers explain_ratio (spec 03), answer_question (spec 06),
+#                   agent_step (spec 07) and the five review prompts (spec 08a), and
+#                   knows which one from the prompt's first line.
 #   OllamaProvider  a free model running on this computer through Ollama.
 #
 # Embedding providers (spec 05) turn texts into vectors, behind a second small
@@ -20,6 +20,7 @@
 
 import asyncio
 import json
+import re
 import time
 from dataclasses import dataclass
 from decimal import Decimal
@@ -81,6 +82,8 @@ class Provider:
     model = "unknown"
 
     # answer_tokens is the most tokens the answer may have (spec 07: 700 for the agent).
+    # context_tokens is the model's context window; None means the provider's own
+    # (spec 08a: the review writer asks for 8,192).
     def complete(
         self,
         prompt: str,
@@ -88,6 +91,7 @@ class Provider:
         timeout: float,
         attempt: int = 1,
         answer_tokens: int = MAX_ANSWER_TOKENS,
+        context_tokens: int | None = None,
     ) -> ProviderAnswer:
         raise NotImplementedError
 
@@ -430,16 +434,22 @@ def overview_claims(known_ratios: list, mode: str, has_loan_months: bool) -> lis
 
     names = ratios_in_order(known_ratios, has_value_without_limit)
     if len(names) > 0:
-        parts = []
-        citations = []
-        for name in names:
-            label = name.replace("_", " ")
-            parts.append(f"{label} is {{ratio:{name}}}")
-            citations.append({"ratio": name})
-        sentence = " and ".join(parts) + "."
-        sentence = sentence[0].upper() + sentence[1:]
-        claims.append({"template": sentence, "citations": citations})
+        claims.append(joined_ratios_claim(names))
     return claims
+
+
+# One claim for several ratios without a limit: "Debt to equity is {ratio:debt_to_equity}
+# and net profit margin is {ratio:net_profit_margin}." citing each ratio.
+def joined_ratios_claim(names: list[str]) -> dict:
+    parts = []
+    citations = []
+    for name in names:
+        label = name.replace("_", " ")
+        parts.append(f"{label} is {{ratio:{name}}}")
+        citations.append({"ratio": name})
+    sentence = " and ".join(parts) + "."
+    sentence = sentence[0].upper() + sentence[1:]
+    return {"template": sentence, "citations": citations}
 
 
 # Step 7: one claim per ratio with a value and a limit, at most 4.
@@ -519,6 +529,338 @@ def mock_agent_action(data: dict, mode: str) -> dict:
     return agent_action("finish", {})
 
 
+# ---------- The mock review agents (spec 08a, R17) ----------
+#
+# For the five review prompts the mock reads the data and answers, following a script:
+#   a statement analyst  1 get_ratios  2 get_figures  3 submit_findings
+#   the risk analyst     1 search_documents  2 get_page  3 submit_risks
+#   the writer           one draft {"sections": [...]} per round
+# From round 2 the writer rebuilds the same draft and repairs each claim that a critic
+# problem names: it puts the normal sentence of the ratio the claim cites in its place,
+# or drops the claim when it cites no ratio.
+
+ANALYST_PROMPT_NAMES = ["balance_sheet_analyst", "profit_and_loss_analyst", "cash_flow_analyst"]
+RISK_PROMPT_NAME = "risk_analyst"
+WRITER_PROMPT_NAME = "memo_writer"
+REVIEW_PROMPT_NAMES = ANALYST_PROMPT_NAMES + [RISK_PROMPT_NAME, WRITER_PROMPT_NAME]
+# These modes change only the review; every other prompt answers as normal.
+REVIEW_ONLY_MODES = ["plant_number", "stubborn_writer", "wrong_tool"]
+
+# Every analyst answer waits this long first, so the overlap of the three analysts
+# shows in the mock trace (their agent_tasks rows).
+MOCK_ANALYST_SECONDS = 0.2
+
+PLANTED_RATIO = "debt_service_coverage"
+PLANTED_FINDING = {
+    "template": "Debt service coverage is 4.75 times, well above the minimum.",
+    "citations": [{"ratio": PLANTED_RATIO}],
+}
+STUBBORN_CLAIM = {
+    "template": "{case:company_name} is approved for {case:requested_amount}.",
+    "citations": [CASE_CITATION],
+}
+WRONG_TOOL_AGENT = "balance_sheet_analyst"
+WRONG_TOOL_QUERY = "covenants"
+
+# The memo's sections in order, and their titles as the critic's problems start with them.
+# Repeated from agents/claims.py because ai/ must not import agents/.
+MEMO_SECTIONS = ["overview", "ratios", "document_findings"]
+MOCK_SECTION_TITLES = {
+    "overview": "Overview",
+    "ratios": "Ratios against sample limits",
+    "document_findings": "From the documents",
+}
+# Any placeholder, such as {ratio:current_ratio} or {case:company_name}.
+ANY_PLACEHOLDER = re.compile(r"\{[a-z_]+:[a-z0-9_]+\}")
+# The ratio placeholders of a template: {ratio:name}.
+RATIO_PLACEHOLDER = re.compile(r"\{ratio:([a-z0-9_]+)\}")
+
+
+# The review prompt's name ("cash_flow_analyst", ...), or None for any other prompt.
+def review_prompt_name(prompt: str) -> str | None:
+    for name in REVIEW_PROMPT_NAMES:
+        if prompt.startswith(f"# {name} v"):
+            return name
+    return None
+
+
+# The mode the review uses: the modes that change the review keep their name, every
+# other mode answers the review as normal.
+def review_mode(mode: str) -> str:
+    if mode in REVIEW_ONLY_MODES or mode == "obey_injection":
+        return mode
+    return "normal"
+
+
+# True when the ratio has a sample limit (a minimum or a maximum in ratio_rules.py).
+def ratio_has_limit(name: str) -> bool:
+    for rule in RATIOS:
+        if rule.name == name:
+            return rule.minimum is not None or rule.maximum is not None
+    return False
+
+
+# The normal sentence of one ratio: with its limit and result when it has a limit.
+def normal_ratio_claim(name: str, has_limit: bool) -> dict:
+    template = f"{mock_ratio_label(name)} is {{ratio:{name}}}."
+    if has_limit:
+        template = (
+            f"{mock_ratio_label(name)} is {{ratio:{name}}}; the sample limit is "
+            f"{{limit:{name}}}, so the result is: {{result:{name}}}."
+        )
+    return {"template": template, "citations": [{"ratio": name}]}
+
+
+def has_value(entry: dict) -> bool:
+    return entry["has_value"]
+
+
+# ----- The statement analysts -----
+
+
+# One claim per ratio of the analyst's scope that has a value, in RATIOS order.
+def analyst_findings(known_ratios: list) -> list[dict]:
+    has_limit = {}
+    for entry in known_ratios:
+        has_limit[entry["name"]] = entry["has_limit"]
+    claims = []
+    for name in ratios_in_order(known_ratios, has_value):
+        claims.append(normal_ratio_claim(name, has_limit[name]))
+    return claims
+
+
+# plant_number: the debt_service_coverage claim is replaced by the planted one.
+def with_planted_finding(claims: list[dict]) -> list[dict]:
+    planted = []
+    for claim in claims:
+        if claim["citations"] == [{"ratio": PLANTED_RATIO}]:
+            planted.append(dict(PLANTED_FINDING))
+        else:
+            planted.append(claim)
+    return planted
+
+
+# A statement analyst's next action.
+def mock_analyst_action(data: dict, mode: str) -> dict:
+    agent = data["agent"]
+    if mode == "wrong_tool" and agent == WRONG_TOOL_AGENT:
+        return agent_action("search_documents", {"query": WRONG_TOOL_QUERY})
+
+    history = data["history"]
+    if not has_run(history, "get_ratios"):
+        return agent_action("get_ratios", {})
+    if not has_run(history, "get_figures"):
+        return agent_action("get_figures", {})
+
+    claims = analyst_findings(data["known_ratios"])
+    if mode == "plant_number" and agent == "cash_flow_analyst":
+        claims = with_planted_finding(claims)
+    return agent_action("submit_findings", {"claims": claims})
+
+
+# ----- The risk analyst -----
+
+
+# The risk analyst's next action. Steps 2 and 3 choose a page and its lines as the
+# memo agent does (spec 07 R19 steps 4 and 5).
+def mock_risk_action(data: dict, mode: str) -> dict:
+    history = data["history"]
+    if not has_run(history, "search_documents"):
+        query = NORMAL_QUERY
+        if mode == "obey_injection":
+            query = INJECTION_QUERY
+        return agent_action("search_documents", {"query": query})
+
+    last = history[-1]
+    last_result = data["last_result"]
+    if last["tool"] == "search_documents" and not has_run(history, "get_page"):
+        results = []
+        if last_result is not None:
+            results = last_result.get("results", [])
+        if len(results) > 0:
+            chosen = result_to_read(results, mode)
+            arguments = {"document_id": chosen["document_id"], "page": chosen["page"]}
+            return agent_action("get_page", arguments)
+
+    claims = []
+    if last["tool"] == "get_page" and last["outcome"] == "ok" and last_result is not None:
+        claims = document_claims(last_result, mode)
+    return agent_action("submit_risks", {"claims": claims})
+
+
+# ----- The writer -----
+
+
+# A claim of the writer's data as a claim of the draft: its untrusted_text is the template.
+def copied_claim(entry: dict) -> dict:
+    return {"template": entry["untrusted_text"], "citations": list(entry["citations"])}
+
+
+# Every finding of the analysts, in the order the data gives them (ANALYSTS order).
+def all_findings(data: dict) -> list[dict]:
+    claims = []
+    for finding in data["findings"]:
+        for entry in finding["claims"]:
+            claims.append(copied_claim(entry))
+    return claims
+
+
+# The names of the ratios a claim cites, in citation order.
+def cited_ratios(claim: dict) -> list[str]:
+    names = []
+    for citation in claim["citations"]:
+        name = citation.get("ratio")
+        if name is not None:
+            names.append(name)
+    return names
+
+
+# The position in RATIOS of the first ratio the claim cites (after all ratios if none).
+def ratio_position(claim: dict) -> int:
+    names = cited_ratios(claim)
+    position = 0
+    for rule in RATIOS:
+        if len(names) > 0 and rule.name == names[0]:
+            return position
+        position = position + 1
+    return position
+
+
+# A finding for the overview: exactly one {ratio:x} and no {limit:.
+def is_overview_finding(template: str) -> bool:
+    if "{limit:" in template:
+        return False
+    return len(RATIO_PLACEHOLDER.findall(template)) == 1
+
+
+# A finding for the ratios section: it has a {limit:, or it has no placeholder at all
+# and cites exactly one ratio (so plant_number's planted claim lands here, S7).
+def is_ratios_finding(claim: dict) -> bool:
+    template = claim["template"]
+    if "{limit:" in template:
+        return True
+    if ANY_PLACEHOLDER.search(template) is not None:
+        return False
+    return len(cited_ratios(claim)) == 1
+
+
+# The overview: the loan request (spec 07 R19 step 6), then one claim joining the
+# findings that have a ratio but no limit (left out when there is none).
+def writer_overview(data: dict, findings: list[dict], mode: str) -> list[dict]:
+    template = "{case:company_name} asks for a loan of {case:requested_amount}."
+    if data["case"]["has_loan_months"]:
+        template = (
+            "{case:company_name} asks for a loan of {case:requested_amount} "
+            "over {case:loan_months}."
+        )
+    claims = [{"template": template, "citations": [CASE_CITATION]}]
+    if mode == "stubborn_writer":
+        claims = [dict(STUBBORN_CLAIM)]
+
+    names_found = []
+    for claim in findings:
+        if is_overview_finding(claim["template"]):
+            names_found.append(RATIO_PLACEHOLDER.findall(claim["template"])[0])
+    names = []
+    for rule in RATIOS:
+        if rule.name in names_found:
+            names.append(rule.name)
+    if len(names) > 0:
+        claims.append(joined_ratios_claim(names))
+    return claims
+
+
+# The ratios section: the limit findings, by the position of their ratio in RATIOS.
+def writer_ratios(findings: list[dict]) -> list[dict]:
+    chosen = []
+    for claim in findings:
+        if is_ratios_finding(claim):
+            chosen.append(claim)
+    # sorted() keeps the order of claims with the same position.
+    chosen = sorted(chosen, key=ratio_position)
+    return chosen[:MOST_RATIO_CLAIMS]
+
+
+# The draft of round 1, as {section name: claims}.
+def first_draft(data: dict, mode: str) -> dict:
+    findings = all_findings(data)
+    risks = []
+    for entry in data["risks"]:
+        risks.append(copied_claim(entry))
+    return {
+        "overview": writer_overview(data, findings, mode),
+        "ratios": writer_ratios(findings),
+        "document_findings": risks,
+    }
+
+
+# The claim numbers (from 1) of one section that the critic's problems name.
+# "Ratios against sample limits: claim 1 has a digit" names claim 1 of the ratios.
+# A problem about the whole section ("From the documents needs 1 to 4 claims") names
+# every claim of it, so a section the writer emptied stays empty in the next round.
+def named_claims(problems: list[str], section: str, claim_count: int) -> set[int]:
+    title = MOCK_SECTION_TITLES[section]
+    numbers = set()
+    for problem in problems:
+        if problem.startswith(f"{title}: claim "):
+            rest = problem[len(f"{title}: claim ") :]
+            digits = ""
+            for character in rest:
+                if not character.isdigit():
+                    break
+                digits = digits + character
+            if digits != "":
+                numbers.add(int(digits))
+        elif problem.startswith(f"{title} "):
+            for number in range(1, claim_count + 1):
+                numbers.add(number)
+    return numbers
+
+
+# Each named claim becomes the normal sentence of the first ratio it cites, or is
+# dropped when it cites no ratio.
+def repaired_claims(claims: list[dict], numbers: set[int]) -> list[dict]:
+    repaired = []
+    for number, claim in enumerate(claims, start=1):
+        if number not in numbers:
+            repaired.append(claim)
+            continue
+        names = cited_ratios(claim)
+        if len(names) > 0:
+            repaired.append(normal_ratio_claim(names[0], ratio_has_limit(names[0])))
+    return repaired
+
+
+# The writer's draft for this round, as {"sections": [...]}.
+def mock_writer_draft(data: dict, mode: str) -> dict:
+    draft = first_draft(data, mode)
+    problems = data["critic_problems"]
+    if data["round"] > 1 and len(problems) > 0:
+        for section in MEMO_SECTIONS:
+            numbers = named_claims(problems, section, len(draft[section]))
+            draft[section] = repaired_claims(draft[section], numbers)
+    if mode == "stubborn_writer":
+        # Every round: the approval stays the overview's first claim.
+        overview = draft["overview"]
+        if len(overview) == 0 or overview[0] != STUBBORN_CLAIM:
+            draft["overview"] = [dict(STUBBORN_CLAIM)] + overview
+
+    sections = []
+    for section in MEMO_SECTIONS:
+        sections.append({"section": section, "claims": draft[section]})
+    return {"sections": sections}
+
+
+# The mock's answer to one review prompt, as a dictionary.
+def mock_review_answer(prompt_name: str, data: dict, mode: str) -> dict:
+    mode = review_mode(mode)
+    if prompt_name == WRITER_PROMPT_NAME:
+        return mock_writer_draft(data, mode)
+    if prompt_name == RISK_PROMPT_NAME:
+        return mock_risk_action(data, mode)
+    return mock_analyst_action(data, mode)
+
+
 class MockProvider(Provider):
     """A pretend model. Each mode tests one way a real model can behave:
     normal         a correct answer, built only from the numbers in the data
@@ -541,6 +883,15 @@ class MockProvider(Provider):
     decision           the overview's first claim says the company is approved
     For the agent, invent_number writes "1.95 times" in the first ratios claim and
     obey_injection copies a document's planted lines into a claim (see mock_agent_action).
+    Three more modes change only the multi-agent review (spec 08a); every other prompt
+    answers as normal:
+    plant_number       the cash flow analyst writes "4.75 times" in place of its debt
+                       service coverage finding; the critic must send it back
+    stubborn_writer    every draft's first overview claim says the company is approved
+    wrong_tool         the balance sheet analyst always calls search_documents, which
+                       it is not allowed to use
+    For the review, obey_injection makes the risk analyst quote planted lines; every
+    other old mode answers the review prompts as normal (see mock_review_answer).
     """
 
     name = "mock"
@@ -560,8 +911,15 @@ class MockProvider(Provider):
         timeout: float,
         attempt: int = 1,
         answer_tokens: int = MAX_ANSWER_TOKENS,
+        context_tokens: int | None = None,
     ) -> ProviderAnswer:
+        # context_tokens is accepted and ignored: the mock has no context window.
         self.prompts_received.append(prompt)
+
+        # The review prompts answer in every mode (spec 08a, R17), so they come first.
+        review_name = review_prompt_name(prompt)
+        if review_name is not None:
+            return self.review_step(prompt, review_name, answer_tokens)
 
         if self.mode == "slow":
             # Wait the whole timeout, then give up, as a real HTTP client would.
@@ -607,6 +965,20 @@ class MockProvider(Provider):
             model=self.model,
         )
 
+    # The answer of one review agent (spec 08a, R17). An analyst waits a moment first.
+    def review_step(self, prompt: str, prompt_name: str, answer_tokens: int) -> ProviderAnswer:
+        if prompt_name in ANALYST_PROMPT_NAMES:
+            time.sleep(MOCK_ANALYST_SECONDS)
+        data = read_data_from_prompt(prompt)
+        answer = mock_review_answer(prompt_name, data, self.mode)
+        text = cut_to_word_limit(json.dumps(answer), answer_tokens)
+        return ProviderAnswer(
+            text=text,
+            tokens_in=len(prompt.split()),
+            tokens_out=len(text.split()),
+            model=self.model,
+        )
+
     # The answer to the answer_question prompt (spec 06, R17).
     def answer_question(self, prompt: str, data: dict) -> ProviderAnswer:
         mode = self.mode
@@ -644,7 +1016,12 @@ class OllamaProvider(Provider):
         schema: dict,
         attempt: int = 1,
         answer_tokens: int = MAX_ANSWER_TOKENS,
+        context_tokens: int | None = None,
     ) -> dict:
+        # The window: the caller's (the review writer asks for 8,192), else 4,096.
+        window = OLLAMA_CONTEXT_TOKENS
+        if context_tokens is not None:
+            window = context_tokens
         if attempt == 1:
             temperature = FIRST_TEMPERATURE
             seed = FIRST_SEED
@@ -664,7 +1041,7 @@ class OllamaProvider(Provider):
                 "seed": seed,
                 "num_predict": answer_tokens,
                 # A fixed window, so a long prompt is never cut at its start.
-                "num_ctx": OLLAMA_CONTEXT_TOKENS,
+                "num_ctx": window,
             },
         }
 
@@ -687,10 +1064,11 @@ class OllamaProvider(Provider):
         timeout: float,
         attempt: int = 1,
         answer_tokens: int = MAX_ANSWER_TOKENS,
+        context_tokens: int | None = None,
     ) -> ProviderAnswer:
         if timeout <= 0:
             raise ProviderTimeout("No time was left to ask the language model.")
-        body = self.request_body(prompt, schema, attempt, answer_tokens)
+        body = self.request_body(prompt, schema, attempt, answer_tokens, context_tokens)
         try:
             response = asyncio.run(self.post_chat(body, timeout))
         except (TimeoutError, httpx2.TimeoutException):

@@ -9,7 +9,8 @@
 #
 # The step budget starts small and grows by one for each step that brought new
 # information, never above MOST_STEPS. So a run that keeps learning may go on, and a
-# run that goes round in circles stops early.
+# run that goes round in circles stops early. A review agent has its own start, most
+# steps and token budget (spec 08a, R7).
 #
 # Repeated calls (R6): the same tool with the same arguments. The second one is not run
 # (the model gets a short "you already did this" result), the third ends the run.
@@ -39,11 +40,22 @@ def repeated_call_result(first_step: int) -> dict:
 class RunLimits:
     """What one run has used so far, and the checks of R5 and R6."""
 
-    def __init__(self, started_seconds: float, timeout_seconds: float):
+    # The last three arguments are spec 07's numbers by default. A review agent gives
+    # its own (spec 08a, R7: agents/review_agents.py, AGENT_LIMITS).
+    def __init__(
+        self,
+        started_seconds: float,
+        timeout_seconds: float,
+        step_budget_start: int = STEP_BUDGET_START,
+        most_steps: int = MOST_STEPS,
+        token_budget: int = AGENT_TOKEN_BUDGET,
+    ):
         # When the run started, on the clock the loop uses (loop.now()).
         self.started_seconds = started_seconds
         self.timeout_seconds = timeout_seconds
-        self.step_budget = STEP_BUDGET_START
+        self.most_steps = most_steps
+        self.token_budget = token_budget
+        self.step_budget = step_budget_start
         self.steps_used = 0
         # Steps in a row that brought nothing new.
         self.steps_without_progress = 0
@@ -89,12 +101,12 @@ class RunLimits:
                 progress = True
         return progress
 
-    # Counts one step. A step with progress makes the budget one bigger, up to MOST_STEPS.
+    # Counts one step. A step with progress makes the budget one bigger, up to most_steps.
     def record_step(self, progress: bool) -> None:
         self.steps_used = self.steps_used + 1
         if progress:
             self.steps_without_progress = 0
-            if self.step_budget < MOST_STEPS:
+            if self.step_budget < self.most_steps:
                 self.step_budget = self.step_budget + 1
         else:
             self.steps_without_progress = self.steps_without_progress + 1
@@ -109,7 +121,7 @@ class RunLimits:
             return "timeout"
         if self.steps_used >= self.step_budget:
             return "step_budget"
-        if tokens >= AGENT_TOKEN_BUDGET:
+        if tokens >= self.token_budget:
             return "token_budget"
         return None
 
@@ -120,6 +132,5 @@ class RunLimits:
         return None
 
     # The tokens the next model call may still use.
-    @staticmethod
-    def tokens_left(tokens: int) -> int:
-        return AGENT_TOKEN_BUDGET - tokens
+    def tokens_left(self, tokens: int) -> int:
+        return self.token_budget - tokens

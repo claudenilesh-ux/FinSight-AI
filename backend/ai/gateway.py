@@ -174,8 +174,9 @@ def first_problems(problems: list[str]) -> str:
     return "; ".join(problems[:MOST_PROBLEMS_NAMED])
 
 
-# Asks the provider. Without answer_tokens, complete() is called exactly as before, so
-# providers and test fakes without that parameter keep working.
+# Asks the provider. answer_tokens and context_tokens are passed only when they are
+# given, so complete() is otherwise called exactly as before, and providers and test
+# fakes without those parameters keep working.
 def ask_provider(
     provider: Provider,
     prompt_text: str,
@@ -183,10 +184,14 @@ def ask_provider(
     timeout: float,
     number: int,
     answer_tokens: int | None,
+    context_tokens: int | None = None,
 ):
-    if answer_tokens is None:
-        return provider.complete(prompt_text, schema, timeout, number)
-    return provider.complete(prompt_text, schema, timeout, number, answer_tokens=answer_tokens)
+    limits = {}
+    if answer_tokens is not None:
+        limits["answer_tokens"] = answer_tokens
+    if context_tokens is not None:
+        limits["context_tokens"] = context_tokens
+    return provider.complete(prompt_text, schema, timeout, number, **limits)
 
 
 # One attempt: ask the provider, then check the answer.
@@ -200,10 +205,13 @@ def try_once(
     number: int,
     check_result: str = NUMBER_CHECK_FAILED,
     answer_tokens: int | None = None,
+    context_tokens: int | None = None,
 ) -> Attempt:
     schema = output_model.model_json_schema()
     try:
-        answer = ask_provider(provider, prompt_text, schema, timeout, number, answer_tokens)
+        answer = ask_provider(
+            provider, prompt_text, schema, timeout, number, answer_tokens, context_tokens
+        )
     except ProviderTimeout:
         return Attempt(TIMEOUT, provider.model, detail=f"no answer within {timeout:.1f} s")
     except ProviderUnavailable as error:
@@ -321,6 +329,9 @@ def log_attempt(
 #                  starts. It is checked after an attempt, so one attempt can go over it.
 #   answer_tokens  the most tokens the model may write (Ollama's num_predict). Without
 #                  it, the provider's own limit (MAX_ANSWER_TOKENS) is used.
+#   context_tokens the model's context window (Ollama's num_ctx), for a long prompt such
+#                  as the review writer's (spec 08a: 8,192). Without it, the provider's
+#                  own window (OLLAMA_CONTEXT_TOKENS, 4,096) is used.
 def generate(
     prompt_name: str,
     data: dict,
@@ -333,6 +344,7 @@ def generate(
     check_result: str = NUMBER_CHECK_FAILED,
     token_budget: int | None = None,
     answer_tokens: int | None = None,
+    context_tokens: int | None = None,
 ) -> GatewayResult:
     if provider is None:
         provider = get_provider()
@@ -371,6 +383,7 @@ def generate(
             number,
             check_result,
             answer_tokens,
+            context_tokens,
         )
         latency_ms = round((now() - started) * 1000)
         log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)

@@ -24,7 +24,12 @@ from database.tables import (
     MemoApprovalRow,
     MemoRow,
 )
-from validations.agent import AgentRun, AgentRunDetail
+from validations.agent import (
+    MOST_STEPS_SHOWN,
+    TOKEN_BUDGET_SHOWN,
+    AgentRun,
+    AgentRunDetail,
+)
 from validations.memos import (
     CaseCitationIn,
     DocumentCitationIn,
@@ -40,7 +45,7 @@ ALEMBIC_CONFIG = Config(Path(__file__).parents[1] / "alembic.ini")
 
 NEW_TABLES = ["agent_runs", "agent_steps", "memos", "memo_approvals"]
 
-# The thirteen reasons of R4, in the spec's order.
+# The thirteen reasons of spec 07's R4, then the two of spec 08a (R30), in the specs' order.
 SPEC_STOP_REASONS = [
     "completed",
     "finished_incomplete",
@@ -55,6 +60,8 @@ SPEC_STOP_REASONS = [
     "queue_unavailable",
     "interrupted",
     "error",
+    "agent_stopped",
+    "critic_rounds",
 ]
 
 
@@ -75,18 +82,22 @@ def insert_case(connection, company_name: str = "Dubai Star Trading LLC") -> obj
     return case_id
 
 
-def insert_run(connection, case_id, status: str = "queued", stop_reason=None) -> object:
+def insert_run(
+    connection, case_id, status: str = "queued", stop_reason=None, stopped_agent=None
+) -> object:
     run_id = uuid4()
     connection.execute(
         text(
-            "INSERT INTO agent_runs (id, case_id, status, stop_reason, trace_id, step_budget) "
-            "VALUES (:id, :case_id, :status, :reason, :trace, 6)"
+            "INSERT INTO agent_runs (id, case_id, status, stop_reason, stopped_agent, "
+            "trace_id, step_budget) "
+            "VALUES (:id, :case_id, :status, :reason, :stopped_agent, :trace, 6)"
         ),
         {
             "id": run_id,
             "case_id": case_id,
             "status": status,
             "reason": stop_reason,
+            "stopped_agent": stopped_agent,
             "trace": uuid4().hex,
         },
     )
@@ -218,7 +229,7 @@ def test_the_migration_follows_the_chunks_migration():
 # ---------------------------------------------------------------------------
 
 
-def test_the_stop_reasons_are_the_thirteen_of_the_spec():
+def test_the_stop_reasons_are_the_fifteen_of_the_spec():
     assert list(AGENT_STOP_REASONS) == SPEC_STOP_REASONS
 
 
@@ -247,9 +258,13 @@ def test_an_active_run_without_a_reason_is_saved(status):
 
 @pytest.mark.parametrize("reason", SPEC_STOP_REASONS[1:])
 def test_a_stopped_run_accepts_each_reason_but_completed(reason):
+    # A review stopped at an agent must name the agent (spec 08a, R12).
+    stopped_agent = None
+    if reason == "agent_stopped":
+        stopped_agent = "risk_analyst"
     with engine.begin() as connection:
         case_id = insert_case(connection)
-        insert_run(connection, case_id, "stopped", reason)
+        insert_run(connection, case_id, "stopped", reason, stopped_agent)
         assert count_rows(connection, "agent_runs") == 1
 
 
@@ -780,6 +795,9 @@ def test_an_agent_run_shows_the_fixed_limits_and_its_steps():
         for step in run.steps:
             steps.append(
                 {
+                    "agent": step.agent,
+                    "agent_label": "Memo agent",
+                    "execution": step.execution,
                     "step_number": step.step_number,
                     "tool": step.tool,
                     "arguments": step.arguments,
@@ -796,21 +814,26 @@ def test_an_agent_run_shows_the_fixed_limits_and_its_steps():
         detail = AgentRunDetail(
             id=run.id,
             case_id=run.case_id,
+            kind=run.kind,
             status=run.status,
             stop_reason=run.stop_reason,
             stop_message="The memo is drafted.",
+            stopped_agent=run.stopped_agent,
             trace_id=run.trace_id,
             model=run.model,
             prompt_version=run.prompt_version,
             steps_used=run.steps_used,
             step_budget=run.step_budget,
+            most_steps=MOST_STEPS_SHOWN,
             tokens_in=run.tokens_in,
             tokens_out=run.tokens_out,
+            token_budget=TOKEN_BUDGET_SHOWN,
             created_at=run.created_at,
             started_at=run.started_at,
             finished_at=run.finished_at,
             memo_id=None,
             steps=steps,
+            agents=[],
         )
 
     sent = detail.model_dump(mode="json")
@@ -818,5 +841,11 @@ def test_an_agent_run_shows_the_fixed_limits_and_its_steps():
     assert sent["token_budget"] == 60000
     assert sent["steps"][0]["summary"] == {"ratios_with_value": 6}
     assert sent["steps"][0]["outcome"] == "ok"
+    # A single run is the memo agent's, with no review agents (spec 08a).
+    assert sent["kind"] == "single"
+    assert sent["stopped_agent"] is None
+    assert sent["agents"] == []
+    assert sent["steps"][0]["agent"] == "memo_agent"
+    assert sent["steps"][0]["execution"] == 1
     # A run without steps is the list item.
     assert "steps" not in AgentRun.model_fields

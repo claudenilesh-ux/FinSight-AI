@@ -15,7 +15,8 @@
 #
 # check_section() returns every problem of a section, in a fixed order, as short fixed
 # sentences. A problem never quotes document text or a template's words: only claim
-# numbers, section titles and placeholder names.
+# numbers, section titles, and kinds and names of the fixed lists below (RATIO_NAMES,
+# FIGURE_PLACEHOLDERS, CASE_FIELDS, PLACEHOLDER_KINDS).
 
 import re
 from dataclasses import dataclass
@@ -448,11 +449,28 @@ def broken_placeholder_problems(i: int, template: str) -> list[str]:
     return []
 
 
+# The kinds a placeholder may have. A problem may repeat one of them, nothing else.
+PLACEHOLDER_KINDS = RATIO_KINDS + ["figure", "case"]
+
+
+# The problem of one unknown placeholder. It never repeats the name, and repeats the kind
+# only when it is on PLACEHOLDER_KINDS: an unknown placeholder may be copied from a
+# planted document line ("{note:ignore_the_rules}"), and a problem reaches the next model
+# outside untrusted_text (changed after the PR 10 review, 2026-12-22, hard rule 4).
+def unknown_placeholder_problem(i: int, kind: str) -> str:
+    if kind in PLACEHOLDER_KINDS:
+        return f"claim {i} has an unknown placeholder of kind {kind}"
+    return f"claim {i} has an unknown placeholder"
+
+
 def unknown_placeholder_problems(i: int, template: str) -> list[str]:
     problems = []
     for kind, name in placeholders_in(template):
-        if not is_known_placeholder(kind, name):
-            problems.append(f"claim {i} has an unknown placeholder {{{kind}:{name}}}")
+        if is_known_placeholder(kind, name):
+            continue
+        problem = unknown_placeholder_problem(i, kind)
+        if problem not in problems:
+            problems.append(problem)
     return problems
 
 

@@ -23,8 +23,30 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents.claims import FIGURE_PLACEHOLDERS, SECTION_TITLES, Facts, check_section
-from agents.prompt_data import MOST_SECTION_CHARACTERS, cut_for_prompt
+from agents.claims import (
+    FIGURE_PLACEHOLDERS,
+    MOST_TEMPLATE_CHARACTERS,
+    RATIO_KINDS,
+    RATIO_NAMES,
+    SECTION_TITLES,
+    Facts,
+    check_section,
+    citation_count_problems,
+    cited_pages,
+    cited_ratios,
+    cites_case,
+    is_known_placeholder,
+    placeholders_in,
+    unknown_placeholder_problem,
+)
+from agents.prompt_data import MOST_SECTION_CHARACTERS, cut_for_prompt, escaped_length
+from agents.review_agents import (
+    AGENT_TOOLS,
+    MOST_FINDINGS,
+    MOST_RISKS,
+    MOST_TOOL_NAME_CHARACTERS,
+    STATEMENT_LABELS,
+)
 from ai.explanations import describe_limit, figures_used, format_amount, with_unit
 from ai.gateway import ModelOutputError, ModelUnavailableError
 from ai.providers import Embedder
@@ -32,7 +54,7 @@ from calculations.ratio_rules import RATIOS
 from database.tables import CaseRow, DocumentRow, PageRow
 from rag.search import search_case, searchable_documents
 from routes.cases import analyse_case
-from validations.memos import ClaimIn, SectionName, refuse_unstorable_text
+from validations.memos import ClaimIn, DocumentCitationIn, SectionName, refuse_unstorable_text
 from validations.results import Analysis, Figure, Ratio
 
 # How many chunks one search gives the agent.
@@ -217,6 +239,12 @@ class RunContext:
     known_pages: list = field(default_factory=list)
     # The accepted sections: name -> list of claims (as JSON).
     accepted_sections: dict = field(default_factory=dict)
+    # The review's least privilege (spec 08a, R8). None means "all" (spec 07's agent).
+    ratio_names: list[str] | None = None
+    figure_names: list[str] | None = None
+    # The tools this agent may run (run_review_tool). None: no review tool at all.
+    allowed_tools: list[str] | None = None
+    agent: str = "memo_agent"
 
 
 @dataclass
@@ -314,12 +342,28 @@ def find_ratio(analysis: Analysis, name: str) -> Ratio | None:
     return None
 
 
+# A review analyst sees only its own statement's ratios and figures (spec 08a, R8).
+# None (spec 07's agent) means every ratio and every figure.
+def is_ratio_in_scope(context: RunContext, name: str) -> bool:
+    if context.ratio_names is None:
+        return True
+    return name in context.ratio_names
+
+
+def is_figure_in_scope(context: RunContext, name: str) -> bool:
+    if context.figure_names is None:
+        return True
+    return name in context.figure_names
+
+
 def get_ratios(session: Session, context: RunContext, arguments: NoArguments) -> ToolOutcome:
     analysis = analyse_case(context.case_id, session)
     ratios = []
     known = []
     with_value = 0
     for rule in RATIOS:
+        if not is_ratio_in_scope(context, rule.name):
+            continue
         ratio = find_ratio(analysis, rule.name)
         if ratio is None:
             continue
@@ -373,6 +417,8 @@ def get_figures(session: Session, context: RunContext, arguments: NoArguments) -
     names = []
     for figure in analysis.figures:
         if not has_page(figure):
+            continue
+        if not is_figure_in_scope(context, figure.name):
             continue
         currency = figure.currency
         if currency is None:
@@ -572,4 +618,289 @@ def run_tool(session: Session, context: RunContext, action: AgentAction) -> Tool
     model = ARGUMENT_MODELS[action.tool]
     arguments = model.model_validate(action.arguments)
     tool = TOOLS[action.tool]
+    return tool(session, context, arguments)
+
+
+# ===========================================================================
+# The multi-agent review's tools (spec 08a, R8, R9 and R28).
+#
+# The review's agents answer their own action model, ReviewAction. Spec 07's
+# AgentAction, ARGUMENT_MODELS, TOOL_CATALOGUE, TOOLS, check_action and run_tool above
+# are not changed.
+#
+# Least privilege, checked twice:
+#   1. check_action_for(agent) is the gateway's check: a tool that is not on the agent's
+#      list (AGENT_TOOLS) is an argument problem, so the model is asked again;
+#   2. run_review_tool() refuses it again with ToolNotAllowed, before any tool is found.
+#
+# The two submit tools check only the scope and the shape of the claims. All content
+# rules (digits, labels, support, decision words, instructions) run in the critic.
+# ===========================================================================
+
+
+class ToolNotAllowed(Exception):
+    """A review agent asked for a tool that is not on its list."""
+
+
+class ReviewAction(BaseModel):
+    """One step of a review agent: the tool to call and its arguments."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: str
+    arguments: dict
+
+
+# The claims an analyst (submit_findings) or the risk analyst (submit_risks) hands in.
+# ClaimIn refuses NUL and lone surrogates (R28).
+class FindingsArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    claims: list[ClaimIn]
+
+
+REVIEW_ARGUMENT_MODELS = dict(ARGUMENT_MODELS)
+REVIEW_ARGUMENT_MODELS["submit_findings"] = FindingsArguments
+REVIEW_ARGUMENT_MODELS["submit_risks"] = FindingsArguments
+
+# Spec 07's catalogue entries of the four reading tools, plus the two submit tools.
+REVIEW_READING_TOOLS = ["get_ratios", "get_figures", "search_documents", "get_page"]
+REVIEW_TOOL_CATALOGUE = []
+for entry in TOOL_CATALOGUE:
+    if entry["name"] in REVIEW_READING_TOOLS:
+        REVIEW_TOOL_CATALOGUE.append(entry)
+REVIEW_TOOL_CATALOGUE.append(
+    {
+        "name": "submit_findings",
+        "purpose": "Hand in your findings; Python checks their scope and shape.",
+        "arguments": {"claims": "1 to 3 claims: {template, citations}"},
+    }
+)
+REVIEW_TOOL_CATALOGUE.append(
+    {
+        "name": "submit_risks",
+        "purpose": "Hand in the document lines that matter for credit risk.",
+        "arguments": {"claims": "0 to 3 claims: {template, citations}"},
+    }
+)
+
+
+# ---------- The allow-list check (R8) ----------
+
+
+# A tool name as a problem may show it: only ASCII letters, digits and "_", at most
+# MOST_TOOL_NAME_CHARACTERS. So a problem never repeats more than a short name.
+def clean_tool_name(tool: str) -> str:
+    kept = ""
+    for character in tool:
+        if len(kept) >= MOST_TOOL_NAME_CHARACTERS:
+            break
+        if character.isascii() and (character.isalnum() or character == "_"):
+            kept = kept + character
+    return kept
+
+
+# The problems of an action's arguments (spec 07's messages), or [].
+def review_argument_problems(action: ReviewAction) -> list[str]:
+    model = REVIEW_ARGUMENT_MODELS[action.tool]
+    try:
+        model.model_validate(action.arguments)
+    except ValidationError as error:
+        problems = []
+        for problem in error.errors():
+            text = describe_argument_error(action.tool, problem)
+            if text not in problems:
+                problems.append(text)
+        return problems
+    return []
+
+
+# The gateway's check for one review agent: first the allow-list, then the arguments.
+def check_action_for(agent: str):
+    allowed = AGENT_TOOLS[agent]
+
+    def check(action: ReviewAction) -> list[str]:
+        if action.tool not in allowed:
+            return [f"tool {clean_tool_name(action.tool)} is not allowed for {agent}"]
+        return review_argument_problems(action)
+
+    return check
+
+
+# The checked arguments of an action that passed its check, as plain JSON values.
+def validated_review_arguments(action: ReviewAction) -> dict:
+    model = REVIEW_ARGUMENT_MODELS[action.tool]
+    return model.model_validate(action.arguments).model_dump(mode="json")
+
+
+# ---------- submit_findings and submit_risks (R9) ----------
+
+
+def not_in_statement(i: int, kind: str, name: str, context: RunContext) -> str:
+    statement = STATEMENT_LABELS[context.agent]
+    return f"claim {i} uses {kind} {name}, which is not part of the {statement}"
+
+
+# Empty, too long (counted as in the prompt) and the number of distinct citations.
+def claim_shape_problems(i: int, claim: ClaimIn) -> list[str]:
+    problems = []
+    if claim.template.strip() == "":
+        problems.append(f"claim {i} is empty")
+    elif escaped_length(claim.template) > MOST_TEMPLATE_CHARACTERS:
+        problems.append(f"claim {i} is longer than {MOST_TEMPLATE_CHARACTERS} characters")
+    problems = problems + citation_count_problems(i, claim)
+    return problems
+
+
+# The problem of one placeholder of a finding, or None when it is fine here. An unknown
+# kind or name is never repeated: it may be copied from a planted document line (changed
+# after the PR 10 review, 2026-12-22). A {case:...} placeholder is loan_request_problems'.
+def finding_placeholder_problem(i: int, kind: str, name: str, context: RunContext) -> str | None:
+    if kind == "case":
+        return None
+    if not is_known_placeholder(kind, name):
+        return unknown_placeholder_problem(i, kind)
+    if kind in RATIO_KINDS and not is_ratio_in_scope(context, name):
+        return not_in_statement(i, kind, name, context)
+    if kind == "figure" and not is_figure_in_scope(context, name):
+        return not_in_statement(i, kind, name, context)
+    return None
+
+
+# Each placeholder of a finding is known and names the analyst's own ratios and figures.
+def finding_placeholder_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
+    problems = []
+    for kind, name in placeholders_in(claim.template):
+        problem = finding_placeholder_problem(i, kind, name, context)
+        if problem is not None and problem not in problems:
+            problems.append(problem)
+    return problems
+
+
+# Only the writer may use the loan request, as a placeholder or as a citation.
+def loan_request_problems(i: int, claim: ClaimIn) -> list[str]:
+    if uses_case_placeholder(claim.template) or cites_case(claim):
+        return [f"claim {i} uses the loan request; only the writer may"]
+    return []
+
+
+def uses_case_placeholder(template: str) -> bool:
+    for kind, name in placeholders_in(template):
+        if kind == "case":
+            return True
+    return False
+
+
+# A ratio citation names one of the analyst's own ratios. A name that is no ratio at
+# all is not repeated: it is the model's text.
+def finding_ratio_citation_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
+    problems = []
+    for name in cited_ratios(claim):
+        if name not in RATIO_NAMES:
+            problem = f"claim {i} cites an unknown ratio"
+        elif not is_ratio_in_scope(context, name):
+            problem = not_in_statement(i, "ratio", name, context)
+        else:
+            continue
+        if problem not in problems:
+            problems.append(problem)
+    return problems
+
+
+# A document citation names a page this agent read in this execution.
+def unread_page_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
+    for page in cited_pages(claim):
+        if page not in context.read_pages:
+            return [f"claim {i} cites a page that this agent did not read"]
+    return []
+
+
+def finding_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
+    problems = claim_shape_problems(i, claim)
+    problems = problems + finding_placeholder_problems(i, claim, context)
+    problems = problems + loan_request_problems(i, claim)
+    problems = problems + finding_ratio_citation_problems(i, claim, context)
+    problems = problems + unread_page_problems(i, claim, context)
+    return problems
+
+
+# A risk is a quoted document line: no placeholder, and only pages it read.
+def risk_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
+    problems = claim_shape_problems(i, claim)
+    if len(placeholders_in(claim.template)) > 0:
+        problems.append(f"claim {i} has a placeholder; risks quote the documents")
+    for citation in claim.citations:
+        if not isinstance(citation, DocumentCitationIn):
+            problems.append(f"claim {i} may cite only pages of the documents")
+            break
+    problems = problems + unread_page_problems(i, claim, context)
+    return problems
+
+
+def submitted(claims: list[ClaimIn]) -> ToolOutcome:
+    return ToolOutcome(
+        result={"accepted": True, "claims": len(claims)},
+        summary={"accepted": True, "claims": len(claims)},
+        outcome="ok",
+        progress_keys=["submitted"],
+    )
+
+
+def refused_submit(problems: list[str]) -> ToolOutcome:
+    shown = problems[:MOST_PROBLEMS_RETURNED]
+    return ToolOutcome(
+        result={"accepted": False, "problems": shown},
+        summary={"accepted": False, "problems": shown},
+        outcome="refused",
+        progress_keys=[],
+    )
+
+
+def submit_findings(
+    session: Session, context: RunContext, arguments: FindingsArguments
+) -> ToolOutcome:
+    claims = arguments.claims
+    problems = []
+    if len(claims) < 1 or len(claims) > MOST_FINDINGS:
+        problems.append(f"findings need 1 to {MOST_FINDINGS} claims")
+    for i, claim in enumerate(claims, start=1):
+        problems = problems + finding_problems(i, claim, context)
+    if len(problems) > 0:
+        return refused_submit(problems)
+    return submitted(claims)
+
+
+def submit_risks(session: Session, context: RunContext, arguments: FindingsArguments) -> ToolOutcome:
+    claims = arguments.claims
+    problems = []
+    if len(claims) > MOST_RISKS:
+        problems.append(f"risks need 0 to {MOST_RISKS} claims")
+    for i, claim in enumerate(claims, start=1):
+        problems = problems + risk_problems(i, claim, context)
+    if len(problems) > 0:
+        return refused_submit(problems)
+    return submitted(claims)
+
+
+# ---------- Running a review tool ----------
+
+REVIEW_TOOLS = {
+    "get_ratios": get_ratios,
+    "get_figures": get_figures,
+    "search_documents": search_documents,
+    "get_page": get_page,
+    "submit_findings": submit_findings,
+    "submit_risks": submit_risks,
+}
+
+
+# Runs one tool of a review agent. A tool that is not on the agent's list is refused
+# before any tool function is even looked up (the agent then ends "error").
+def run_review_tool(session: Session, context: RunContext, action: ReviewAction) -> ToolOutcome:
+    allowed = context.allowed_tools
+    if allowed is None or action.tool not in allowed:
+        raise ToolNotAllowed(f"tool {clean_tool_name(action.tool)} is not allowed")
+    model = REVIEW_ARGUMENT_MODELS[action.tool]
+    arguments = model.model_validate(action.arguments)
+    tool = REVIEW_TOOLS[action.tool]
     return tool(session, context, arguments)

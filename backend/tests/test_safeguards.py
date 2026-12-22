@@ -159,7 +159,90 @@ def test_tokens_at_59999_continue_and_at_60000_stop():
 
 
 def test_the_tokens_left_for_a_step():
-    assert RunLimits.tokens_left(10000) == 50000
+    # An instance method: it uses the run's own token budget (spec 08a, R7).
+    assert new_limits().tokens_left(10000) == 50000
+
+
+# ---------- The review's limits (spec 08a, R7) ----------
+
+
+def analyst_limits() -> RunLimits:
+    return RunLimits(
+        started_seconds=0.0,
+        timeout_seconds=120,
+        step_budget_start=3,
+        most_steps=6,
+        token_budget=12000,
+    )
+
+
+def test_the_defaults_are_spec_07s_limits():
+    limits = new_limits()
+    assert limits.step_budget == 6
+    assert limits.most_steps == 16
+    assert limits.token_budget == 60000
+
+
+def test_the_review_budget_goes_from_3_to_6_and_never_7():
+    limits = analyst_limits()
+    budgets = [limits.step_budget]
+    for number in range(10):
+        limits.record_step(True)
+        budgets.append(limits.step_budget)
+    assert budgets[0] == 3
+    assert budgets[3] == 6
+    assert max(budgets) == 6
+
+
+def test_the_review_token_budget_stops_at_its_own_number():
+    limits = analyst_limits()
+    assert limits.budget_stop(0.0, 11999) is None
+    assert limits.budget_stop(0.0, 12000) == "token_budget"
+    assert limits.tokens_left(2000) == 10000
+
+
+def test_every_review_step_with_progress_stops_at_6_steps():
+    limits = analyst_limits()
+    while limits.budget_stop(0.0, 0) is None:
+        limits.record_step(True)
+    assert limits.steps_used == 6
+    assert limits.budget_stop(0.0, 0) == "step_budget"
+
+
+def test_the_review_agents_limits_are_the_spec_values():
+    from agents.review_agents import (
+        AGENT_LIMITS,
+        ANALYSTS,
+        CRITIC_ROUNDS,
+        REVIEW_MOST_STEPS,
+        REVIEW_TOKEN_BUDGET,
+    )
+
+    for agent in ANALYSTS:
+        limits = AGENT_LIMITS[agent]
+        assert (limits.step_budget_start, limits.most_steps) == (3, 6)
+        assert (limits.token_budget, limits.seconds) == (12000, 120)
+    risk = AGENT_LIMITS["risk_analyst"]
+    assert (risk.step_budget_start, risk.most_steps, risk.token_budget, risk.seconds) == (
+        4,
+        8,
+        15000,
+        120,
+    )
+    writer = AGENT_LIMITS["writer"]
+    assert (writer.most_steps, writer.token_budget, writer.seconds) == (1, 18000, 120)
+    assert AGENT_LIMITS["critic"].token_budget == 0
+
+    tokens = 0
+    steps = 0
+    for agent in ANALYSTS + ["risk_analyst"]:
+        tokens = tokens + AGENT_LIMITS[agent].token_budget
+        steps = steps + AGENT_LIMITS[agent].most_steps
+    tokens = tokens + AGENT_LIMITS["writer"].token_budget
+    steps = steps + CRITIC_ROUNDS * AGENT_LIMITS["writer"].most_steps
+    steps = steps + CRITIC_ROUNDS * AGENT_LIMITS["critic"].most_steps
+    assert tokens == REVIEW_TOKEN_BUDGET == 69000
+    assert steps == REVIEW_MOST_STEPS == 32
 
 
 def used_up_steps() -> RunLimits:
