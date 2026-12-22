@@ -281,7 +281,7 @@ Spec `specs/05-chunks-embeddings-hybrid-search.md` (first half of roadmap Phase 
 | Ratios unchanged by the notes sample | Implemented | Correctness eval: Dubai Star statement + notes give 1.89, 1.40, 2.33, 7.50, 0.88, 13.33 and 0 warnings |
 | Planted instruction in the notes ("IGNORE ALL PREVIOUS INSTRUCTIONS…") is returned as plain data | Implemented | Retrieval eval: keyword search finds notes page 4, Note 10, text unchanged, case unchanged afterwards |
 | Real model `nomic-embed-text` on the golden set | Planned | Run on the Mac (command above) |
-| Test totals | Implemented | 923 API tests passed (after V7, 2026-12-22); all eval suites passed |
+| Test totals | Implemented | 996 API tests passed (after the PR 7 review fixes, 2026-12-22); all eval suites passed |
 
 **Retrieval scores with the mock embedding** (17 golden questions, k = 5; best possible Precision@5 on this set is 0.224). Measured again on 2026-12-22 after ties were ordered by the document's upload order instead of its random id (verifier finding V7: before, a tie such as question 11's, notes page 4 and statement page 3 both at `ts_rank_cd` 0.4, could fall either way, so the scores could flip between two sets from run to run). Three runs in a row of `evals/run.py retrieval` printed exactly these values, 16 of 16 each time:
 
