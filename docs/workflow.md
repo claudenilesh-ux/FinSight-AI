@@ -32,6 +32,19 @@ To continue later, name the spec: `/feature continue specs/01-login.md`.
 
 Nilesh's rule (2026-12-21): a spec counts as approved once the verifier passes it, and the build starts at once. He still sees the spec, and he can stop or change it at any time. Merging (Nilesh's rule, 2026-12-21): Claude owns the merge. A feature is merged once the verifier, the judge (where the path has one), all tests and evals, the GitHub checks and the GitHub review on the newest commit are clean, and then the next feature in the build order starts. Steps that need Nilesh's Mac, such as a real Ollama run, are listed for him and do not block the rest.
 
+## The faster process (from spec 07 on)
+
+Nilesh chose this on 2026-12-22, because later check rounds mostly found small things while a feature took hours. It applies to every feature after spec 06 and replaces the round counts below where they differ:
+
+1. **Spec:** one verifier check. A second check only if the first finds something serious (High, or a Medium that changes the design, the evals or a hard rule).
+2. **Build check:** one verifier round. Fix what is serious; write small findings (Low, wording, nice-to-have) into the tracker's Known gaps or a follow-up list instead of starting another round.
+3. **Judge:** still runs for AI features and size L, once. A lost point that is a real bug is fixed; the fix is checked by rerunning only what it touched.
+4. **Pull request:** one GitHub review (`/code-review`). Fix serious findings; small ones are noted for later. A second review only if a fix changed more than the lines the finding named.
+5. **Never skipped:** all API tests, web tests and evals pass, and the GitHub checks are green on the newest commit, before every merge.
+6. **Full process** (the round budgets in "Loop safeguards") only for risky parts: case isolation, untrusted document text (prompt injection), money and ratio numbers, and database migrations.
+
+The trade-off, accepted by Nilesh: a few small bugs may get through and are fixed later.
+
 ## Small features: the quick path
 
 Nilesh chose this on 2026-12-21, so small features ship faster. A small feature has size S or M in the round log: one to three tasks, no AI code, no new table. For these:
