@@ -658,3 +658,54 @@ def test_a_fake_without_the_parameter_still_works_when_it_is_not_given(clock):
     # ScriptedProvider.complete has no answer_tokens parameter.
     provider = ScriptedProvider(clock, [(1, GOOD)])
     assert run(provider).attempts == 1
+
+
+# ---------- Spec 08a: the context window (R11) ----------
+
+
+class ContextProvider(Provider):
+    """Records the answer limit and the context window it was given."""
+
+    name = "context"
+    model = "context-model"
+
+    def __init__(self):
+        self.calls = []
+
+    def complete(self, prompt, schema, timeout, attempt=1, answer_tokens=300, context_tokens=None):
+        self.calls.append({"answer_tokens": answer_tokens, "context_tokens": context_tokens})
+        return ProviderAnswer(text=GOOD, tokens_in=1, tokens_out=1, model=self.model)
+
+
+def test_context_tokens_reach_the_provider_when_given(clock):
+    provider = ContextProvider()
+    generate(
+        "explain_ratio", DATA, ExplanationOutput, "case-1", "trace-1",
+        provider=provider, answer_tokens=1500, context_tokens=8192,
+    )  # fmt: skip
+    assert provider.calls == [{"answer_tokens": 1500, "context_tokens": 8192}]
+
+
+def test_context_tokens_alone_reach_the_provider(clock):
+    provider = ContextProvider()
+    generate(
+        "explain_ratio", DATA, ExplanationOutput, "case-1", "trace-1",
+        provider=provider, context_tokens=8192,
+    )  # fmt: skip
+    assert provider.calls == [{"answer_tokens": 300, "context_tokens": 8192}]
+
+
+def test_without_context_tokens_the_provider_gets_none(clock):
+    provider = ContextProvider()
+    run(provider)
+    assert provider.calls == [{"answer_tokens": 300, "context_tokens": None}]
+
+
+def test_a_fake_without_context_tokens_still_works_when_it_is_not_given(clock):
+    # LimitProvider.complete has answer_tokens but no context_tokens parameter.
+    provider = LimitProvider()
+    generate(
+        "explain_ratio", DATA, ExplanationOutput, "case-1", "trace-1",
+        provider=provider, answer_tokens=700,
+    )  # fmt: skip
+    assert provider.limits == [700]
