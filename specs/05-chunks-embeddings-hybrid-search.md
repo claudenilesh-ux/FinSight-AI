@@ -408,4 +408,8 @@ Tasks 1, 2 and 3 run at the same time. Task 4 then, then task 5. Task 5 changes 
 
 ## Result
 
-Filled in at the end: judge's scores, review rounds, known gaps, pull request link.
+- **Pull request:** [PR 7](https://github.com/claudenilesh-ux/FinSight-AI/pull/7).
+- **Judge:** PASS. Correctness 5/5, edge cases 18/18, end to end 9/9, jobs 7/7, explanations 6/6, retrieval 16/16 with 0 leaked results. Mock scores (same on every run): hybrid P@5 0.200, R@5 0.912, MRR@5 0.781; vector 0.176 / 0.824 / 0.835; keyword 0.188 / 0.853 / 0.775. One lost point (J1, a test limit loosened from 20 s to 40 s) was put back.
+- **Rounds:** spec verifier 5 rounds (F1–F36); build verifier 3 rounds (V1–V10); judge 2; GitHub review 2 (R1 float32 range and DataError counting, R2 unmapped HTTP errors giving 500, R3 date rows read as headings; the second review found nothing).
+- **Tests:** 996 API tests, 72 web tests. CI "API tests and evals" about 9 min (limit 20).
+- **Known gaps:** R27 (real `nomic-embed-text` run) is Mac-only, so the tracker says Implemented, not Verified. uvicorn's access log records search questions in URLs. The chat provider (`OllamaProvider.complete`) still maps only timeouts and transport errors, like R2 before its fix. `test_blocked_index_jobs_never_block_uploads` missed 20 s once right after a database rebuild.
