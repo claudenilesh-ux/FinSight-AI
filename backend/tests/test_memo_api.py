@@ -1,15 +1,17 @@
 """The memo API: read, edit, approve and reject a credit memo (spec 07, R16)."""
 
+import json
 import threading
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from database.connection import engine
-from database.tables import MemoApprovalRow, MemoRow
+from database.tables import CaseRow, MemoApprovalRow, MemoRow
 from main import app
 from test_agent_job import set_run
 from test_agent_loop import NOTES_FILE, SAMPLES, TRADING_FILE, new_run
@@ -121,8 +123,18 @@ def edit_body(document_id, version: int = 1, ratio_template: str = RATIO_TEMPLAT
     return {"reviewer": "Layla", "comment": None, "version": version, "sections": sections}
 
 
-def decision(version: int = 1, comment: str | None = None) -> dict:
-    return {"reviewer": "Layla", "comment": comment, "version": version}
+def decision(version: int = 1, comment: str | None = None, rendered_hash: str | None = None) -> dict:
+    body = {"reviewer": "Layla", "comment": comment, "version": version}
+    if rendered_hash is not None:
+        body["rendered_hash"] = rendered_hash
+    return body
+
+
+# The body of an approval: the version and the rendered_hash of the memo as it reads now,
+# as the web app sends them (changed after the PR 9 review, 2026-12-22, R4).
+def approval(case_id, memo_id, comment: str | None = None) -> dict:
+    memo = get_memo(case_id, memo_id)
+    return decision(memo["version"], comment, memo["rendered_hash"])
 
 
 # ---------- Reading ----------
@@ -309,7 +321,9 @@ def test_approval_freezes_the_text(memo_case):
     approved_id = memo_case["memo_id"]
     draft_id = str(new_memo(UUID(case_id), UUID(memo_case["document_id"])))
 
-    response = client.post(f"{memo_url(case_id, approved_id)}/approve", json=decision())
+    response = client.post(
+        f"{memo_url(case_id, approved_id)}/approve", json=approval(case_id, approved_id)
+    )
     assert response.status_code == 200, response.text
     approved = response.json()
     assert approved["status"] == "approved"
@@ -342,7 +356,7 @@ def test_approval_freezes_the_text(memo_case):
     )
     assert "From the documents: claim 1 cites a page that is not in this case" in draft["problems"]
 
-    response = client.post(f"{memo_url(case_id, draft_id)}/approve", json=decision())
+    response = client.post(f"{memo_url(case_id, draft_id)}/approve", json=approval(case_id, draft_id))
     assert response.status_code == 409
     detail = response.json()["detail"]
     assert detail["message"] == CHECKS_FAILED
@@ -355,7 +369,8 @@ def test_a_final_memo_never_changes(memo_case, process_now, index_now):
     document_id = memo_case["document_id"]
     approved_id = memo_case["memo_id"]
     rejected_id = str(new_memo(UUID(case_id), UUID(document_id)))
-    assert client.post(f"{memo_url(case_id, approved_id)}/approve", json=decision()).status_code == 200
+    body = approval(case_id, approved_id)
+    assert client.post(f"{memo_url(case_id, approved_id)}/approve", json=body).status_code == 200
     response = client.post(f"{memo_url(case_id, rejected_id)}/reject", json=decision(comment="No."))
     assert response.status_code == 200
 
@@ -394,13 +409,14 @@ def test_reject_records_the_reviewer_and_comment(memo_case):
 
 def test_two_approvals_at_once_give_one_200_and_one_409(memo_case):
     url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    body = approval(memo_case["case_id"], memo_case["memo_id"])
     barrier = threading.Barrier(2)
     codes = []
 
     def approve():
         own_client = TestClient(app)
         barrier.wait()
-        codes.append(own_client.post(f"{url}/approve", json=decision()).status_code)
+        codes.append(own_client.post(f"{url}/approve", json=body).status_code)
 
     threads = [threading.Thread(target=approve), threading.Thread(target=approve)]
     for thread in threads:
@@ -410,3 +426,139 @@ def test_two_approvals_at_once_give_one_200_and_one_409(memo_case):
 
     assert sorted(codes) == [200, 409]
     assert len(approval_rows(UUID(memo_case["memo_id"]))) == 1
+
+
+# ---------- Changed after the PR 9 review (2026-12-22) ----------
+
+
+def remove_loan_months(case_id) -> None:
+    with Session(engine) as session:
+        session.execute(update(CaseRow).where(CaseRow.id == case_id).values(loan_months=None))
+        session.commit()
+
+
+# R1: a case made before the loan term existed (loan_months NULL) never shows "0 months";
+# the claim that uses the term is named as a problem instead.
+def test_a_case_without_a_term_shows_a_problem_not_zero_months(memo_case):
+    remove_loan_months(UUID(memo_case["case_id"]))
+    memo = get_memo(memo_case["case_id"], memo_case["memo_id"])
+    text = memo["sections"][0]["claims"][0]["text"]
+    assert "0 months" not in text
+    assert text.endswith("over {case:loan_months}.")
+    assert "Overview: claim 1 uses case loan_months, which has no value" in memo["problems"]
+    assert memo["can_approve"] is False
+
+
+UNSTORABLE = ["a\x00b", "a\ud800b", "a\udfffb"]
+
+
+# The test client cannot encode a lone surrogate as UTF-8, so the body is sent as JSON
+# text with every such character escaped (\ud800), as a real client would send it.
+def send_json(method, url: str, body: dict):
+    return method(url, content=json.dumps(body), headers={"content-type": "application/json"})
+
+
+# R3: text PostgreSQL cannot store answers 422, never a 500 at commit.
+@pytest.mark.parametrize("bad", UNSTORABLE)
+def test_an_edit_with_unstorable_text_is_422(memo_case, bad):
+    url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    bodies = []
+    body = edit_body(memo_case["document_id"])
+    body["sections"][0]["claims"][0]["template"] = OVERVIEW_TEMPLATE + bad
+    bodies.append(body)
+    body = edit_body(memo_case["document_id"])
+    body["reviewer"] = bad
+    bodies.append(body)
+    body = edit_body(memo_case["document_id"])
+    body["comment"] = bad
+    bodies.append(body)
+    body = edit_body(memo_case["document_id"])
+    body["sections"][1]["claims"][0]["citations"] = [{"ratio": bad}]
+    bodies.append(body)
+    for body in bodies:
+        response = send_json(client.put, url, body)
+        assert response.status_code == 422, response.text
+    assert memo_row(UUID(memo_case["memo_id"])).version == 1
+
+
+@pytest.mark.parametrize("bad", UNSTORABLE)
+@pytest.mark.parametrize("action", ["approve", "reject"])
+@pytest.mark.parametrize("field", ["reviewer", "comment"])
+def test_a_decision_with_unstorable_text_is_422(memo_case, bad, action, field):
+    url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    body = approval(memo_case["case_id"], memo_case["memo_id"], comment="Fine.")
+    body[field] = bad
+    response = send_json(client.post, f"{url}/{action}", body)
+    assert response.status_code == 422, response.text
+    assert memo_row(UUID(memo_case["memo_id"])).status == "draft"
+
+
+# R4: approval freezes only the text the reviewer saw.
+VALUES_CHANGED = {
+    "detail": "The memo's values changed since you opened it. Read it again before approving."
+}
+
+
+def test_the_memo_has_a_stable_rendered_hash(memo_case):
+    first = get_memo(memo_case["case_id"], memo_case["memo_id"])
+    second = get_memo(memo_case["case_id"], memo_case["memo_id"])
+    assert len(first["rendered_hash"]) == 64
+    assert first["rendered_hash"] == second["rendered_hash"]
+    listed = client.get(f"/cases/{memo_case['case_id']}/memos").json()
+    assert listed[0]["rendered_hash"] == first["rendered_hash"]
+
+
+# Two ways the text changes after the reviewer opened the memo: a new document is still
+# being read (a note is added to the text that would be frozen), or the loan request
+# changed (the overview's amount).
+def add_a_document_being_read(memo_case) -> None:
+    content = (SAMPLES / NOTES_FILE).read_bytes()
+    assert upload(memo_case["case_id"], content, NOTES_FILE).status_code == 202
+
+
+def change_the_requested_amount(memo_case) -> None:
+    with Session(engine) as session:
+        query = update(CaseRow).where(CaseRow.id == UUID(memo_case["case_id"]))
+        session.execute(query.values(requested_amount=Decimal("300000")))
+        session.commit()
+
+
+@pytest.mark.parametrize("change", [add_a_document_being_read, change_the_requested_amount])
+def test_approve_with_an_old_hash_is_409_and_with_the_new_one_200(memo_case, change):
+    case_id = memo_case["case_id"]
+    memo_id = memo_case["memo_id"]
+    opened = get_memo(case_id, memo_id)
+
+    change(memo_case)
+    changed = get_memo(case_id, memo_id)
+    assert changed["rendered_hash"] != opened["rendered_hash"], "setup: the text did not change"
+    assert changed["can_approve"] is True, changed["problems"]
+
+    url = memo_url(case_id, memo_id)
+    old = decision(opened["version"], None, opened["rendered_hash"])
+    response = client.post(f"{url}/approve", json=old)
+    assert (response.status_code, response.json()) == (409, VALUES_CHANGED)
+    assert memo_row(UUID(memo_id)).status == "draft"
+    assert approval_rows(UUID(memo_id)) == []
+
+    new = decision(changed["version"], None, changed["rendered_hash"])
+    response = client.post(f"{url}/approve", json=new)
+    assert response.status_code == 200, response.text
+    approved = response.json()
+    assert approved["rendered_hash"] == changed["rendered_hash"]
+    assert approved["sections"] == changed["sections"]
+    assert approved["notes"] == changed["notes"]
+
+
+def test_approve_without_a_hash_is_422(memo_case):
+    url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    response = client.post(f"{url}/approve", json=decision())
+    assert response.status_code == 422, response.text
+    assert memo_row(UUID(memo_case["memo_id"])).status == "draft"
+
+
+@pytest.mark.parametrize("bad_hash", ["", "abc", "g" * 64, "A" * 64])
+def test_approve_with_a_malformed_hash_is_422(memo_case, bad_hash):
+    url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    response = client.post(f"{url}/approve", json=decision(1, None, bad_hash))
+    assert response.status_code == 422, response.text

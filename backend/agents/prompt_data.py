@@ -73,6 +73,8 @@ class StepState:
     currency: str
     step_budget: int
     steps_used: int
+    # False when the case has no loan term: {case:loan_months} cannot be filled.
+    has_loan_months: bool = True
     # The accepted sections, in the fixed order of SECTIONS_NEEDED.
     sections_accepted: list = field(default_factory=list)
     known_ratios: list = field(default_factory=list)
@@ -119,7 +121,11 @@ def newest_pages(pages: list) -> list:
 
 def assemble(state: StepState, tools: list, history: list, last_result: dict | None) -> dict:
     return {
-        "case": {"company_name": state.company_name, "currency": state.currency},
+        "case": {
+            "company_name": state.company_name,
+            "currency": state.currency,
+            "has_loan_months": state.has_loan_months,
+        },
         "tools": tools,
         "sections_needed": list(SECTIONS_NEEDED),
         "sections_accepted": list(state.sections_accepted),

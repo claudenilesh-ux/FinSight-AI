@@ -136,7 +136,12 @@ const EDIT: MemoEdit = {
     },
   ],
 };
-const DECISION: MemoDecision = { reviewer: 'Layla', comment: 'Not enough detail.', version: 2 };
+const DECISION: MemoDecision = {
+  reviewer: 'Layla',
+  comment: 'Not enough detail.',
+  version: 2,
+  rendered_hash: 'c'.repeat(64),
+};
 
 // Each row: what the test calls, then the method, URL and body the API should get.
 const CALLS: [string, (api: CasesApi) => unknown, string, string, unknown][] = [

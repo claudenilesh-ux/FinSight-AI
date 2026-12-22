@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 import agents.loop
@@ -23,6 +23,7 @@ from database.tables import (
     AGENT_STOP_REASONS,
     AgentRunRow,
     AgentStepRow,
+    CaseRow,
     MemoRow,
     PageRow,
 )
@@ -220,7 +221,7 @@ def test_the_normal_script_completes_with_eight_steps(clock, case_a):
     # 6 at the start, one more for each of the 7 steps with progress.
     assert run["step_budget"] == 13
     assert run["model"] == "mock"
-    assert run["prompt_version"] == "agent_step v1"
+    assert run["prompt_version"] == "agent_step v2"
     assert run["started_at"] is not None
 
 
@@ -635,10 +636,10 @@ def test_one_line_per_step_and_one_per_run_without_text(clock, case_a, caplog):
     assert len(run_lines) == 1
     assert "status=completed stop_reason=completed steps=8 step_budget=13" in run_lines[0]
     assert f"run_id={run_id}" in run_lines[0]
-    assert "model=mock prompt=agent_step v1" in run_lines[0]
+    assert "model=mock prompt=agent_step v2" in run_lines[0]
     assert len(model_lines) == 8
     for line in model_lines:
-        assert "prompt=agent_step v1" in line
+        assert "prompt=agent_step v2" in line
     assert "step=1 tool=get_ratios outcome=ok progress=True" in step_lines[0]
 
 
@@ -658,3 +659,38 @@ def test_a_run_that_is_not_queued_is_left_alone(clock, case_a):
             select(func.count()).select_from(AgentStepRow).where(AgentStepRow.run_id == run_id)
         )
     assert steps == 0
+
+
+# ---------- Changed after the PR 9 review (2026-12-22) ----------
+
+
+# R1: a case without a loan term. The mock leaves out "over {case:loan_months}", the run
+# completes, and no claim of the memo names the term.
+def test_a_case_without_a_term_completes_without_it(clock, case_a):
+    with Session(engine) as session:
+        session.execute(
+            update(CaseRow).where(CaseRow.id == case_a["case_id"]).values(loan_months=None)
+        )
+        session.commit()
+    run_id, reason = start(case_a["case_id"], MockProvider("normal"))
+    run = load(run_id)
+    assert_stopped(run, "completed")
+    overview = run["memos"][0][0]["claims"]
+    assert overview[0]["template"] == (
+        "{case:company_name} asks for a loan of {case:requested_amount}."
+    )
+    assert "loan_months" not in json.dumps(run["memos"])
+
+
+# R3: a draft whose template holds a NUL is an argument problem: the gateway retries and
+# the run ends model_output_unusable, never "error" (the step could not be saved before).
+@pytest.mark.parametrize("bad", ["\x00", "\ud800"])
+def test_a_draft_with_unstorable_text_is_retried_not_an_error(clock, case_a, bad):
+    claims = [{"template": "Debt service coverage" + bad, "citations": []}]
+    provider = ScriptProvider([action("draft_memo_section", {"section": "overview", "claims": claims})])
+    run_id, reason = start(case_a["case_id"], provider)
+    run = load(run_id)
+    assert reason == "model_output_unusable"
+    assert_stopped(run, "model_output_unusable")
+    assert run["steps"][0]["outcome"] == "model_error"
+    assert run["steps"][0]["attempts"] == 3

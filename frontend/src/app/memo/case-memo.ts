@@ -37,6 +37,9 @@ export const MOST_COMMENT_CHARACTERS = 1000;
 // How often a running run is asked for again.
 export const POLL_EVERY_MS = 2000;
 export const GENERAL_ERROR = 'Something went wrong. Please try again.';
+// The API's 409 when the memo's text changed after it was read (approve only).
+export const VALUES_CHANGED =
+  "The memo's values changed since you opened it. Read it again before approving.";
 
 // The placeholders a person may use in a claim, shown as help while editing.
 export const PLACEHOLDER_HELP =
@@ -695,15 +698,17 @@ export class CaseMemo {
     }
     this.error.set(null);
     this.saving.set(true);
+    // The hash of the text on screen: the API refuses (409) if the text changed since.
     const decision = {
       reviewer: this.reviewer().trim(),
       comment: this.commentToSend(),
       version: memo.version,
+      rendered_hash: memo.rendered_hash,
     };
     this.send(
       this.api.approveMemo(this.case().id, memo.id, decision),
       (approved) => this.finishAction(approved),
-      (error) => this.failAction(error),
+      (error) => this.failApproval(memo.id, error),
     );
   }
 
@@ -736,5 +741,15 @@ export class CaseMemo {
   private failAction(error: unknown) {
     this.saving.set(false);
     this.error.set(panelError(error));
+  }
+
+  // A refused approval. When the memo's values changed since it was read, the memo is
+  // read again so the person sees the new text; the message stays on screen.
+  private failApproval(memoId: string, error: unknown) {
+    this.failAction(error);
+    const shown = this.error();
+    if (shown !== null && shown.message === VALUES_CHANGED) {
+      this.loadMemo(memoId);
+    }
   }
 }

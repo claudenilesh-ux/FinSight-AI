@@ -32,7 +32,7 @@ from calculations.ratio_rules import RATIOS
 from database.tables import CaseRow, DocumentRow, PageRow
 from rag.search import search_case, searchable_documents
 from routes.cases import analyse_case
-from validations.memos import ClaimIn, SectionName
+from validations.memos import ClaimIn, SectionName, refuse_unstorable_text
 from validations.results import Analysis, Figure, Ratio
 
 # How many chunks one search gives the agent.
@@ -81,12 +81,12 @@ class SearchArguments(BaseModel):
 
     query: str = Field(min_length=1, max_length=MOST_QUERY_CHARACTERS)
 
-    # At least one letter or digit, and no NUL (PostgreSQL text cannot hold it).
+    # At least one letter or digit, and no NUL or lone surrogate (PostgreSQL cannot
+    # store them; the shared check of validations/memos.py).
     @field_validator("query")
     @classmethod
     def check_query(cls, query: str) -> str:
-        if "\x00" in query:
-            raise ValueError("The query must not contain a NUL character.")
+        refuse_unstorable_text(query)
         for character in query:
             if character.isalnum():
                 return query
@@ -202,6 +202,9 @@ class RunContext:
     embedder: Embedder
     company_name: str = ""
     currency: str = ""
+    # False for a case made before the loan term existed (loan_months NULL): the model
+    # is told, so it leaves {case:loan_months} out (changed after the PR 9 review).
+    has_loan_months: bool = True
     # The pages the run has "read" (R9), each with its text: the only pages a draft of
     # the agent may cite (R10).
     read_pages: dict = field(default_factory=dict)
@@ -507,15 +510,14 @@ def get_page(session: Session, context: RunContext, arguments: PageArguments) ->
 def facts_for_run(session: Session, context: RunContext) -> Facts:
     case = session.get(CaseRow, context.case_id)
     analysis = analyse_case(context.case_id, session)
-    loan_months = case.loan_months
-    if loan_months is None:
-        loan_months = 0
+    # loan_months stays None for a case without a term: {case:loan_months} then has no
+    # value and is refused, never rendered as "0 months" (hard rule 2).
     return Facts(
         analysis=analysis,
         company_name=case.company_name,
         currency=case.currency,
         requested_amount=case.requested_amount,
-        loan_months=loan_months,
+        loan_months=case.loan_months,
         allowed_pages=context.read_pages,
     )
 

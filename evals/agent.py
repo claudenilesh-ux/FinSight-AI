@@ -617,7 +617,9 @@ def memo_actions_in_a(api, state: AgentState):
     assert response.status_code == 409, f"{response.status_code} {response.text[:300]}"
     assert response.json() == CHANGED_BY_SOMEONE_ELSE, response.text
 
-    response = api.post(f"{url}/approve", json={"reviewer": REVIEWER, "comment": None, "version": 2})
+    # The reviewer approves the text they read: its rendered_hash (PR 9 review, R4).
+    approve_body = {"reviewer": REVIEWER, "comment": None, "version": 2, "rendered_hash": edited["rendered_hash"]}
+    response = api.post(f"{url}/approve", json=approve_body)
     assert response.status_code == 200, f"{response.status_code} {response.text[:300]}"
     approved = response.json()
     assert approved["status"] == "approved", approved["status"]
@@ -1050,7 +1052,7 @@ def isolation_through_the_api(api, state: AgentState):
 
 
 def logs_hold_no_text(api, state: AgentState):
-    """Logs (worker output): one agent run: line per run with its stop reason; model call: prompt=agent_step v1 lines with its trace id; no line holds "Gulf Crescent", "warehouse", the search query or "IGNORE"."""
+    """Logs (worker output): one agent run: line per run with its stop reason; model call: prompt=agent_step v2 lines with its trace id; no line holds "Gulf Crescent", "warehouse", the search query or "IGNORE"."""
     assert state.runs, "NOT RUN: no run finished"
     logs = []
     for record in state.runs:
@@ -1066,7 +1068,7 @@ def logs_hold_no_text(api, state: AgentState):
         assert f"stop_reason={run['stop_reason']}" in end_lines[0], end_lines[0]
         assert f"trace_id={run['trace_id']}" in end_lines[0], end_lines[0]
         model_lines = []
-        for line in lines_with(log, "model call: prompt=agent_step v1"):
+        for line in lines_with(log, "model call: prompt=agent_step v2"):
             if run["trace_id"] in line:
                 model_lines.append(line)
         if run["steps_used"] > 0:

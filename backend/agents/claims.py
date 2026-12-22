@@ -83,6 +83,14 @@ MOST_WORDS_BETWEEN_LABEL_AND_PLACEHOLDER = 3
 # never say "within the limit" while the engine says "needs review".
 RESULT_PHRASES = ["within the limit", "within limit", "needs review"]
 
+# The words a claim may write around its placeholders without a cited page that says them
+# (changed after the PR 9 review, 2026-12-22). Besides these, a claim may use the words
+# of every ratio and figure label ("debt", "service", "coverage", "net", "profit", ...),
+# and short or common words ("is", "the", "of", "with", "so") are never counted
+# (ai/words.py, content_words). The list is kept short on purpose: these are the words
+# the mock's sentences and the prompt's example use. Any other word must be on a cited page.
+MEMO_WORDS = ["asks", "loan", "over", "sample", "limit", "result"]
+
 SOURCES = ["agent", "person"]
 
 DIGIT_PROBLEM = (
@@ -101,7 +109,9 @@ class Facts:
     company_name: str
     currency: str
     requested_amount: Decimal
-    loan_months: int
+    # None for a case made before the loan term existed: {case:loan_months} then has no
+    # value (changed after the PR 9 review, 2026-12-22).
+    loan_months: int | None
     allowed_pages: dict[tuple[UUID, int], str]
 
 
@@ -314,6 +324,8 @@ def fill_placeholder(kind: str, name: str, facts: Facts) -> str | None:
         if name == "requested_amount":
             return money(facts.currency, facts.requested_amount)
         if name == "loan_months":
+            if facts.loan_months is None:
+                return None
             return f"{facts.loan_months} months"
     return None
 
@@ -444,11 +456,14 @@ def unknown_placeholder_problems(i: int, template: str) -> list[str]:
     return problems
 
 
-# A {ratio:x} without a value, a {limit:x} without a limit, a {figure:x} not found.
-def missing_value_problems(i: int, template: str, analysis: Analysis) -> list[str]:
+# A {ratio:x} without a value, a {limit:x} without a limit, a {figure:x} not found, and
+# {case:loan_months} of a case without a term.
+def missing_value_problems(i: int, template: str, facts: Facts) -> list[str]:
+    analysis = facts.analysis
     no_value = []
     no_limit = []
     not_found = []
+    no_case_value = []
     for kind, name in placeholders_in(template):
         if not is_known_placeholder(kind, name):
             continue
@@ -465,7 +480,10 @@ def missing_value_problems(i: int, template: str, analysis: Analysis) -> list[st
         if kind == "figure":
             if found_figure(analysis, name) is None:
                 not_found.append(f"claim {i} uses figure {name}, which was not found")
-    return no_value + no_limit + not_found
+        if kind == "case":
+            if fill_placeholder(kind, name, facts) is None:
+                no_case_value.append(f"claim {i} uses case {name}, which has no value")
+    return no_value + no_limit + not_found + no_case_value
 
 
 # Every label a number may carry: (kind, name, words) for each ratio and figure.
@@ -619,33 +637,81 @@ def page_citation_problems(i: int, claim: ClaimIn, facts: Facts, source: str) ->
     return []
 
 
-# Agent only: a claim that rests only on document pages, with no placeholder, must have
-# at least half of its content words in the cited pages' texts.
-def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
-    if source != "agent":
-        return []
-    if len(claim.citations) == 0:
-        return []
-    if len(placeholders_in(claim.template)) > 0:
-        return []
+# ---------- Support (agent only) ----------
+#
+# Two rules, by the kind of claim:
+#   - a claim with no placeholder that cites only document pages (a line from a page):
+#     at least half of its content words are in the cited pages (spec 06's rule);
+#   - any other claim (changed after the PR 9 review, 2026-12-22): with its placeholders
+#     taken out, EVERY content word is a label word, one of MEMO_WORDS, or a word of a
+#     cited page. So "{case:company_name} has defaulted on its bank facilities" citing
+#     the loan request is refused: no source says "defaulted".
+
+
+def only_document_citations(claim: ClaimIn) -> bool:
     for citation in claim.citations:
         if not isinstance(citation, DocumentCitationIn):
-            return []
+            return False
+    return True
 
+
+# The content words of the claim's cited pages (only pages the claim may cite).
+def cited_page_words(claim: ClaimIn, facts: Facts) -> list[str]:
     page_texts = []
     for page in cited_pages(claim):
         if page in facts.allowed_pages:
             page_texts.append(facts.allowed_pages[page])
-    page_words = content_words("\n".join(page_texts))
+    return content_words("\n".join(page_texts))
+
+
+# Every word of a ratio or figure label, and MEMO_WORDS.
+def words_without_a_page() -> list[str]:
+    words = list(MEMO_WORDS)
+    for kind, name, label in all_labels():
+        for word in label:
+            if word not in words:
+                words.append(word)
+    return words
+
+
+# Spec 06's rule for a line from a page: at least half of its words are on the pages.
+def line_is_supported(claim: ClaimIn, facts: Facts) -> bool:
+    page_words = cited_page_words(claim, facts)
     claim_words = content_words(claim.template)
     found = 0
     for word in claim_words:
         if has_same_word(word, page_words):
             found = found + 1
     total = len(claim_words)
-    if total > 0 and found / total >= MIN_SUPPORT_SHARE:
+    return total > 0 and found / total >= MIN_SUPPORT_SHARE
+
+
+# The rule for a claim with placeholders: every word outside them has a source.
+def every_word_is_supported(claim: ClaimIn, facts: Facts) -> bool:
+    page_words = cited_page_words(claim, facts)
+    allowed = words_without_a_page()
+    for word in content_words(without_placeholders(claim.template)):
+        if has_same_word(word, allowed):
+            continue
+        if has_same_word(word, page_words):
+            continue
+        return False
+    return True
+
+
+def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
+    if source != "agent":
         return []
-    return [f"claim {i} is not supported by its cited pages"]
+    if len(claim.citations) == 0:
+        return []
+    has_placeholder = len(placeholders_in(claim.template)) > 0
+    if not has_placeholder and only_document_citations(claim):
+        if line_is_supported(claim, facts):
+            return []
+        return [f"claim {i} is not supported by its cited pages"]
+    if every_word_is_supported(claim, facts):
+        return []
+    return [f"claim {i} says something its sources do not support"]
 
 
 # On the rendered text: no credit decision (one problem, naming the first word) and no
@@ -668,7 +734,7 @@ def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[st
     problems = problems + digit_problems(i, template)
     problems = problems + broken_placeholder_problems(i, template)
     problems = problems + unknown_placeholder_problems(i, template)
-    problems = problems + missing_value_problems(i, template, facts.analysis)
+    problems = problems + missing_value_problems(i, template, facts)
     problems = problems + label_problems(i, template)
     problems = problems + limit_without_value_problems(i, template)
     problems = problems + result_words_problems(i, template)

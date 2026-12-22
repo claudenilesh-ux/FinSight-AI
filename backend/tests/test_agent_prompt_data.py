@@ -61,9 +61,20 @@ def small_state(**changes) -> StepState:
     return state
 
 
+# Changed after the PR 9 review (2026-12-22, R1): the model is told whether the case has
+# a loan term, so it does not use {case:loan_months} when Python cannot fill it.
+def test_the_data_says_when_the_case_has_no_term():
+    data = build_step_data(small_state(has_loan_months=False))
+    assert data["case"]["has_loan_months"] is False
+
+
 def test_the_exact_data_for_a_hand_built_state():
     assert build_step_data(small_state()) == {
-        "case": {"company_name": "Dubai Star Trading LLC", "currency": "AED"},
+        "case": {
+            "company_name": "Dubai Star Trading LLC",
+            "currency": "AED",
+            "has_loan_months": True,
+        },
         "tools": TOOL_CATALOGUE,
         "sections_needed": ["overview", "ratios", "document_findings"],
         "sections_accepted": ["overview"],

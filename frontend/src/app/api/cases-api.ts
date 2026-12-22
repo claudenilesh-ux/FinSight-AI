@@ -315,10 +315,13 @@ export interface MemoEdit {
 }
 
 // What we send to approve or reject a memo. Reject needs a comment.
+// Approve needs rendered_hash: the Memo.rendered_hash of the text the person read, so
+// the API never freezes a text that changed since (PR 9 review, 2026-12-22).
 export interface MemoDecision {
   reviewer: string;
   comment: string | null;
   version: number;
+  rendered_hash?: string;
 }
 
 // One citation of a memo, numbered from 1 for the whole memo.
@@ -368,6 +371,8 @@ export interface Memo {
   /** What the checks found in the current text. A memo with problems cannot be approved. */
   problems: string[];
   can_approve: boolean;
+  /** A fingerprint (sha256) of the text as shown. Sent back to approve this exact text. */
+  rendered_hash: string;
   decided_by: string | null;
   decision_comment: string | null;
   decided_at: string | null;

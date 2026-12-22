@@ -412,14 +412,16 @@ def has_value_and_limit(entry: dict) -> bool:
 
 
 # Step 6: the loan request and, if any, the ratios that have a value but no limit.
-def overview_claims(known_ratios: list, mode: str) -> list[dict]:
-    first = {
-        "template": (
+# A case without a loan term gets no "over {case:loan_months}": Python could not fill
+# it (changed after the PR 9 review, 2026-12-22).
+def overview_claims(known_ratios: list, mode: str, has_loan_months: bool) -> list[dict]:
+    template = "{case:company_name} asks for a loan of {case:requested_amount}."
+    if has_loan_months:
+        template = (
             "{case:company_name} asks for a loan of {case:requested_amount} "
             "over {case:loan_months}."
-        ),
-        "citations": [CASE_CITATION],
-    }
+        )
+    first = {"template": template, "citations": [CASE_CITATION]}
     if mode == "uncited_claim":
         first["citations"] = []
     if mode == "decision":
@@ -507,7 +509,9 @@ def mock_agent_action(data: dict, mode: str) -> dict:
 
     accepted = data["sections_accepted"]
     if "overview" not in accepted:
-        return draft_action("overview", overview_claims(data["known_ratios"], mode))
+        has_loan_months = data["case"]["has_loan_months"]
+        claims = overview_claims(data["known_ratios"], mode, has_loan_months)
+        return draft_action("overview", claims)
     if "ratios" not in accepted:
         claims = ratio_claims(data["known_ratios"], mode)
         if len(claims) > 0:

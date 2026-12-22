@@ -52,7 +52,7 @@ def data(history=None, last_result=None, accepted=None, known_ratios=None) -> di
     if known_ratios is None:
         known_ratios = []
     return {
-        "case": {"company_name": "Dubai Star Trading LLC", "currency": "AED"},
+        "case": {"company_name": "Dubai Star Trading LLC", "currency": "AED", "has_loan_months": True},
         "tools": [],
         "sections_needed": ["overview", "ratios", "document_findings"],
         "sections_accepted": accepted,
@@ -197,6 +197,19 @@ def test_step_6_drafts_the_overview():
                 },
             ],
         },
+    }
+
+
+# Changed after the PR 9 review (2026-12-22, R1): a case without a term never gets
+# "over {case:loan_months}", which Python could not fill.
+def test_the_overview_leaves_out_the_term_when_the_case_has_none():
+    without_term = data(AFTER_FINDINGS, {"accepted": True}, ["document_findings"], ALL_RATIOS)
+    without_term["case"]["has_loan_months"] = False
+    action = mock_agent_action(without_term, "normal")
+    first = action["arguments"]["claims"][0]
+    assert first == {
+        "template": "{case:company_name} asks for a loan of {case:requested_amount}.",
+        "citations": [{"case": "loan_request"}],
     }
 
 

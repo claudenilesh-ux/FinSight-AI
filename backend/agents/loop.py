@@ -188,12 +188,14 @@ def start_run(info: RunInfo, embedder: Embedder, timeout_seconds: float) -> Run:
             raise LookupError("The case of the run does not exist.")
         company_name = case.company_name
         currency = case.currency
+        has_loan_months = case.loan_months is not None
     context = RunContext(
         case_id=info.case_id,
         trace_id=info.trace_id,
         embedder=embedder,
         company_name=company_name,
         currency=currency,
+        has_loan_months=has_loan_months,
     )
     limits = RunLimits(started_seconds=now(), timeout_seconds=timeout_seconds)
     limits.step_budget = info.step_budget
@@ -215,6 +217,7 @@ def step_state(run: Run) -> StepState:
     return StepState(
         company_name=run.context.company_name,
         currency=run.context.currency,
+        has_loan_months=run.context.has_loan_months,
         step_budget=run.limits.step_budget,
         steps_used=run.limits.steps_used,
         sections_accepted=accepted_in_order(run),

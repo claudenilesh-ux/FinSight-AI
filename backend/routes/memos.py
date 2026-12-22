@@ -9,6 +9,8 @@
 # Approving the memo makes its text final. It is NOT a credit decision: FinSight never
 # approves or rejects credit (hard rule 6).
 
+import hashlib
+import json
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
@@ -40,6 +42,10 @@ EACH_SECTION_ONCE = (
     "The memo needs the sections overview, ratios and document_findings, each exactly once."
 )
 COMMENT_NEEDED = "A comment is needed to reject a memo."
+# Approval freezes only the text the reviewer read (changed after the PR 9 review,
+# 2026-12-22): the request names that text by its rendered_hash.
+HASH_NEEDED = "The memo's rendered_hash is needed to approve it."
+VALUES_CHANGED = "The memo's values changed since you opened it. Read it again before approving."
 
 
 # ---------- What the checks and the rendering know ----------
@@ -81,15 +87,14 @@ def pages_a_person_may_cite(session: DbSession, case: CaseRow, analysis: Analysi
 # The facts of a person's check: the current analysis and every page of the case.
 def facts_for_person(session: DbSession, case: CaseRow) -> Facts:
     analysis = analyse_case(case.id, session)
-    loan_months = case.loan_months
-    if loan_months is None:
-        loan_months = 0
+    # loan_months stays None for a case without a term: {case:loan_months} then has no
+    # value and is a problem, never "0 months" (hard rule 2).
     return Facts(
         analysis=analysis,
         company_name=case.company_name,
         currency=case.currency,
         requested_amount=case.requested_amount,
-        loan_months=loan_months,
+        loan_months=case.loan_months,
         allowed_pages=pages_a_person_may_cite(session, case, analysis),
     )
 
@@ -152,23 +157,47 @@ def decision_row(memo: MemoRow) -> MemoApprovalRow | None:
     return found
 
 
+# The memo's text as it is frozen at approval: the rendered sections, the citations and
+# the notes, as plain JSON values.
+def rendered_text(sections: list[SectionOut], citations: list[CitationOut], notes: list[str]) -> dict:
+    frozen_sections = []
+    for section in sections:
+        frozen_sections.append(section.model_dump(mode="json"))
+    frozen_citations = []
+    for citation in citations:
+        frozen_citations.append(citation.model_dump(mode="json"))
+    return {"sections": frozen_sections, "citations": frozen_citations, "notes": list(notes)}
+
+
+# A fingerprint of that text: sha256 of its JSON with sorted keys, so the same text
+# always gives the same hash. If a value, a file name or a note changes, the hash changes.
+def hash_of(text: dict) -> str:
+    stable_json = json.dumps(text, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(stable_json.encode("utf-8")).hexdigest()
+
+
+# The text of a draft or rejected memo as it reads now, with the current analysis.
+def current_text(memo: MemoRow, facts: Facts) -> dict:
+    sections, citations = render_memo(memo.sections, facts)
+    return rendered_text(sections, citations, notes_for(facts.analysis))
+
+
 # A draft or rejected memo is rendered with the current analysis; an approved one gives
 # back the text frozen at approval.
 def memo_out(memo: MemoRow, facts: Facts, with_history: bool) -> Memo:
     if memo.status == "approved":
-        frozen = memo.approved_sections
-        sections = []
-        for item in frozen["sections"]:
-            sections.append(SectionOut.model_validate(item))
-        citations = []
-        for item in frozen["citations"]:
-            citations.append(CitationOut.model_validate(item))
-        notes = list(frozen["notes"])
+        text = memo.approved_sections
         problems = []
     else:
-        sections, citations = render_memo(memo.sections, facts)
-        notes = notes_for(facts.analysis)
+        text = current_text(memo, facts)
         problems = person_problems(memo.sections, facts)
+    sections = []
+    for item in text["sections"]:
+        sections.append(SectionOut.model_validate(item))
+    citations = []
+    for item in text["citations"]:
+        citations.append(CitationOut.model_validate(item))
+    notes = list(text["notes"])
 
     decided_by = None
     decision_comment = None
@@ -192,6 +221,7 @@ def memo_out(memo: MemoRow, facts: Facts, with_history: bool) -> Memo:
         notes=notes,
         problems=problems,
         can_approve=memo.status == "draft" and len(problems) == 0,
+        rendered_hash=hash_of(text),
         decided_by=decided_by,
         decision_comment=decision_comment,
         decided_at=memo.decided_at,
@@ -319,25 +349,23 @@ def approve_memo(case_id: UUID, memo_id: UUID, decision: MemoDecision, session: 
     memo = find_memo(session, case_id, memo_id, lock=True)
     check_can_change(memo, decision.version)
 
-    # The checks run again on the current analysis: a memo with problems stays a draft.
+    # The text as it reads now must be the text the reviewer read: same hash. A draft is
+    # rendered with the current analysis, so a new or deleted document can change it.
+    # (Checked after the 404 and the 409s above, so those answers stay the same.)
+    if decision.rendered_hash is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=HASH_NEEDED)
     facts = facts_for_person(session, case)
+    text = current_text(memo, facts)
+    if hash_of(text) != decision.rendered_hash:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=VALUES_CHANGED)
+
+    # The checks run again on the current analysis: a memo with problems stays a draft.
     problems = person_problems(memo.sections, facts)
     if len(problems) > 0:
         raise checks_failed(status.HTTP_409_CONFLICT, problems)
 
-    # Freeze the text as it reads now, so a later change of the documents never changes it.
-    sections, citations = render_memo(memo.sections, facts)
-    frozen_sections = []
-    for section in sections:
-        frozen_sections.append(section.model_dump(mode="json"))
-    frozen_citations = []
-    for citation in citations:
-        frozen_citations.append(citation.model_dump(mode="json"))
-    memo.approved_sections = {
-        "sections": frozen_sections,
-        "citations": frozen_citations,
-        "notes": notes_for(facts.analysis),
-    }
+    # Freeze exactly that text, so a later change of the documents never changes it.
+    memo.approved_sections = text
     memo.status = "approved"
     memo.decided_at = func.now()
     add_action(session, memo, "approved", decision.reviewer, decision.comment)

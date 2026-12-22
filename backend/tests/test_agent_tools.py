@@ -224,6 +224,7 @@ def context_for(case_id, embedder=None) -> RunContext:
             embedder=embedder,
             company_name=case.company_name,
             currency=case.currency,
+            has_loan_months=case.loan_months is not None,
         )
 
 
@@ -583,3 +584,68 @@ def test_amounts_are_text_with_two_decimals(clock, case_a):  # noqa: F811
     for figure in outcome.result["figures"]:
         number = figure["amount"].split(" ")[1].replace(",", "")
         assert Decimal(number).as_tuple().exponent == -2
+
+
+# ---------- Text PostgreSQL cannot store (changed after the PR 9 review, 2026-12-22, R3) ----------
+#
+# A NUL or a lone surrogate in a draft's template used to pass the argument check and
+# then fail when the step was saved (JSONB), so the run ended "error". Now the argument
+# check refuses it, and the gateway asks the model again.
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b", "a\udfffb"])
+def test_a_draft_template_with_unstorable_text_is_an_argument_problem(bad):
+    arguments = {"section": "overview", "claims": [{"template": bad, "citations": []}]}
+    assert problems_for("draft_memo_section", arguments) == [
+        "arguments for draft_memo_section: claims.0.template value_error"
+    ]
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b"])
+def test_a_ratio_citation_with_unstorable_text_is_an_argument_problem(bad):
+    arguments = {
+        "section": "overview",
+        "claims": [{"template": "x", "citations": [{"ratio": bad}]}],
+    }
+    problems = problems_for("draft_memo_section", arguments)
+    assert len(problems) > 0
+    for problem in problems:
+        assert "\x00" not in problem and "\ud800" not in problem
+
+
+# Pydantic's own whitespace strip refuses it first (string_unicode); either way it is an
+# argument problem, never a failed save.
+def test_a_query_with_a_lone_surrogate_is_refused():
+    assert problems_for("search_documents", {"query": "bank \ud800"}) == [
+        "arguments for search_documents: query string_unicode"
+    ]
+
+
+def test_a_real_emoji_is_still_accepted():
+    arguments = {"section": "overview", "claims": [{"template": "ok \U0001f600", "citations": []}]}
+    assert problems_for("draft_memo_section", arguments) == []
+
+
+# ---------- A case without a loan term (changed after the PR 9 review, 2026-12-22, R1) ----------
+
+
+def remove_loan_months(case_id) -> None:
+    with Session(engine) as session:
+        session.execute(update(CaseRow).where(CaseRow.id == case_id).values(loan_months=None))
+        session.commit()
+
+
+def test_a_draft_with_the_term_of_a_case_without_one_is_refused(clock, case_a):  # noqa: F811
+    remove_loan_months(case_a["case_id"])
+    context = context_for(case_a["case_id"])
+    claims = [
+        {
+            "template": "{case:company_name} asks for a loan of {case:requested_amount} "
+            "over {case:loan_months}.",
+            "citations": [{"case": "loan_request"}],
+        }
+    ]
+    outcome = run(draft_memo_section, context, DraftArguments(section="overview", claims=claims))
+    assert outcome.outcome == "refused"
+    assert outcome.result["problems"] == ["claim 1 uses case loan_months, which has no value"]
+

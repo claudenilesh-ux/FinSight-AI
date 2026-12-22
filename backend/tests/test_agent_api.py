@@ -259,7 +259,7 @@ def test_a_completed_run_shows_its_steps_and_memo(case_a, clock):  # noqa: F811
     assert detail["steps_used"] == 8
     assert detail["memo_id"] is not None
     assert detail["model"] is not None
-    assert detail["prompt_version"] == "agent_step v1"
+    assert detail["prompt_version"] == "agent_step v2"
     tools = []
     for step in detail["steps"]:
         tools.append(step["tool"])

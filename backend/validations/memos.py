@@ -5,14 +5,43 @@
 # Python fills the numbers in (agents/claims.py); these models only check the shape.
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 SectionName = Literal["overview", "ratios", "document_findings"]
 MemoStatus = Literal["draft", "approved", "rejected"]
 MemoActionName = Literal["edited", "approved", "rejected"]
+
+# A sha256 in lower-case hex: the fingerprint of the memo's text (see Memo.rendered_hash).
+RENDERED_HASH_PATTERN = r"^[0-9a-f]{64}$"
+
+
+# ---------------------------------------------------------------------------
+# Text that PostgreSQL can store (changed after the PR 9 review, 2026-12-22).
+# A NUL character (U+0000) or a lone surrogate (U+D800 to U+DFFF, half of a pair that
+# is missing its other half) cannot be saved in a text or JSONB column: the save fails
+# with a 500. So every text a person or the model sends is checked here first, and
+# refused with a plain 422 (or, for the agent, an argument problem the model can fix).
+# ---------------------------------------------------------------------------
+
+
+def is_lone_surrogate(character: str) -> bool:
+    return "\ud800" <= character <= "\udfff"
+
+
+def refuse_unstorable_text(text: str) -> str:
+    for character in text:
+        if character == "\x00":
+            raise ValueError("The text must not contain a NUL character.")
+        if is_lone_surrogate(character):
+            raise ValueError("The text must not contain a lone surrogate character.")
+    return text
+
+
+# A str field that refuses NUL and lone surrogates. Use it for every text that is saved.
+StorableText = Annotated[str, AfterValidator(refuse_unstorable_text)]
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +63,7 @@ class DocumentCitationIn(BaseModel):
 class RatioCitationIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    ratio: str
+    ratio: StorableText
 
 
 # The case's own loan request (company name, amount, months).
@@ -52,7 +81,7 @@ CitationIn = DocumentCitationIn | RatioCitationIn | CaseCitationIn
 class ClaimIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    template: str
+    template: StorableText
     citations: list[CitationIn]
 
 
@@ -68,20 +97,24 @@ class SectionIn(BaseModel):
 class MemoEdit(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    reviewer: str = Field(min_length=1, max_length=100)
-    comment: str | None = Field(default=None, max_length=1000)
+    reviewer: StorableText = Field(min_length=1, max_length=100)
+    comment: StorableText | None = Field(default=None, max_length=1000)
     version: int = Field(ge=1)
     sections: list[SectionIn]
 
 
 # The body of .../approve and .../reject.
 # The comment is optional here; the reject route requires it (1 to 1,000 characters).
+# rendered_hash is the Memo.rendered_hash the person last read. The approve route
+# requires it and answers 409 when the text changed since (changed after the PR 9
+# review, 2026-12-22); it is checked there, after the 404 and the other 409s.
 class MemoDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    reviewer: str = Field(min_length=1, max_length=100)
-    comment: str | None = Field(default=None, max_length=1000)
+    reviewer: StorableText = Field(min_length=1, max_length=100)
+    comment: StorableText | None = Field(default=None, max_length=1000)
     version: int = Field(ge=1)
+    rendered_hash: str | None = Field(default=None, pattern=RENDERED_HASH_PATTERN)
 
 
 # ---------------------------------------------------------------------------
@@ -139,6 +172,9 @@ class Memo(BaseModel):
     # The person-check's problems on the current content; empty for an approved memo.
     problems: list[str]
     can_approve: bool
+    # sha256 of the rendered sections, citations and notes (sorted-key JSON). Send it
+    # back to approve: it proves the reviewer read the text that is frozen.
+    rendered_hash: str
     # From the latest "approved" or "rejected" history row; empty while a draft.
     decided_by: str | None
     decision_comment: str | None

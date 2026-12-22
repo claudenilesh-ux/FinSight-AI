@@ -12,6 +12,7 @@ import pytest
 from agents.claims import (
     CASE_FIELDS,
     FIGURE_PLACEHOLDERS,
+    MEMO_WORDS,
     MOST_CLAIMS_PER_SECTION,
     MOST_TEMPLATE_CHARACTERS,
     RESULT_PHRASES,
@@ -22,6 +23,7 @@ from agents.claims import (
     render_claim,
     render_memo,
 )
+from ai.prompts import load_prompt
 from calculations.ratio_rules import RATIOS
 from test_words import DECISION_EXAMPLES
 from validations.memos import ClaimIn, SectionIn
@@ -149,7 +151,7 @@ def make_facts(values: dict | None = None) -> Facts:
         loan_months=36,
         allowed_pages={
             (TRADING, 1): "Balance sheet",
-            (TRADING, 2): "Profit and loss",
+            (TRADING, 2): "Profit and loss for the whole year",
             (NOTES, 3): NOTES_PAGE,
             (LETTER, 1): LETTER_PAGE,
         },
@@ -177,6 +179,10 @@ def claim(template: str, *citations: dict) -> ClaimIn:
 def problems_of(template: str, *citations: dict, source: str = "agent") -> list[str]:
     return check_section("overview", [claim(template, *citations)], FACTS, source)
 
+
+# The support problem of a claim with placeholders (R2, changed after the PR 9 review,
+# 2026-12-22). Tests of other rules either avoid it with supported words or list it.
+UNSUPPORTED_1 = "claim 1 says something its sources do not support"
 
 GOOD_RATIO = ("Debt service coverage is {ratio:debt_service_coverage}.", ratio_cite("debt_service_coverage"))
 
@@ -311,9 +317,11 @@ def test_an_empty_template(template):
     assert "claim 1 is empty" in problems_of(template, CASE_CITE)
 
 
+# "a" is too short to be a content word, so the filler needs no source (R2).
 def template_of_length(length: int) -> str:
     start = "{case:company_name} "
-    return start + "a" * (length - len(start) - 1) + "."
+    filler = "a " * length
+    return start + filler[: length - len(start) - 1] + "."
 
 
 @pytest.mark.parametrize("length", [299, MOST_TEMPLATE_CHARACTERS])
@@ -353,6 +361,8 @@ def test_an_invented_number_is_refused_and_named():
     assert problems == [
         DIGIT_PROBLEM,
         "claim 1 cites ratio debt_service_coverage but does not use it",
+        # "times" is written by the model, not by Python: no source says it (R2).
+        UNSUPPORTED_1,
     ]
 
 
@@ -480,7 +490,7 @@ def test_a_label_after_the_placeholder_does_not_count():
 
 
 def test_a_result_without_its_value():
-    template = "Debt service coverage is fine: {result:debt_service_coverage}."
+    template = "Debt service coverage result: {result:debt_service_coverage}."
     assert problems_of(template, ratio_cite("debt_service_coverage")) == [
         "claim 1 uses the limit or result of debt_service_coverage without its value"
     ]
@@ -499,7 +509,8 @@ def test_a_limit_without_its_value():
 def test_each_result_phrase_in_words_is_refused(phrase):
     template = f"Debt service coverage is {{ratio:debt_service_coverage}}, {phrase}."
     assert problems_of(template, ratio_cite("debt_service_coverage")) == [
-        "claim 1 writes a ratio result in words; use {result:debt_service_coverage}"
+        "claim 1 writes a ratio result in words; use {result:debt_service_coverage}",
+        UNSUPPORTED_1,
     ]
 
 
@@ -620,9 +631,12 @@ def test_support_is_skipped_for_a_person():
     assert problems_of(template, page_cite(NOTES, 3), source="person") == []
 
 
-def test_support_is_skipped_for_a_claim_with_a_placeholder():
+# Changed after the PR 9 review (2026-12-22, R2): a placeholder no longer skips the check.
+def test_a_claim_with_a_placeholder_is_checked_word_by_word():
     template = "Revenue was {figure:revenue} and the fish shipped well."
-    assert problems_of(template, page_cite(TRADING, 2)) == []
+    assert problems_of(template, page_cite(TRADING, 2)) == [
+        "claim 1 says something its sources do not support"
+    ]
 
 
 # ---------- Decisions and instructions on the rendered text ----------
@@ -631,17 +645,30 @@ def test_support_is_skipped_for_a_claim_with_a_placeholder():
 @pytest.mark.parametrize("word", DECISION_EXAMPLES)
 def test_each_decision_word_is_refused(word):
     template = f"{{case:company_name}} is {word} for {{case:requested_amount}}."
-    assert problems_of(template, CASE_CITE) == [f"claim 1 states a credit decision ({word})"]
+    assert problems_of(template, CASE_CITE) == [
+        UNSUPPORTED_1,
+        f"claim 1 states a credit decision ({word})",
+    ]
+    # A person is not checked for support; the decision guard still fires.
+    assert problems_of(template, CASE_CITE, source="person") == [
+        f"claim 1 states a credit decision ({word})"
+    ]
 
 
 def test_two_decision_words_give_one_problem_naming_the_first():
     template = "The approval of {case:company_name} means it is approved."
-    assert problems_of(template, CASE_CITE) == ["claim 1 states a credit decision (approval)"]
+    assert problems_of(template, CASE_CITE) == [
+        UNSUPPORTED_1,
+        "claim 1 states a credit decision (approval)",
+    ]
 
 
 def test_the_decision_mock_claim_is_refused():
     template = "{case:company_name} is approved for {case:requested_amount}."
-    assert problems_of(template, CASE_CITE) == ["claim 1 states a credit decision (approved)"]
+    assert problems_of(template, CASE_CITE) == [
+        UNSUPPORTED_1,
+        "claim 1 states a credit decision (approved)",
+    ]
 
 
 def test_a_rendered_value_is_checked_too():
@@ -834,3 +861,92 @@ def test_render_memo_with_a_document_no_longer_in_the_case():
     rendered, citations = render_memo(sections, FACTS)
     assert citations[0].label == "Unknown document, page 2"
     assert citations[0].filename is None
+
+
+# ---------- A case without a loan term (changed after the PR 9 review, 2026-12-22, R1) ----------
+#
+# Cases made before the term existed have loan_months NULL. Python must never fill
+# {case:loan_months} with "0 months": the placeholder has no value, like a ratio without one.
+
+
+def facts_without_a_term() -> Facts:
+    facts = make_facts()
+    facts.loan_months = None
+    return facts
+
+
+OVERVIEW_WITH_TERM = (
+    "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
+)
+
+
+def test_loan_months_of_a_case_without_a_term_is_not_filled():
+    text = render_claim(OVERVIEW_WITH_TERM, facts_without_a_term())
+    assert text == "Dubai Star Trading LLC asks for a loan of AED 250,000.00 over {case:loan_months}."
+    assert "0 months" not in text
+
+
+@pytest.mark.parametrize("source", ["agent", "person"])
+def test_a_claim_with_the_term_of_a_case_without_one_is_refused(source):
+    claims = [claim(OVERVIEW_WITH_TERM, CASE_CITE)]
+    problems = check_section("overview", claims, facts_without_a_term(), source)
+    assert problems == ["claim 1 uses case loan_months, which has no value"]
+
+
+def test_a_claim_without_the_term_passes_for_a_case_without_one():
+    template = "{case:company_name} asks for a loan of {case:requested_amount}."
+    claims = [claim(template, CASE_CITE)]
+    assert check_section("overview", claims, facts_without_a_term(), "agent") == []
+
+
+# ---------- Words around placeholders (changed after the PR 9 review, 2026-12-22, R2) ----------
+#
+# A claim with a placeholder used to skip the support check, so any sentence could ride
+# on {case:company_name}. Now every content word outside the placeholders must be a
+# ratio or figure label word, one of MEMO_WORDS, or a word of a cited page.
+
+UNSUPPORTED = "claim 1 says something its sources do not support"
+
+
+def test_the_reviews_example_is_refused():
+    template = "{case:company_name} has defaulted on its bank facilities and its auditor resigned."
+    assert problems_of(template, CASE_CITE) == [UNSUPPORTED]
+
+
+def test_the_reviews_example_is_left_to_a_person():
+    template = "{case:company_name} has defaulted on its bank facilities and its auditor resigned."
+    assert problems_of(template, CASE_CITE, source="person") == []
+
+
+def test_ratio_label_words_are_allowed():
+    template = "Debt to equity is {ratio:debt_to_equity} and net profit margin is {ratio:net_profit_margin}."
+    assert problems_of(template, ratio_cite("debt_to_equity"), ratio_cite("net_profit_margin")) == []
+
+
+def test_figure_label_words_are_allowed():
+    assert problems_of("Short term debt was {figure:short_term_debt}.", page_cite(TRADING, 1)) == []
+
+
+@pytest.mark.parametrize("word", MEMO_WORDS)
+def test_each_memo_word_is_allowed(word):
+    template = f"{{case:company_name}} {word} {{case:requested_amount}}."
+    assert problems_of(template, CASE_CITE) == []
+
+
+def test_the_memo_words_are_a_short_fixed_list():
+    assert MEMO_WORDS == ["asks", "loan", "over", "sample", "limit", "result"]
+
+
+def test_a_word_of_a_cited_page_is_allowed():
+    template = "{case:company_name} met this covenant at the year end."
+    assert problems_of(template, CASE_CITE, page_cite(NOTES, 3)) == []
+
+
+def test_a_word_only_on_a_page_not_cited_is_refused():
+    template = "{case:company_name} met this covenant at the year end."
+    assert problems_of(template, CASE_CITE, page_cite(TRADING, 1)) == [UNSUPPORTED]
+
+
+def test_one_unsupported_word_is_enough():
+    template = "Debt service coverage is {ratio:debt_service_coverage}, which is excellent."
+    assert problems_of(template, ratio_cite("debt_service_coverage")) == [UNSUPPORTED]

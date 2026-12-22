@@ -27,6 +27,7 @@
 import logging
 
 from fastapi import FastAPI, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from ai.settings import read_settings
@@ -37,6 +38,7 @@ from jobs.queue import JobQueue
 from routes.agent_runs import router as agent_runs_router
 from routes.ask import router as ask_router
 from routes.cases import router as cases_router
+from routes.common import validation_error_answer
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
 from routes.memos import router as memos_router
@@ -69,6 +71,8 @@ app = FastAPI(
     title="FinSight AI",
     version="1.0.0"
 )
+# A 422 that repeats a wrong value UTF-8 cannot hold (a lone surrogate) is still a 422.
+app.add_exception_handler(RequestValidationError, validation_error_answer)
 # Add the endpoints from the routes folder.
 app.include_router(cases_router)
 app.include_router(documents_router)

@@ -4,6 +4,11 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Check every word a claim adds, not only its numbers: a placeholder must not switch off the support check.** "{case:company_name} has defaulted on its bank facilities" citing only the loan request was accepted. Found by the GitHub review (2026-12-22).
+- **Let a person approve only the exact text they read: send back a hash of the rendered text, not only a version number.** A draft re-rendered from a changed analysis could be frozen with values the reviewer never saw. Found by the GitHub review (2026-12-22).
+- **Treat an empty input value as missing, never as 0, and refuse every number character (`str.isnumeric`), not only digits.** A case without a loan term rendered "0 months"; "½" and "Ⅳ" passed the digit rule. Found by the GitHub review and the verifier (2026-12-22).
+- **Refuse NUL and lone surrogates in every text that is saved, at the API model.** PostgreSQL refused them only at commit, giving a 500. Found by the GitHub review (2026-12-22).
+- **Never use `git stash` while other workers share the working tree; read the original with `git show HEAD:<file>`.** A worker's stash could have swept up others' unfinished changes. Found by a worker (2026-12-22).
 - **Allow a harmless phrase only when it also names what was decided ("financial statements were approved"), never one that only names who decided ("approved by the board").** "Dubai Star Trading is approved by the directors for the requested amount." passed. Found by the GitHub review (2026-12-22).
 - **Give an output check its own, wider word list instead of reusing the router's, and reuse the reader's own "unclear unit" patterns in every later check of the same text.** "Debt service covers 4.75 times" and "AED 4.8" under an "AED mn" header passed. Found by the GitHub review (2026-12-22).
 - **An abstention message describes only what was read.** A model that saw the top 5 passages said the whole case had no answer. Found by the GitHub review (2026-12-22).

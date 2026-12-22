@@ -219,6 +219,7 @@ const MEMO: Memo = {
   notes: ['1 document is still being read.'],
   problems: [],
   can_approve: true,
+  rendered_hash: 'a'.repeat(64),
   decided_by: null,
   decision_comment: null,
   decided_at: null,
@@ -678,7 +679,13 @@ describe('CaseMemo', () => {
     buttonNamed('Approve memo').click();
     fixture.detectChanges();
     const post = http.expectOne({ method: 'POST', url: `${MEMO_A}/approve` });
-    expect(post.request.body).toEqual({ reviewer: 'Layla', comment: null, version: 1 });
+    // The hash of the text the reviewer read goes with the approval (PR 9 review, R4).
+    expect(post.request.body).toEqual({
+      reviewer: 'Layla',
+      comment: null,
+      version: 1,
+      rendered_hash: 'a'.repeat(64),
+    });
     post.flush({
       ...MEMO,
       status: 'approved',
@@ -716,6 +723,35 @@ describe('CaseMemo', () => {
     });
     expect(alertText()).toBe('The memo was changed by someone else. Reload it.');
     expect(alertItems()).toEqual([]);
+  });
+
+  // Changed after the PR 9 review (2026-12-22, R4): the text changed since it was read.
+  it('reloads the memo and explains when its values changed before the approval', async () => {
+    await openWithMemo();
+    typeInto(reviewerBox(), 'Layla');
+    buttonNamed('Approve memo').click();
+    fixture.detectChanges();
+    const message =
+      "The memo's values changed since you opened it. Read it again before approving.";
+    await refuse(`${MEMO_A}/approve`, 'POST', 409, { detail: message });
+
+    // The memo is read again, and the message stays while the new text is shown.
+    const changedText = 'Dubai Star Trading LLC asks for a loan of AED 300,000.00 over 36 months.';
+    const changed: Memo = structuredClone(MEMO);
+    changed.sections[0].claims[0].text = changedText;
+    changed.rendered_hash = 'b'.repeat(64);
+    await reply(MEMO_A, changed);
+    expect(alertText()).toBe(message);
+    expect(panel().textContent).toContain(changedText);
+
+    // The next approval sends the new hash.
+    buttonNamed('Approve memo').click();
+    fixture.detectChanges();
+    const post = http.expectOne({ method: 'POST', url: `${MEMO_A}/approve` });
+    expect(post.request.body.rendered_hash).toBe('b'.repeat(64));
+    expect(alertText()).toBe('');
+    post.flush({ ...changed, status: 'approved', can_approve: false });
+    await render();
   });
 
   it('blocks a reject without a comment, then rejects with one', async () => {
