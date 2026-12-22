@@ -228,11 +228,26 @@ def review_prompt_text(name: str) -> str:
     return load_prompt(name).text.lower()
 
 
+# The writer's prompt is v2 since the PR 10 review (2026-12-22): it names previous_draft.
+REVIEW_PROMPT_VERSIONS = {
+    "balance_sheet_analyst": 1,
+    "profit_and_loss_analyst": 1,
+    "cash_flow_analyst": 1,
+    "risk_analyst": 1,
+    "memo_writer": 2,
+}
+
+
 @pytest.mark.parametrize("name", REVIEW_PROMPTS)
-def test_review_prompt_is_version_1(name):
+def test_review_prompt_is_its_current_version(name):
+    version = REVIEW_PROMPT_VERSIONS[name]
     prompt = load_prompt(name)
-    assert prompt.label == f"{name} v1"
-    assert prompt.text.split("\n")[0] == f"# {name} v1"
+    assert prompt.label == f"{name} v{version}"
+    assert prompt.text.split("\n")[0] == f"# {name} v{version}"
+
+
+def test_memo_writer_v1_is_still_readable():
+    assert load_prompt("memo_writer", 1).label == "memo_writer v1"
 
 
 # Rules every review prompt states.
@@ -336,6 +351,9 @@ def test_risk_analyst_prompt_says(words):
         "ratios_needing_review",
         "critic_problems",
         "approved or rejected",
+        "previous_draft",
+        "fix only the claims they name",
+        "keep every other claim",
     ],
 )
 def test_writer_prompt_says(words):

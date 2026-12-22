@@ -35,7 +35,9 @@ from agents.claims import (
     cited_pages,
     cited_ratios,
     cites_case,
+    is_known_placeholder,
     placeholders_in,
+    unknown_placeholder_problem,
 )
 from agents.prompt_data import MOST_SECTION_CHARACTERS, cut_for_prompt, escaped_length
 from agents.review_agents import (
@@ -750,15 +752,26 @@ def claim_shape_problems(i: int, claim: ClaimIn) -> list[str]:
     return problems
 
 
-# Each placeholder of a finding names the analyst's own ratios and figures.
+# The problem of one placeholder of a finding, or None when it is fine here. An unknown
+# kind or name is never repeated: it may be copied from a planted document line (changed
+# after the PR 10 review, 2026-12-22). A {case:...} placeholder is loan_request_problems'.
+def finding_placeholder_problem(i: int, kind: str, name: str, context: RunContext) -> str | None:
+    if kind == "case":
+        return None
+    if not is_known_placeholder(kind, name):
+        return unknown_placeholder_problem(i, kind)
+    if kind in RATIO_KINDS and not is_ratio_in_scope(context, name):
+        return not_in_statement(i, kind, name, context)
+    if kind == "figure" and not is_figure_in_scope(context, name):
+        return not_in_statement(i, kind, name, context)
+    return None
+
+
+# Each placeholder of a finding is known and names the analyst's own ratios and figures.
 def finding_placeholder_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
     problems = []
     for kind, name in placeholders_in(claim.template):
-        problem = None
-        if kind in RATIO_KINDS and not is_ratio_in_scope(context, name):
-            problem = not_in_statement(i, kind, name, context)
-        if kind == "figure" and not is_figure_in_scope(context, name):
-            problem = not_in_statement(i, kind, name, context)
+        problem = finding_placeholder_problem(i, kind, name, context)
         if problem is not None and problem not in problems:
             problems.append(problem)
     return problems

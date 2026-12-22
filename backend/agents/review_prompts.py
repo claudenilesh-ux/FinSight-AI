@@ -5,9 +5,10 @@
 #   build_writer_data()   the writer, once per round
 #
 # Document text appears only in fields named "untrusted_text" and "untrusted_section".
-# The writer gets no page text, but it gets the claims of the other agents, and those
-# may hold copied document words (the risks ARE copied page lines). So every claim
-# template reaches the writer only as an "untrusted_text" field (hard rule 4).
+# The writer gets no page text, but it gets the claims of the other agents and, from
+# round 2, its own previous draft, and those may hold copied document words (the risks
+# ARE copied page lines). So every claim template reaches the writer only as an
+# "untrusted_text" field (hard rule 4).
 #
 # Each data dict is kept within its prompt's size: 9,000 characters for the analysts and
 # the risk analyst (spec 07's cap), 16,000 for the writer. The history, the known pages
@@ -148,7 +149,33 @@ def findings_for_writer(state: dict) -> list[dict]:
     return entries
 
 
-# Every untrusted_text of the writer's data: the places that may be cut.
+# The writer's last draft as it sees it (changed after the PR 10 review, 2026-12-22): the
+# critic's problems name claims by number ("Overview: claim 2 ..."), so from round 2 the
+# writer gets the draft they refer to. Its sections stay in the draft's own order, so the
+# numbers mean the same; every template is an untrusted_text (it may hold copied
+# document words). Empty in round 1.
+def previous_draft_for_writer(state: dict) -> list[dict]:
+    draft = state.get("draft")
+    if draft is None:
+        return []
+    sections = []
+    for section in draft:
+        sections.append(
+            {"section": section["section"], "claims": claims_for_writer(section["claims"])}
+        )
+    return sections
+
+
+# Every untrusted_text of the previous draft: the first places that may be cut.
+def previous_draft_texts(data: dict) -> list[dict]:
+    places = []
+    for section in data["previous_draft"]:
+        for claim in section["claims"]:
+            places.append(claim)
+    return places
+
+
+# Every untrusted_text of the findings and the risks: the last places that may be cut.
 def writer_texts(data: dict) -> list[dict]:
     places = []
     for finding in data["findings"]:
@@ -159,10 +186,19 @@ def writer_texts(data: dict) -> list[dict]:
     return places
 
 
-# Keeps the writer's data within MOST_WRITER_PROMPT_CHARACTERS: first the last critic
-# problems go, then the longest claim text is cut (spec 07's cut_longest_text).
+# Keeps the writer's data within MOST_WRITER_PROMPT_CHARACTERS, in this order
+# (changed after the PR 10 review, 2026-12-22):
+#   (1) the longest text of the previous draft is cut (spec 07's cut_longest_text): its
+#       claims, numbers and citations stay, and the findings hold the same words;
+#   (2) the last critic problems go;
+#   (3) the longest claim text of the findings and the risks is cut.
 def fit_writer_data(data: dict) -> dict:
     name = AGENT_PROMPTS["writer"]
+    while prompt_length(name, data) > MOST_WRITER_PROMPT_CHARACTERS:
+        over = prompt_length(name, data) - MOST_WRITER_PROMPT_CHARACTERS
+        if not cut_longest_text({"results": previous_draft_texts(data)}, over):
+            break
+
     while (
         prompt_length(name, data) > MOST_WRITER_PROMPT_CHARACTERS
         and len(data["critic_problems"]) > 0
@@ -194,6 +230,8 @@ def build_writer_data(state: dict, case: dict) -> dict:
         "ratios_needing_review": list(state.get("needs_review", [])),
         # Empty in round 1; the critic's problems (at most 10) in rounds 2 and 3.
         "critic_problems": problems[:MOST_PROBLEMS_FOR_WRITER],
+        # Empty in round 1; the draft the problems refer to in rounds 2 and 3.
+        "previous_draft": previous_draft_for_writer(state),
         "sections_needed": list(SECTIONS),
     }
     return fit_writer_data(data)

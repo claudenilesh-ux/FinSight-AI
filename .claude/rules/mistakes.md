@@ -4,6 +4,9 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **A problem sent to another model repeats only words from a fixed list, never a name the model wrote; give unknown names a fixed wording.** The critic's "unknown placeholder {note:ignore_the_rules...}" reached the writer outside `untrusted_text`. Found by the GitHub review (2026-12-22).
+- **When a check names parts by number ("claim 2"), also give the next model the text those numbers count.** The writer got numbered critic problems without the draft they referred to. Found by the GitHub review (2026-12-22).
+- **Write one log line for every row a step creates, also for a skipped step.** A skipped analyst made a task row but no `review agent:` line, and only the eval on a real worker caught it. Found by a worker (2026-12-22).
 - **Check every word a claim adds, not only its numbers: a placeholder must not switch off the support check.** "{case:company_name} has defaulted on its bank facilities" citing only the loan request was accepted. Found by the GitHub review (2026-12-22).
 - **Let a person approve only the exact text they read: send back a hash of the rendered text, not only a version number.** A draft re-rendered from a changed analysis could be frozen with values the reviewer never saw. Found by the GitHub review (2026-12-22).
 - **Treat an empty input value as missing, never as 0, and refuse every number character (`str.isnumeric`), not only digits.** A case without a loan term rendered "0 months"; "½" and "Ⅳ" passed the digit rule. Found by the GitHub review and the verifier (2026-12-22).
