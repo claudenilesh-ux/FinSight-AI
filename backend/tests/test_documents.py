@@ -195,6 +195,21 @@ def test_upload_with_a_plain_library_runtime_error(case_id, monkeypatch, fake_qu
     assert fake_queue.enqueued == []
 
 
+# A limit in the file (for example "nesting too deep") is about the file, not the
+# computer: the upload answers 422 "damaged", not 503 "try again" (review R-18).
+def test_upload_with_a_library_limit_error_is_damaged(case_id, monkeypatch, fake_queue):
+    content = make_pdf("Revenue 100")
+
+    def broken_open(*arguments, **options):
+        raise pymupdf.mupdf.FzErrorLimit("made-up error from the test")
+
+    monkeypatch.setattr(pymupdf, "open", broken_open)
+    response = upload(case_id, content)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The PDF is damaged and cannot be read."
+    assert fake_queue.enqueued == []
+
+
 # A new name does not help: the content is still the same.
 # The first copy is still "queued" (no job has run), and the second is refused anyway.
 def test_same_file_is_refused_twice_in_a_case_but_allowed_in_another(case_id, fake_queue):

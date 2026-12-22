@@ -16,33 +16,58 @@ NOT_A_PDF = "The file is not a PDF."
 PASSWORD = "The PDF is password protected."
 DAMAGED = "The PDF is damaged and cannot be read."
 
-# The library errors that mean "the file itself is damaged": it cannot be opened, or
-# its content breaks the PDF rules. Trying again would not help, so they become a
-# ValueError(DAMAGED). Every other library error (out of memory, "try later", a stop,
-# a limit) is about the computer, not the file: it is raised as it is, so the
-# background job counts the try and runs again later (GitHub review R-16).
-FILE_ERRORS = (
-    pymupdf.FileDataError,
-    pymupdf.mupdf.FzErrorFormat,
-    pymupdf.mupdf.FzErrorSyntax,
-    pymupdf.mupdf.FzErrorUnsupported,
+# Only a few PDF library errors are about the computer, not the file: out of memory
+# or another system error, "try again later", and a stop. The file may be fine, so
+# they are raised as they are and the background job tries again later (GitHub
+# review R-16). Every other library error comes from the file's content (a broken
+# structure, a limit such as "nesting too deep", a bad value), so it means the file
+# is damaged: trying again would not help (GitHub review R-18).
+COMPUTER_ERRORS = (
+    pymupdf.mupdf.FzErrorSystem,
+    pymupdf.mupdf.FzErrorTrylater,
+    pymupdf.mupdf.FzErrorAbort,
 )
 
 # Some library helpers raise a plain RuntimeError that starts with the MuPDF error
-# code, for example "code=7: Invalid number of pages". These codes are the same
-# three file errors: 6 unsupported, 7 format, 8 syntax (verifier, review round 5).
-FILE_ERROR_CODES = ("code=6:", "code=7:", "code=8:")
+# code, for example "code=7: Invalid number of pages". These are the codes of the
+# computer errors above: 2 system, 9 try later, 10 abort.
+COMPUTER_ERROR_CODES = ("code=2:", "code=9:", "code=10:")
+
+
+# True when a plain RuntimeError message starts with a MuPDF error code,
+# such as "code=7: ..." (the word "code=", a number, then a colon).
+def has_error_code(message: str) -> bool:
+    if not message.startswith("code="):
+        return False
+    rest = message[len("code="):]
+    number, colon, _ = rest.partition(":")
+    if colon == "":
+        return False
+    return number.isdigit()
+
+
+# True when a plain RuntimeError message carries one of the computer error codes.
+def has_computer_code(message: str) -> bool:
+    for code in COMPUTER_ERROR_CODES:
+        if message.startswith(code):
+            return True
+    return False
 
 
 # True when a library error is about the file itself (the file is damaged).
 def is_file_error(error: Exception) -> bool:
-    if isinstance(error, FILE_ERRORS):
+    if isinstance(error, COMPUTER_ERRORS):
+        return False
+    if isinstance(error, pymupdf.FileDataError):
         return True
+    if isinstance(error, pymupdf.mupdf.FzErrorBase):
+        return True
+    # Only a plain RuntimeError with a MuPDF code at the start counts. Other
+    # RuntimeErrors (for example a stopped pool) are not about the file.
     if type(error) is RuntimeError:
         message = str(error)
-        for code in FILE_ERROR_CODES:
-            if message.startswith(code):
-                return True
+        if has_error_code(message) and not has_computer_code(message):
+            return True
     return False
 
 

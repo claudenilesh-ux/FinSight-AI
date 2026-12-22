@@ -290,17 +290,18 @@ FILE_ERROR_CLASSES = [
     pymupdf.mupdf.FzErrorFormat,
     pymupdf.mupdf.FzErrorSyntax,
     pymupdf.mupdf.FzErrorUnsupported,
+    pymupdf.mupdf.FzErrorLimit,
+    pymupdf.mupdf.FzErrorGeneric,
+    pymupdf.mupdf.FzErrorLibrary,
+    pymupdf.mupdf.FzErrorArgument,
+    pymupdf.mupdf.FzErrorRepaired,
 ]
-# Errors about the computer or the library, not the file (for example out of memory).
+# Errors about the computer, not the file (out of memory, try later, a stop).
 # They must not fail a good file at once as "damaged".
 OTHER_LIBRARY_ERROR_CLASSES = [
     pymupdf.mupdf.FzErrorSystem,
     pymupdf.mupdf.FzErrorTrylater,
     pymupdf.mupdf.FzErrorAbort,
-    pymupdf.mupdf.FzErrorLimit,
-    pymupdf.mupdf.FzErrorGeneric,
-    pymupdf.mupdf.FzErrorLibrary,
-    pymupdf.mupdf.FzErrorArgument,
 ]
 
 
@@ -376,14 +377,20 @@ def test_a_file_error_in_the_pools_check_gives_the_damaged_message(monkeypatch, 
 
 # Some library helpers raise a plain RuntimeError that starts with the error code,
 # for example when a damaged file gives an invalid page count (verifier, round 5).
-# Codes 6, 7 and 8 are file errors; any other code is not.
-@pytest.mark.parametrize("message", ["code=6: unsupported", "code=7: Invalid number of pages", "code=8: syntax error"])
+# Every code is a file error except the computer codes 2, 9 and 10 (review R-18).
+@pytest.mark.parametrize(
+    "message",
+    ["code=1: generic", "code=4: bad argument", "code=5: nesting too deep", "code=6: unsupported", "code=7: Invalid number of pages", "code=8: syntax error", "code=11: repaired"],
+)
 def test_a_plain_runtime_error_with_a_file_code_is_a_file_error(message):
     assert is_file_error(RuntimeError(message))
 
 
-@pytest.mark.parametrize("message", ["code=2: out of memory", "code=9: try later", "code=7 without a colon", "something else"])
-def test_a_plain_runtime_error_with_another_code_is_not_a_file_error(message):
+@pytest.mark.parametrize(
+    "message",
+    ["code=2: out of memory", "code=9: try later", "code=10: aborted", "code=7 without a colon", "something else", "cannot schedule new futures after shutdown"],
+)
+def test_a_plain_runtime_error_with_a_computer_code_is_not_a_file_error(message):
     assert not is_file_error(RuntimeError(message))
 
 
