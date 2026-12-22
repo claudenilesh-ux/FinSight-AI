@@ -287,7 +287,7 @@ it('shows the API message of a 422 with a list of problems', () => {
   api.streams[0].error(new HttpErrorResponse({ status: 422, error: body }));
   fixture.detectChanges();
   expect(panel.querySelector('[role=alert]')!.textContent).toBe(
-    'Value error, The question must contain a letter or a digit.',
+    'The question must contain a letter or a digit.',
   );
   expect(buttonNamed(panel, 'Ask').disabled).toBe(false);
 });

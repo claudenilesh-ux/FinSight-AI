@@ -64,6 +64,11 @@ label {
   font-weight: 500;
 }
 
+/* A citation that cannot be opened looks quieter than one that can. */
+span.cite {
+  color: var(--muted);
+}
+
 /* A citation button sits in the line of text: no height, border or padding of its own
    beyond a small target, so the lines of the answer stay evenly spaced. */
 button.cite {

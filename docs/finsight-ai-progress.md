@@ -439,8 +439,8 @@ These match the spec's prototype values exactly (13 of 17; wrong: question 5 cit
 - Search: a hanging embedding model holds the search request's thread for up to 15 s. FastAPI runs plain `def` routes in one shared pool of 40 threads, so many searches at once while the model hangs could slow other requests of the same kind.
 - Search: a document whose indexing failed stays failed for that model. To index it again with the same model, delete it and upload it again. There is no button or endpoint to re-index.
 - Search: no reranker model yet; `rerank()` returns the list unchanged.
-- Search: no screen yet. The web app ignores `search_status` and `chunk_count`; spec 06 adds questions with answers.
-- Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Abstaining is spec 06's work.
+- Search: no search screen of its own; the Ask panel (spec 06) uses it. The web app does not show `search_status` or `chunk_count`.
+- Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

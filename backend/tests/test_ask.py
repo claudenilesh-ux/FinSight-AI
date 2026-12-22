@@ -646,6 +646,24 @@ def test_a_case_deleted_before_the_analysis_is_case_not_found(indexed_case, monk
         assert record.levelno < logging.ERROR, record.getMessage()
 
 
+def test_another_analysis_error_is_an_error_not_a_deleted_case(indexed_case, monkeypatch, caplog):
+    # Only a 404 means the case was deleted. Any other HTTP error is a bug (verifier V1).
+    caplog.set_level(logging.INFO, logger="ai")
+
+    def broken(case_id, session):
+        raise HTTPException(500, detail="Something broke")
+
+    monkeypatch.setattr(rag.ask, "analyse_case", broken)
+    events = ask_events(indexed_case["case_id"], "What is the DSCR?")
+    assert events[-1]["event"] == "error"
+    error_lines = []
+    for record in caplog.records:
+        if record.levelno >= logging.ERROR:
+            error_lines.append(record.getMessage())
+    assert len(error_lines) == 1
+    assert "HTTPException" in error_lines[0]
+
+
 # ---------- Logging (R20) ----------
 
 

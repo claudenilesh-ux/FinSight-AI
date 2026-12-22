@@ -22,6 +22,16 @@ export const STAGE_TEXT: Record<AskStage, string> = {
 
 // The message of a 422 answer. The body is text, because the request reads a stream.
 // "detail" is a list of problems (each with a "msg") or one string.
+// Pydantic starts the message of a custom check with "Value error, ".
+// The analyst only needs the sentence after it.
+export function withoutPydanticPrefix(message: string): string {
+  const prefix = 'Value error, ';
+  if (message.startsWith(prefix)) {
+    return message.slice(prefix.length);
+  }
+  return message;
+}
+
 export function validationMessage(body: unknown): string {
   let parsed: unknown = body;
   if (typeof body === 'string') {
@@ -42,7 +52,7 @@ export function validationMessage(body: unknown): string {
     const messages: string[] = [];
     for (const problem of detail) {
       if (problem && typeof problem.msg === 'string') {
-        messages.push(problem.msg);
+        messages.push(withoutPydanticPrefix(problem.msg));
       }
     }
     if (messages.length > 0) {
