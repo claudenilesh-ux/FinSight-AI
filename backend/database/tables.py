@@ -22,8 +22,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -229,6 +230,219 @@ class ChunkRow(Base):
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR, Computed(SEARCH_VECTOR_SQL, persisted=True)
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+# ---------------------------------------------------------------------------
+# The agent and the credit memo (spec 07)
+# ---------------------------------------------------------------------------
+
+# Every way a run can end (R4). agents/loop.py uses the same list (STOP_REASONS).
+# The migration writes the same names into its check by hand.
+AGENT_STOP_REASONS = (
+    "completed",
+    "finished_incomplete",
+    "no_ratio_value",
+    "step_budget",
+    "no_progress",
+    "repeated_tool_call",
+    "timeout",
+    "token_budget",
+    "model_unavailable",
+    "model_output_unusable",
+    "queue_unavailable",
+    "interrupted",
+    "error",
+)
+
+
+# Builds "'a', 'b', 'c'" for an SQL "IN (...)" check.
+def sql_list(values) -> str:
+    quoted = []
+    for value in values:
+        quoted.append(f"'{value}'")
+    return ", ".join(quoted)
+
+
+class AgentRunRow(Base):
+    """One run of the memo agent for one case. It ends with exactly one stop reason."""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'stopped')",
+            name="ck_agent_runs_status",
+        ),
+        CheckConstraint(
+            f"stop_reason IN ({sql_list(AGENT_STOP_REASONS)})",
+            name="ck_agent_runs_stop_reason",
+        ),
+        # An ended run has a reason; a queued or running run has none.
+        CheckConstraint(
+            "(status IN ('completed', 'stopped')) = (stop_reason IS NOT NULL)",
+            name="ck_agent_runs_reason_when_ended",
+        ),
+        # "completed" is the status exactly when "completed" is the reason.
+        # coalesce: "NULL = 'completed'" is NULL, which a check would let through.
+        CheckConstraint(
+            "(status = 'completed') = coalesce(stop_reason = 'completed', false)",
+            name="ck_agent_runs_completed_reason",
+        ),
+        # A memo points at (run id, case id) together, so this pair must be unique.
+        UniqueConstraint("id", "case_id", name="uq_agent_runs_id_case"),
+        # At most one queued or running run per case. Two "Draft" clicks at the
+        # same moment: the database lets only one of them in.
+        Index(
+            "uq_agent_runs_one_active",
+            "case_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    # Deleting a case deletes its runs (and through them, their steps and memos).
+    case_id: Mapped[UUID] = mapped_column(ForeignKey("credit_cases.id", ondelete="CASCADE"))
+    # "queued", "running", "completed" or "stopped".
+    status: Mapped[str] = mapped_column(String(20), default="queued")
+    # Empty while queued or running.
+    stop_reason: Mapped[str | None] = mapped_column(String(40))
+    # 32 hex characters; every log line of the run carries it.
+    trace_id: Mapped[str] = mapped_column(String(32))
+    # From the first successful model call.
+    model: Mapped[str | None] = mapped_column(String(100))
+    prompt_version: Mapped[str | None] = mapped_column(String(50))
+    # Saved after every step, so the screen shows them while the run goes on.
+    steps_used: Mapped[int] = mapped_column(default=0, server_default="0")
+    step_budget: Mapped[int]
+    tokens_in: Mapped[int] = mapped_column(default=0, server_default="0")
+    tokens_out: Mapped[int] = mapped_column(default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When status last changed. The sweep uses it to find runs whose worker died.
+    status_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    # run.steps gives the steps in order. The database deletes them with the run.
+    steps: Mapped[list["AgentStepRow"]] = relationship(
+        order_by="AgentStepRow.step_number",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class AgentStepRow(Base):
+    """One model call of a run: the tool it chose, the outcome and a short summary.
+    Never the page text (R14)."""
+
+    __tablename__ = "agent_steps"
+    __table_args__ = (
+        CheckConstraint("step_number >= 1", name="ck_agent_steps_step_number"),
+        CheckConstraint(
+            "outcome IN ('ok', 'tool_error', 'refused', 'repeated', 'stopped', 'model_error')",
+            name="ck_agent_steps_outcome",
+        ),
+        UniqueConstraint("run_id", "step_number", name="uq_agent_steps_run_step"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    # Counted from 1.
+    step_number: Mapped[int]
+    # Both empty when the model gave no usable action (outcome "model_error").
+    tool: Mapped[str | None] = mapped_column(String(40))
+    arguments: Mapped[dict | None] = mapped_column(JSONB)
+    outcome: Mapped[str] = mapped_column(String(20))
+    progress: Mapped[bool]
+    # Counts, file names, pages and problems. Never page or chunk text.
+    summary: Mapped[dict] = mapped_column(JSONB)
+    tokens_in: Mapped[int]
+    tokens_out: Mapped[int]
+    attempts: Mapped[int]
+    latency_ms: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class MemoRow(Base):
+    """The credit memo of one completed run: a draft until a person approves or rejects it."""
+
+    __tablename__ = "memos"
+    __table_args__ = (
+        # The memo's run must belong to the memo's case (hard rule 5).
+        ForeignKeyConstraint(
+            ["run_id", "case_id"],
+            ["agent_runs.id", "agent_runs.case_id"],
+            name="fk_memos_run_case",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("run_id", name="uq_memos_run"),
+        CheckConstraint(
+            "status IN ('draft', 'approved', 'rejected')", name="ck_memos_status"
+        ),
+        CheckConstraint("version >= 1", name="ck_memos_version"),
+        # The frozen text exists exactly when the memo is approved.
+        CheckConstraint(
+            "(status = 'approved') = (approved_sections IS NOT NULL)",
+            name="ck_memos_approved_sections",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    case_id: Mapped[UUID]
+    run_id: Mapped[UUID]
+    # "draft", "approved" or "rejected". Approved and rejected memos never change again.
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    # Goes up by 1 with every edit, so two people editing at once are noticed.
+    version: Mapped[int] = mapped_column(default=1, server_default="1")
+    # The three sections: [{"section", "claims": [{"template", "citations"}]}].
+    sections: Mapped[list] = mapped_column(JSONB)
+    # The rendered text at approval: {"sections", "citations", "notes"}. Empty until then.
+    approved_sections: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # memo.approvals gives its history, oldest first (then by version, never by a random id).
+    # The database deletes it with the memo.
+    approvals: Mapped[list["MemoApprovalRow"]] = relationship(
+        order_by="[MemoApprovalRow.created_at, MemoApprovalRow.memo_version]",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class MemoApprovalRow(Base):
+    """One action of a person on a memo: an edit, the approval or the rejection."""
+
+    __tablename__ = "memo_approvals"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('edited', 'approved', 'rejected')", name="ck_memo_approvals_action"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    memo_id: Mapped[UUID] = mapped_column(ForeignKey("memos.id", ondelete="CASCADE"))
+    action: Mapped[str] = mapped_column(String(20))
+    # The name the analyst typed (there is no login).
+    reviewer: Mapped[str] = mapped_column(String(100))
+    comment: Mapped[str | None] = mapped_column(String(1000))
+    # The version the action produced (an edit) or acted on (approve, reject).
+    memo_version: Mapped[int]
+    # The sections before an edit. Empty for approve and reject.
+    sections_before: Mapped[list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
