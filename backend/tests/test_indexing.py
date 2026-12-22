@@ -494,7 +494,9 @@ def test_blocked_index_jobs_never_block_uploads(redis_db_3):
             poll_delay=0.1,
         )
         running = asyncio.create_task(arq_worker.main())
-        deadline = time.monotonic() + 20
+        # Alone this takes under 1 s. The limit is generous because it failed once at
+        # 20 s in a full run right after the test database was rebuilt (verifier V9).
+        deadline = time.monotonic() + 40
         status = None
         try:
             while time.monotonic() < deadline:
@@ -512,7 +514,9 @@ def test_blocked_index_jobs_never_block_uploads(redis_db_3):
             await arq_worker.close()
         return status
 
-    assert asyncio.run(run()) == "ready"
+    status = asyncio.run(run())
+    upload = get_document(upload_id)
+    assert status == "ready", f"status={status} tries={upload.tries} error={upload.error}"
     for document_id in waiting_ids:
         assert get_document(document_id).search_tries == 0
 
