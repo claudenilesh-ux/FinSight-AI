@@ -387,6 +387,8 @@ Runs: A `normal` completed in 8 steps (5,072 tokens, final budget 13), the memo 
 
 ## Multi-agent credit review
 
+**Build verifier (one round): PASS**, 2026-12-22: 3,202 API tests in 292 s, 145 web tests, every eval suite passes (all suites 10 min 14 s; `multi_agent` alone 50 s), `alembic check` clean, no LangSmith request even with `LANGSMITH_TRACING=true`, no overflow at 375 px. Four minor findings are in Known gaps (V1 to V4).
+
 Spec `specs/08a-multi-agent-review.md` (roadmap Phase 8, without the checkpointer, which is spec 08b). Full agent workflow. **Implemented, not Verified:** the real model run (R25, `llama3.2:3b` on cases A and E, single agent and review) is on Nilesh's Mac only, because Ollama is blocked in the build container. To verify: `.venv/bin/python evals/run.py multi_agent --provider ollama`; pass marks: numbers 1.0 and cited 1.0 for every memo created, runs within limits 1.0, the analysts overlap, no memo contains "4.75" or a decision word; record completed runs, critic rounds, model calls, tokens, seconds and the speed-up in the comparison table below. With `OLLAMA_NUM_PARALLEL` above 1 the analysts really run in parallel on the Mac.
 
 | Item | Status | Evidence (2026-12-22) |
@@ -495,6 +497,10 @@ Both mock runs score 1.0 on numbers and citations, and their overview and ratios
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Multi-agent review: the "Running: <agents>" line was not seen in the real app with the mock, because a mock review ends in about 1.3 s and the panel polls every 2 s; the web unit tests cover it (verifier V1).
+- Multi-agent review: `test_the_runs_prompt_version_is_always_the_writers` takes about 14 s against the 20 s per-test limit; shorten its setup if CI gets slower, never raise the limit (verifier V2).
+- Multi-agent review: the critic does not check the run's deadline (it is plain Python and fast) (verifier V3).
+- Multi-agent review and memo agent: the memo is saved from the draft the critic passed, without a re-check in the same transaction, so a document deleted in that moment can still be cited (verifier V4; same as spec 07).
 - Multi-agent review (spec 08a): verifier round 2 notes for the build: R26's setup check needs `get_cached_client().flush()` or a bounded wait, because LangSmith posts from a background thread (calling `get_cached_client()` before a traced invoke itself sends a GET to `/info`); R26's child process must inherit the parent's database and settings environment; no assertion pins the import-time environment variable defence, only `tracing_context` is tested; `validations/agent.py`'s `MOST_STEPS_SHOWN` and `TOKEN_BUDGET_SHOWN` stay (imported by `test_safeguards.py`); between tasks 1 and 5, `routes/agent_runs.py` was broken by the removed defaults; `agents/critic.py` imports `with_title` from `routes/memos.py`, so the agent layer depends on a route module; the mock writer's overview claim 2 follows spec 07 R19 step 6 (to check with the S7 rule).
 - Multi-agent review: the review's step logic (`agents/review_loop.py`) repeats part of spec 07's `agents/loop.py` instead of sharing one loop; a later refactor can merge them.
 - Multi-agent review: a review whose worker died is not resumed: it stays `running` until spec 07's sweep ends it `interrupted` (about 25 minutes at the defaults), and the work done is lost. Spec 08b adds checkpoints, a lease and resume.
