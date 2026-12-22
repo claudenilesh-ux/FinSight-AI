@@ -27,15 +27,25 @@ export interface CreditCase extends Omit<CaseCreate, 'loan_months' | 'interest_r
   created_at: string;
 }
 
+// Where a PDF is in the background reading: waiting, being read, done, or failed.
+export type DocumentStatus = 'queued' | 'processing' | 'ready' | 'failed';
+
 // Details of one uploaded PDF.
 export interface CaseDocument {
   id: string;
   case_id: string;
   filename: string;
   size_bytes: number;
-  page_count: number;
+  /** null until the background job has read the pages. */
+  page_count: number | null;
   pages_without_text: number[];
   uploaded_at: string;
+  status: DocumentStatus;
+  /** Why it could not be read, only when status is 'failed'. */
+  error: string | null;
+  processed_at: string | null;
+  /** How many times the background job has tried to read it. */
+  tries: number;
 }
 
 // The text of one PDF page.
@@ -109,6 +119,10 @@ export interface Analysis {
   figures: Figure[];
   ratios: Ratio[];
   warnings: string[];
+  /** Documents still waiting or being read. Their figures are not included yet. */
+  documents_processing: number;
+  /** Documents that failed. They are left out of the results. */
+  documents_failed: number;
 }
 
 // One source of an explanation: a PDF page that holds a figure the ratio uses.
@@ -151,6 +165,8 @@ export class CasesApi {
   }
 
   // Send one PDF. FormData is the standard way to send a file.
+  // The API answers 202 at once with the document as "queued": the pages are read later,
+  // in a background job.
   upload(caseId: string, file: File) {
     const body = new FormData();
     body.append('file', file);

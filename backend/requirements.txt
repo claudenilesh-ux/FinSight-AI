@@ -9,6 +9,10 @@ python-dotenv==1.2.4
 pymupdf==1.28.2
 # Calls the local Ollama model (backend/ai/providers.py). The tests use it too.
 httpx2==2.18.1
+# Background jobs (spec 04): the queue on Redis and the worker (backend/worker.py).
+arq==0.28.0
+# arq 0.28 needs redis below 6.
+redis==5.3.1
 
 # Tests
 pytest==9.2.0

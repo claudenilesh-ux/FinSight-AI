@@ -1,6 +1,6 @@
 # 03: LLM gateway and plain-language ratio explanations
 
-- **Status:** Approved (2026-12-21)
+- **Status:** Merged ([PR 5](https://github.com/claudenilesh-ux/FinSight-AI/pull/5))
 - **Roadmap item:** Phase 4, "LLM gateway and first AI feature" (Nilesh's list: item 5, LLM integration)
 - **Branch:** `feat/03-llm-gateway`
 - **Path:** full path with a separate judge, because this is an AI feature.

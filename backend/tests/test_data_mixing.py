@@ -11,7 +11,7 @@ from checks.document_type import classify_document
 from checks.ownership import check_ownership
 from pdf.figures import PageText
 from test_analysis import NEW_LOAN, YEAR_2025, analysis_of, run
-from test_documents import SAMPLES, make_pdf, new_case, upload
+from test_documents import SAMPLES, make_pdf, new_case, upload_ready
 
 PROFIT_AND_LOSS = "Dubai Star Trading LLC\nStatement of profit or loss\n"
 
@@ -30,11 +30,12 @@ def checks_of(result: dict) -> dict:
 
 
 # The review combined Al Noor's balance sheet with Dubai Star's cash flow.
-def test_document_of_another_company_is_left_out():
+def test_document_of_another_company_is_left_out(process_now):
     case_id = new_case("Al Noor Foods LLC")
-    upload(case_id, (SAMPLES / "1-balance-sheet.pdf").read_bytes(), "al-noor.pdf")
+    al_noor = (SAMPLES / "1-balance-sheet.pdf").read_bytes()
+    upload_ready(process_now, case_id, al_noor, "al-noor.pdf")
     cash_flow = (SAMPLES / "dubai-star-cash-flow-2025.pdf").read_bytes()
-    upload(case_id, cash_flow, "dubai-star.pdf")
+    upload_ready(process_now, case_id, cash_flow, "dubai-star.pdf")
     result = analysis_of(case_id)
 
     checks = checks_of(result)
@@ -56,19 +57,22 @@ def test_document_of_another_company_is_left_out():
     assert ratios["overdue_share"]["needs_review"] is None
 
 
-def test_case_of_a_third_company_uses_neither_document():
+def test_case_of_a_third_company_uses_neither_document(process_now):
     case_id = new_case("Gulf Steel Industries LLC")
-    upload(case_id, (SAMPLES / "1-balance-sheet.pdf").read_bytes(), "a.pdf")
-    upload(case_id, (SAMPLES / "dubai-star-cash-flow-2025.pdf").read_bytes(), "b.pdf")
+    al_noor = (SAMPLES / "1-balance-sheet.pdf").read_bytes()
+    dubai_star = (SAMPLES / "dubai-star-cash-flow-2025.pdf").read_bytes()
+    upload_ready(process_now, case_id, al_noor, "a.pdf")
+    upload_ready(process_now, case_id, dubai_star, "b.pdf")
     result = analysis_of(case_id)
     assert [check["ownership"] for check in result["documents"]] == ["mismatch", "mismatch"]
     assert {ratio["value"] for ratio in result["ratios"]} == {None}
 
 
 # A document that names no company at all needs checking before it is used.
-def test_document_without_a_company_name_is_left_out():
+def test_document_without_a_company_name_is_left_out(process_now):
     case_id = new_case()
-    upload(case_id, make_pdf("Statement of profit or loss\n" + YEAR_2025 + "AED\nRevenue 100"))
+    statement = make_pdf("Statement of profit or loss\n" + YEAR_2025 + "AED\nRevenue 100")
+    upload_ready(process_now, case_id, statement)
     result = analysis_of(case_id)
     check = result["documents"][0]
     assert (check["ownership"], check["use_for_calculations"]) == ("unverified", False)
@@ -97,11 +101,12 @@ def test_company_names_are_compared_without_legal_endings(document_text, expecte
 
 
 # The review added a policy with an example net profit, and got a 16.36% margin.
-def test_policy_figures_are_not_mixed_with_the_statements():
+def test_policy_figures_are_not_mixed_with_the_statements(process_now):
     case_id = new_case()
-    upload(case_id, make_pdf(PROFIT_AND_LOSS + YEAR_2025 + "AED\nRevenue 1,100"), "pl.pdf")
+    statement = make_pdf(PROFIT_AND_LOSS + YEAR_2025 + "AED\nRevenue 1,100")
+    upload_ready(process_now, case_id, statement, "pl.pdf")
     policy = "Dubai Star Trading LLC\nCredit policy\n" + YEAR_2025 + "AED\nNet profit 180"
-    upload(case_id, make_pdf(policy), "policy.pdf")
+    upload_ready(process_now, case_id, make_pdf(policy), "policy.pdf")
     result = analysis_of(case_id)
 
     check = checks_of(result)["policy.pdf"]
@@ -114,9 +119,10 @@ def test_policy_figures_are_not_mixed_with_the_statements():
     assert margin["problem"] == "Needs a clear figure for: net profit."
 
 
-def test_unknown_document_is_pending_verification():
+def test_unknown_document_is_pending_verification(process_now):
     case_id = new_case()
-    upload(case_id, make_pdf("Dubai Star Trading LLC\nSome notes\n" + YEAR_2025 + "AED\nRevenue 5"))
+    notes = make_pdf("Dubai Star Trading LLC\nSome notes\n" + YEAR_2025 + "AED\nRevenue 5")
+    upload_ready(process_now, case_id, notes)
     check = analysis_of(case_id)["documents"][0]
     assert (check["document_type"], check["use_for_calculations"]) == ("unknown", False)
     assert check["use_for_questions"] == "pending"

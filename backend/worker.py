@@ -1,0 +1,108 @@
+# The background worker. Start it from the backend folder with:
+#
+#     arq worker.WorkerSettings
+#
+# It takes "read this PDF" jobs from Redis (put there by the API, jobs/queue.py),
+# reads the pages in a pool of processes (pdf/parallel.py) and saves them
+# (jobs/documents.py). Once a minute it re-queues documents whose job was lost.
+
+import asyncio
+import logging
+from concurrent.futures import ProcessPoolExecutor
+
+from arq import cron
+from arq.connections import RedisSettings
+
+from jobs.documents import JOBS_AT_ONCE, SharedPool, arq_job_timeout, process_document, sweep_documents
+from jobs.settings import SettingsError, read_job_settings
+from pdf.parallel import PoolNotReady, new_pool, stop_pool
+
+logger = logging.getLogger("jobs")
+
+# The most runs arq allows for one job (see WorkerSettings.max_tries).
+ARQ_SAFETY_MOST_TRIES = 50
+
+# Check the settings when the worker starts: a wrong value stops it with a clear message.
+try:
+    SETTINGS = read_job_settings()
+except SettingsError as error:
+    raise SystemExit(f"Worker settings in .env: {error}") from None
+
+
+# Show the "jobs" log lines (one per job) in the worker's output.
+# The arq command sets up only its own "arq" logger, so we set up ours here.
+def set_up_job_logging() -> None:
+    job_logger = logging.getLogger("jobs")
+    job_logger.setLevel(logging.INFO)
+    if not job_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s: %(message)s", "%H:%M:%S"))
+        job_logger.addHandler(handler)
+    # Our handler prints the line; the root logger must not print it a second time.
+    job_logger.propagate = False
+
+
+# Start the page-reading pool, or return None when it does not start in time.
+# None means "no usable pool": the first job tries to start one again
+# (jobs/documents.py, current_pool), so a slow start never stops the worker.
+async def start_first_pool() -> ProcessPoolExecutor | None:
+    try:
+        # Starting the processes takes about a second, so it runs in a thread.
+        return await asyncio.to_thread(new_pool)
+    except PoolNotReady as error:
+        logger.warning("The page-reading pool did not start: %s The first job tries again.", error)
+        return None
+
+
+# Runs once when the worker starts: logging, the process pool, then the first sweep.
+async def startup(ctx: dict) -> None:
+    set_up_job_logging()
+    ctx["settings"] = SETTINGS
+    if SETTINGS.processing_delay_seconds > 0:
+        logger.warning(
+            "PROCESSING_DELAY_SECONDS is %g: every job waits on purpose. Use this only for evals.",
+            SETTINGS.processing_delay_seconds,
+        )
+
+    # One shared object, because arq gives each job its own copy of ctx.
+    ctx["shared_pool"] = SharedPool(await start_first_pool())
+
+    # Pick up documents uploaded while no worker ran (or while Redis was down).
+    # A failed sweep must not stop the worker: the next one runs within a minute.
+    try:
+        await sweep_documents(ctx)
+    except Exception as error:
+        logger.warning("The startup sweep failed: %s", type(error).__name__)
+
+
+# Runs once when the worker stops.
+async def shutdown(ctx: dict) -> None:
+    if "shared_pool" in ctx:
+        stop_pool(ctx["shared_pool"].pool)
+
+
+class WorkerSettings:
+    """What the arq command reads to start the worker (spec 04, R8)."""
+
+    functions = [process_document]
+    # Every minute, at second 0.
+    cron_jobs = [cron(sweep_documents, second=0)]
+    on_startup = startup
+    on_shutdown = shutdown
+    redis_settings = RedisSettings.from_dsn(SETTINGS.redis_url)
+    # Four files at a time, the same as the number of reading processes.
+    # They take turns to read in the pool (jobs/documents.py, SharedPool).
+    max_jobs = JOBS_AT_ONCE
+    # arq counts every Retry as a try, also the ones where our job gave its try back
+    # (a busy pool, a database error). The document's own tries column already stops
+    # a bad file after 3 real tries, so this is only a high safety cap against an
+    # endless loop. A low cap would let arq drop a good file, left "processing".
+    max_tries = ARQ_SAFETY_MOST_TRIES
+    # Results are in the database, so Redis keeps none.
+    keep_result = 0
+    # A job stopped by Ctrl+C or SIGTERM is run again.
+    retry_jobs = True
+    # Only a backstop: the job has its own timeout. It covers everything one job may
+    # do: 4 x JOB_TIMEOUT_SECONDS + 2 x 30 + 30 seconds (jobs/documents.py, arq_job_timeout).
+    # arq's lock on a running job lasts 10 seconds longer.
+    job_timeout = arq_job_timeout(SETTINGS.job_timeout_seconds)

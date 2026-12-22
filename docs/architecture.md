@@ -31,16 +31,16 @@ Principle: **deterministic core, AI at the edges.** Python owns the numbers and 
 
 ### 2.1 API and data *(built)*
 - FastAPI app with Pydantic request and response models; SQLAlchemy 2 tables; Alembic migrations.
-- Tables today: `credit_cases`, `case_documents` (original PDF bytes), `document_pages` (page text).
-- Planned tables: `chunks` (text, page, embedding `vector`, tsvector), `jobs`, `agent_runs`, `agent_steps`, `memos`, `memo_approvals`, `llm_calls`, `eval_runs`, `eval_results`, `users`, `audit_log`.
+- Tables today: `credit_cases`, `case_documents` (original PDF bytes, plus `status`, `tries` and `error` for background processing), `document_pages` (page text).
+- Planned tables: `chunks` (text, page, embedding `vector`, tsvector), `agent_runs`, `agent_steps`, `memos`, `memo_approvals`, `llm_calls`, `eval_runs`, `eval_results`, `users`, `audit_log`.
 
 ### 2.2 Ingestion pipeline
-1. Upload *(built)*: size, page and type checks; duplicate detection; page text with PyMuPDF behind a lock.
+1. Upload *(built)*: size, page and type checks and duplicate detection in the request; the page text is read afterwards by a background worker (step 6).
 2. **OCR** for pages without text (Tesseract / OCRmyPDF, free) so scanned statements work.
 3. **Table extraction** so figures come from table cells, not only lines of text.
 4. **Chunking**: split each page into chunks that keep the page number and section heading; overlap is small and measured by eval, not guessed.
 5. **Embeddings** with a free local model through Ollama (for example `nomic-embed-text`), stored in pgvector.
-6. Runs as a **background job**. Pages are processed **in parallel** in a process pool (PyMuPDF is not thread-safe, so processes, not threads), and embeddings are sent in batches with bounded concurrency.
+6. *(built)* Runs as a **background job** (Redis + arq; the document row holds the status, so no separate `jobs` table). Pages are processed **in parallel** in a process pool (PyMuPDF is not thread-safe, so processes, not threads), and embeddings are sent in batches with bounded concurrency.
 
 ### 2.3 Deterministic analysis engine *(built)*
 `backend/pdf/figures.py` and `backend/calculations/`: typed figures with source page and year, conflict detection, six ratios (four with limits), "Needs review" flags. Exposed to agents as **tools**, so agents ask for numbers instead of computing them. Coverage is also calculated with the requested loan. Next: configurable limits per lender or industry, label synonyms.

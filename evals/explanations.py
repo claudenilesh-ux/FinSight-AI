@@ -7,7 +7,7 @@
 #   broken_...   the mock never answers valid JSON
 # ollama_score() runs against a real local model (only with --provider ollama).
 
-from end_to_end import create_case, upload_sample
+from end_to_end import create_case, upload_sample, wait_for_documents
 
 DUBAI_STAR_VALUES = {
     "debt_service_coverage": "1.89",
@@ -23,14 +23,17 @@ AL_NOOR_FILES = ["1-balance-sheet.pdf", "2-profit-and-loss.pdf", "3-cash-flow.pd
 
 def dubai_star_case(api) -> str:
     case_id = create_case(api)
-    assert upload_sample(api, case_id, "dubai-star-trading-2025.pdf").status_code == 201
+    assert upload_sample(api, case_id, "dubai-star-trading-2025.pdf").status_code == 202
+    # The worker reads the pages in the background (spec 04). Wait for it.
+    wait_for_documents(api, case_id)
     return case_id
 
 
 def al_noor_case(api) -> str:
     case_id = create_case(api, "Al Noor Foods LLC")
     for filename in AL_NOOR_FILES:
-        assert upload_sample(api, case_id, filename).status_code == 201
+        assert upload_sample(api, case_id, filename).status_code == 202
+    wait_for_documents(api, case_id)
     return case_id
 
 

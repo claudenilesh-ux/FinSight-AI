@@ -5,6 +5,7 @@
 #   validations/   the rules for data coming in and the shape of data going out
 #   pdf/           opening PDFs and finding figures in their text
 #   calculations/  loan payments and ratios
+#   jobs/          the queue and the background job that reads the pages (spec 04)
 #   ai/            the language model: gateway, prompts, number check
 #   database/      the connection and the tables
 #   migrations/    the history of table changes
@@ -28,6 +29,7 @@ from ai.settings import read_settings
 
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import database_is_reachable
+from jobs.queue import JobQueue
 from routes.cases import router as cases_router
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
@@ -65,15 +67,31 @@ app.include_router(documents_router)
 app.include_router(explanations_router)
 
 
-# Checks that the API is running and can reach the database.
+# Checks that the API is running and can reach the database and the queue (Redis).
 # A monitor reads the status code: 200 means working, 503 means "not available".
+# Only the database decides the code: without the queue, uploads still work and wait
+# as "queued", so a down queue gives 200 with "queue": "unreachable".
 @app.get("/health")
-def health_check() -> JSONResponse:
+def health_check(queue: JobQueue) -> JSONResponse:
+    queue_state = "unreachable"
+    if queue.queue_is_reachable():
+        queue_state = "ok"
+
     if database_is_reachable():
-        body = {"status": "ok", "service": "finsight-ai", "database": "ok"}
+        body = {
+            "status": "ok",
+            "service": "finsight-ai",
+            "database": "ok",
+            "queue": queue_state,
+        }
         return JSONResponse(body, status_code=status.HTTP_200_OK)
     # The reason is in the server log, not here: it can name the host or the user.
-    body = {"status": "error", "service": "finsight-ai", "database": "unreachable"}
+    body = {
+        "status": "error",
+        "service": "finsight-ai",
+        "database": "unreachable",
+        "queue": queue_state,
+    }
     return JSONResponse(body, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 

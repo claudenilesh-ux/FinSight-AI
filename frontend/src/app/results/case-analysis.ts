@@ -2,7 +2,7 @@
 
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal, output, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
   Analysis,
@@ -47,6 +47,15 @@ const TYPE_WORDS = {
   unknown: 'Unknown',
 };
 
+// One word for where a document is: still being read, ready, or failed.
+// 'queued' and 'processing' give the same word, because neither changes the results.
+function stage(document: CaseDocument) {
+  if (document.status === 'ready' || document.status === 'failed') {
+    return document.status;
+  }
+  return 'unfinished';
+}
+
 @Component({
   imports: [DecimalPipe, NgTemplateOutlet],
   selector: 'app-case-analysis',
@@ -54,31 +63,82 @@ const TYPE_WORDS = {
   templateUrl: './case-analysis.html',
 })
 export class CaseAnalysis {
-  /** All documents of one case, at least one. A new list loads the results again. */
+  /** All documents of one case, at least one. The list is fetched again every 2 s while
+   *  a document is being read, so a new list alone does not load the results again. */
   readonly documents = input.required<CaseDocument[]>();
   // An output sends a message to the parent component. Here: "show me this figure's page".
   readonly showSource = output<Figure>();
 
   private readonly api = inject(CasesApi);
 
+  // The documents in one line of text, such as 'case-1 doc-1:ready doc-2:unfinished'.
+  // It changes only when a document is added, deleted, or becomes ready or failed.
+  // A computed() tells the code that uses it only when its value really changes, so a poll
+  // that brings the same list does not load the results again.
+  private readonly documentsKey = computed(() => {
+    const documents = this.documents();
+    const parts: string[] = [documents[0].case_id];
+    for (const document of documents) {
+      parts.push(`${document.id}:${stage(document)}`);
+    }
+    return parts.join(' ');
+  });
+
   // The API does all the arithmetic. This component only shows the results.
-  protected readonly analysis = httpResource<Analysis>(
-    () => `/api/cases/${this.documents()[0].case_id}/analysis`,
-  );
+  // They load again whenever documentsKey changes.
+  protected readonly analysis = httpResource<Analysis>(() => {
+    this.documentsKey(); // Reading the key here makes the results load again when it changes.
+    // untracked() reads the list without watching it, so a new list alone loads nothing.
+    // The case id is in the key too, so another case still loads its own results.
+    const caseId = untracked(() => this.documents()[0].case_id);
+    return `/api/cases/${caseId}/analysis`;
+  });
 
   // A linkedSignal goes back to its start value when its "source" changes.
-  // A new documents list (another case, an upload or a delete) loads the results again,
-  // so both of these are emptied: no old explanation stays next to new numbers.
+  // When the results load again (another case, an upload, a delete, or a document that
+  // became ready or failed), both of these are emptied: no old explanation stays next to
+  // new numbers. A poll that changes nothing keeps them.
 
   // The ratio being explained right now, or null. Only one runs at a time.
-  protected readonly explaining = linkedSignal<CaseDocument[], string | null>({
-    source: this.documents,
+  protected readonly explaining = linkedSignal<string, string | null>({
+    source: this.documentsKey,
     computation: () => null,
   });
   // The explanation shown under its row, or null when there is none.
-  protected readonly shown = linkedSignal<CaseDocument[], ShownExplanation | null>({
-    source: this.documents,
+  protected readonly shown = linkedSignal<string, ShownExplanation | null>({
+    source: this.documentsKey,
     computation: () => null,
+  });
+
+  // The note about documents that are still being read, or '' when there are none.
+  protected readonly processingNote = computed(() => {
+    if (!this.analysis.hasValue()) {
+      return '';
+    }
+    const count = this.analysis.value().documents_processing;
+    if (count === 0) {
+      return '';
+    }
+    if (count === 1) {
+      return '1 document still processing. Its figures are not included yet.';
+    }
+    return `${count} documents still processing. Their figures are not included yet.`;
+  });
+
+  // The note about documents that failed, or '' when there are none.
+  // Without it, the ratios would look as if the file was never uploaded.
+  protected readonly failedNote = computed(() => {
+    if (!this.analysis.hasValue()) {
+      return '';
+    }
+    const count = this.analysis.value().documents_failed;
+    if (count === 0) {
+      return '';
+    }
+    if (count === 1) {
+      return '1 document could not be processed and is not included.';
+    }
+    return `${count} documents could not be processed and are not included.`;
   });
 
   // Runs when the user clicks "Explain" on a ratio row.
@@ -91,9 +151,9 @@ export class CaseAnalysis {
     this.shown.set(null);
     this.explaining.set(ratio.name);
 
-    // Remember the documents now: if they change while we wait, the answer is old.
-    const documents = this.documents();
-    const caseId = documents[0].case_id;
+    // Remember the documents now: if the results load again while we wait, the answer is old.
+    const key = this.documentsKey();
+    const caseId = this.documents()[0].case_id;
     let answer: Explanation | null = null;
     try {
       // "await" waits here until the API has answered (up to a minute).
@@ -103,7 +163,7 @@ export class CaseAnalysis {
     }
 
     // The results were loaded again in the meantime: show nothing about the old ones.
-    if (this.documents() !== documents) {
+    if (this.documentsKey() !== key) {
       return;
     }
     this.explaining.set(null);

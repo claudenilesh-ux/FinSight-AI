@@ -1,17 +1,25 @@
 # The endpoints for PDFs: upload one, list them, get the text of each page, delete one.
+#
+# An upload only checks the file and saves it. Reading the text of the pages is slow,
+# so it runs later as a background job in the worker (jobs/documents.py, spec 04).
 
 import hashlib
+import logging
 from pathlib import PurePath
 from uuid import UUID
 
+import pymupdf
 from fastapi import APIRouter, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from database.connection import DbSession
 from database.tables import CaseRow, DocumentRow, PageRow
-from pdf.reader import clean_text, extract_pages
+from jobs.queue import JobQueue
+from pdf.reader import check_pdf, clean_text
 from validations.documents import Document, Page
+
+logger = logging.getLogger(__name__)
 
 # The largest PDF we accept: 10 MB (10,485,760 bytes). The web app uses the same limit.
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -20,6 +28,7 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 # If a request is bigger than this, FastAPI stops reading it and answers 413.
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64 * 1024
 TOO_BIG = "The file is larger than 10 MB."
+READ_LATER = "The PDF could not be read right now. Try again."
 
 # A router is a group of endpoints. All addresses here start with this prefix.
 router = APIRouter(prefix="/cases/{case_id}/documents", tags=["documents"])
@@ -53,52 +62,57 @@ def clean_filename(filename: str | None) -> str:
     return name
 
 
-# Upload one PDF to a case.
+# Upload one PDF to a case. 202 means "accepted, the work happens later":
+# the document starts as "queued" and the worker reads its pages.
 @router.post(
     "",
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_202_ACCEPTED,
     response_model=Document,
     max_body_size=MAX_REQUEST_BYTES,
 )
-def upload_document(case_id: UUID, file: UploadFile, session: DbSession) -> DocumentRow:
+def upload_document(
+    case_id: UUID, file: UploadFile, session: DbSession, queue: JobQueue
+) -> DocumentRow:
     require_case(session, case_id)
 
-    # Step 1: read the file and get the text of each page.
+    # Step 1: read the file and run the quick checks. No page text is read here.
     # Read at most one byte more than the limit, which is enough to know it is too big.
     content = file.file.read(MAX_FILE_BYTES + 1)
     # The request limit above leaves room for the extra parts, so check the file itself.
     if len(content) > MAX_FILE_BYTES:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=TOO_BIG)
     try:
-        page_texts = extract_pages(content)
+        # Opens the PDF and checks it: a PDF, no password, not damaged, 1 to 200 pages.
+        check_pdf(content)
     except ValueError as error:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
         ) from error
+    except (pymupdf.mupdf.FzErrorBase, RuntimeError) as error:
+        # Not a damaged file (check_pdf already turned those into a ValueError):
+        # the PDF library itself had a problem, for example it ran out of memory.
+        # The file may be fine, so ask to try again. Only the error's name is
+        # logged, never text from the file.
+        logger.warning("PDF library error during upload: %s", type(error).__name__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail=READ_LATER
+        ) from error
 
-    # Step 2: prepare one database row for each page. Page numbers start at 1.
-    pages = []
-    pages_without_text = []
-    for page_number, text in enumerate(page_texts, start=1):
-        pages.append(PageRow(page_number=page_number, text=text))
-        # A page without text is probably a scanned picture.
-        if text == "":
-            pages_without_text.append(page_number)
-
-    # Step 3: prepare the row for the document itself.
+    # Step 2: prepare the row for the document. The page count and the pages without
+    # text stay empty until the worker has read the pages.
     document = DocumentRow(
         case_id=case_id,
         filename=clean_filename(file.filename),
         # A fingerprint of the file, so we notice when the same file is sent twice.
         sha256=hashlib.sha256(content).hexdigest(),
         size_bytes=len(content),
-        page_count=len(pages),
-        pages_without_text=pages_without_text,
+        page_count=None,
+        pages_without_text=[],
         content=content,
-        pages=pages,
+        status="queued",
     )
 
-    # Step 4: save it. This also saves the pages.
+    # Step 3: save it.
     session.add(document)
     try:
         session.commit()
@@ -107,6 +121,14 @@ def upload_document(case_id: UUID, file: UploadFile, session: DbSession) -> Docu
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="This file is already attached to the case."
         ) from error
+
+    # Step 4: ask the worker to read it. Only after the commit, so the worker always
+    # finds the row. If Redis is down, the document stays "queued" and the worker's
+    # sweep picks it up later, so the upload still succeeds.
+    queued = queue.enqueue_document(document.id)
+    if not queued:
+        # The id only: never anything from the file.
+        logger.warning("Document %s was saved but not queued.", document.id)
     return document
 
 
@@ -123,9 +145,12 @@ def list_documents(case_id: UUID, session: DbSession) -> list[DocumentRow]:
 
 
 # Return the text of every page of one document.
+# A document that is not "ready" has no pages to show yet, so the answer is [].
 @router.get("/{document_id}/pages", response_model=list[Page])
 def list_pages(case_id: UUID, document_id: UUID, session: DbSession) -> list[PageRow]:
     document = find_document(session, case_id, document_id)
+    if document.status != "ready":
+        return []
     return document.pages
 
 
@@ -136,7 +161,9 @@ def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Res
     # Check the case first, then the document, so the error says what is missing.
     require_case(session, case_id)
     document = find_document(session, case_id, document_id)
-    # The pages go too: see cascade on DocumentRow.pages.
+    # The database deletes the pages too (ON DELETE CASCADE, see DocumentRow.pages).
+    # This works in every status, even while the worker is reading the file: its save
+    # then finds no document and gives up (jobs/documents.py).
     session.delete(document)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,0 +1,88 @@
+# The background job settings, read from the environment (.env).
+#
+# The worker checks them when it starts (worker.py), so a typo stops it at once
+# with a clear message instead of failing later in the middle of a job.
+
+import os
+from dataclasses import dataclass
+
+import redis
+from arq.connections import RedisSettings
+from dotenv import load_dotenv
+
+load_dotenv()
+
+DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/0"
+
+
+class SettingsError(ValueError):
+    """A job setting in .env has a value we cannot use."""
+
+
+@dataclass(frozen=True)
+class JobSettings:
+    redis_url: str  # where the queue lives, for example redis://127.0.0.1:6379/0
+    job_timeout_seconds: float  # the most reading one file may take (5 to 600)
+    processing_delay_seconds: float  # evals only: an extra wait inside each job (0 to 30)
+
+
+# What a wrong REDIS_URL says. The value itself is not repeated: it can hold a password.
+REDIS_URL_HELP = "REDIS_URL must be a Redis address like redis://127.0.0.1:6379/0 (redis:// or rediss://)."
+
+
+# The Redis address. The API needs only this setting.
+# Raises SettingsError for an address that is not a usable redis:// or rediss:// one,
+# for example "localhost:6379" without the scheme, or a port that is not a number.
+def read_redis_url() -> str:
+    url = os.environ.get("REDIS_URL", DEFAULT_REDIS_URL)
+    if not url.startswith("redis://") and not url.startswith("rediss://"):
+        raise SettingsError(REDIS_URL_HELP)
+    # arq reads the address the same way when it connects, so this finds a bad port too.
+    try:
+        RedisSettings.from_dsn(url)
+    except (RuntimeError, ValueError):
+        raise SettingsError(REDIS_URL_HELP) from None
+    # arq ignores options after "?", but the health check's Redis client uses them.
+    if not redis_client_accepts(url):
+        raise SettingsError(REDIS_URL_HELP)
+    return url
+
+
+# True when the Redis client (the one the health check uses) accepts the address,
+# including its options after "?", for example ?socket_timeout=5.
+# An unknown option like ?foo=bar raises TypeError, a wrong value raises ValueError.
+# Nothing connects here: make_connection only builds the connection object.
+def redis_client_accepts(url: str) -> bool:
+    try:
+        client = redis.Redis.from_url(url)
+    except (TypeError, ValueError):
+        return False
+    try:
+        client.connection_pool.make_connection()
+    except (TypeError, ValueError):
+        return False
+    finally:
+        client.close()
+    return True
+
+
+# Read a number of seconds and check that it is between lowest and highest.
+def read_seconds(name: str, default: str, lowest: float, highest: float) -> float:
+    text = os.environ.get(name, default)
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise SettingsError(f"{name} must be a number of seconds, not '{text}'.") from None
+    # Written this way round so "nan" (not a number) is refused too.
+    if seconds >= lowest and seconds <= highest:
+        return seconds
+    raise SettingsError(f"{name} must be between {lowest:g} and {highest:g} seconds, not '{text}'.")
+
+
+# Read every job setting and check it. Raises SettingsError with a clear message.
+def read_job_settings() -> JobSettings:
+    return JobSettings(
+        redis_url=read_redis_url(),
+        job_timeout_seconds=read_seconds("JOB_TIMEOUT_SECONDS", "120", 5, 600),
+        processing_delay_seconds=read_seconds("PROCESSING_DELAY_SECONDS", "0", 0, 30),
+    )

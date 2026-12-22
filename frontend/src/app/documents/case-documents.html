@@ -2,11 +2,11 @@
 <section class="panel documents" aria-labelledby="documents">
   <!-- tabindex="-1" lets the code move the focus here after a delete. -->
   <h2 id="documents" tabindex="-1">Documents</h2>
-  @if (documents.error()) {
+  @if (documentList() === undefined && documents.error()) {
     <p role="alert" class="error">Documents could not be loaded. Select the case again.</p>
-  } @else if (documents.value()?.length) {
+  } @else if (documentList()?.length) {
     <ul>
-      @for (document of documents.value(); track document.id) {
+      @for (document of documentList(); track document.id) {
         <li>
           <button
             type="button"
@@ -19,9 +19,16 @@
             </svg>
             <span>
               {{ document.filename }}
-              <small>
-                {{ document.page_count }} {{ document.page_count === 1 ? 'page' : 'pages' }}
-              </small>
+              <!-- The pages are read in the background, so the page count comes later. -->
+              @if (document.status === 'ready') {
+                <small>
+                  {{ document.page_count }} {{ document.page_count === 1 ? 'page' : 'pages' }}
+                </small>
+              } @else if (document.status === 'failed') {
+                <small class="failed">Could not be processed: {{ document.error }}</small>
+              } @else {
+                <small class="processing">Processing…</small>
+              }
             </span>
           </button>
           <!-- Delete in two steps, inside the page: "Delete", then "Yes" or "No". -->
@@ -56,7 +63,7 @@
               Delete
             </button>
           }
-          @if (document.pages_without_text.length) {
+          @if (document.status === 'ready' && document.pages_without_text.length) {
             <p class="error">
               No readable text on page {{ document.pages_without_text.join(', ') }}
             </p>
@@ -64,6 +71,13 @@
         </li>
       }
     </ul>
+    <!-- A refresh failed: the last list stays, and polling tries again. -->
+    @if (refreshFailed()) {
+      <p class="note refresh-failed" role="status">Could not refresh the list. Trying again…</p>
+    }
+    @if (pollingGaveUp() && unfinishedCount() > 0) {
+      <p class="note still-processing">Still processing. Refresh to check again.</p>
+    }
   }
 
   <!-- Choose or drop files here, then press Upload. -->
@@ -93,14 +107,11 @@
   <p role="status">{{ message() }}</p>
 </section>
 
-@if (documents.hasValue()) {
+@if (documentList(); as list) {
   <div class="panel results">
-    @if (documents.value().length) {
+    @if (list.length) {
       <!-- The ratios and figures. This is another component: results/case-analysis.ts. -->
-      <app-case-analysis
-        [documents]="documents.value()"
-        (showSource)="showSource($event, documents.value())"
-      />
+      <app-case-analysis [documents]="list" (showSource)="showSource($event, list)" />
     } @else {
       <div class="empty">
         <h2>No documents yet</h2>
@@ -111,11 +122,15 @@
       </div>
     }
 
-    @if (openedDocument(); as document) {
+    @if (shownDocument(); as document) {
       <!-- The text we read from the opened PDF, page by page. -->
       <section class="source" aria-labelledby="source">
         <h2 id="source">Text found in {{ document.filename }}</h2>
-        @if (pages.error()) {
+        @if (document.status === 'failed') {
+          <p class="error">Could not be processed: {{ document.error }}</p>
+        } @else if (document.status !== 'ready') {
+          <p class="note">Pages are not ready yet.</p>
+        } @else if (pages.error()) {
           <p role="alert" class="error">The text could not be loaded.</p>
         } @else if (pages.hasValue()) {
           @for (page of pages.value(); track page.page_number) {

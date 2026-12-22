@@ -63,6 +63,10 @@ class DocumentRow(Base):
     __table_args__ = (
         # The same file cannot be saved twice in one case.
         UniqueConstraint("case_id", "sha256", name="uq_case_documents_case_file"),
+        CheckConstraint(
+            "status IN ('queued', 'processing', 'ready', 'failed')",
+            name="ck_case_documents_status",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -72,7 +76,8 @@ class DocumentRow(Base):
     # A fingerprint of the file. Two identical files have the same fingerprint.
     sha256: Mapped[str] = mapped_column(String(64))
     size_bytes: Mapped[int]
-    page_count: Mapped[int]
+    # Empty until the background job has read the pages.
+    page_count: Mapped[int | None]
     # Pages that are probably scans, so nobody mistakes "no text" for "nothing there".
     pages_without_text: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     # ponytail: files live in PostgreSQL; move to object storage if the database gets large.
@@ -81,10 +86,34 @@ class DocumentRow(Base):
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+    # Background processing (spec 04).
+    # "queued": waiting for the worker. "processing": the worker is reading the pages.
+    # "ready": pages are saved. "failed": the file could not be read, see error.
+    # A new upload starts as "queued". Rows that existed before this column
+    # were already read, so the database default is "ready".
+    status: Mapped[str] = mapped_column(
+        String(20), default="queued", server_default="ready"
+    )
+    # Why processing failed, in one short sentence (at most 300 characters).
+    error: Mapped[str | None] = mapped_column(String(300))
+    # When the pages were saved.
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How many times the worker has started reading this file.
+    tries: Mapped[int] = mapped_column(default=0, server_default="0")
+    # When status last changed. The sweep uses it to find jobs that got stuck.
+    status_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
     # document.pages gives all the pages of this document, in order.
     # cascade: when a document is deleted, its pages are deleted with it.
+    # passive_deletes: let the database delete the pages (ON DELETE CASCADE),
+    # so a delete never fights with a background job that is saving pages.
     pages: Mapped[list["PageRow"]] = relationship(
-        order_by="PageRow.page_number", cascade="all, delete-orphan"
+        order_by="PageRow.page_number",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
 
 
@@ -95,7 +124,7 @@ class PageRow(Base):
 
     # Document id and page number together identify one page.
     document_id: Mapped[UUID] = mapped_column(
-        ForeignKey("case_documents.id"), primary_key=True
+        ForeignKey("case_documents.id", ondelete="CASCADE"), primary_key=True
     )
     page_number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     text: Mapped[str] = mapped_column(Text)

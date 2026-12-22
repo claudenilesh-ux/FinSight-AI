@@ -110,6 +110,8 @@ const ANALYSIS: Analysis = {
     },
   ],
   warnings: ['Check the documents before using these ratios.'],
+  documents_processing: 0,
+  documents_failed: 0,
 };
 
 it('shows results with their source page, and the reason when there is no result', async () => {
@@ -393,10 +395,129 @@ it('shows the Explain button also for a ratio with a value but no limit', async 
   button.click();
   fixture.detectChanges();
   expect(explainButton(page, 'Debt to equity')!.textContent!.trim()).toBe('Explaining…');
-  http.expectOne('/api/cases/case-1/ratios/debt_to_equity/explanation').flush(
-    answer({ ratio: 'debt_to_equity', explanation: 'It has 0.88 of debt for each 1 of equity.' }),
-  );
+  http
+    .expectOne('/api/cases/case-1/ratios/debt_to_equity/explanation')
+    .flush(
+      answer({ ratio: 'debt_to_equity', explanation: 'It has 0.88 of debt for each 1 of equity.' }),
+    );
   await settle(fixture);
   expect(explanationArea(page, 'Debt to equity').textContent).toContain('0.88 of debt');
   http.verify();
+});
+
+// ---- Background reading: when the results load again, and the "still processing" note ----
+
+// A document of case-1 with only the fields the results look at.
+function doc(id: string, status: CaseDocument['status']) {
+  return { id: id, case_id: 'case-1', status: status } as CaseDocument;
+}
+
+// Show an explanation of the current ratio, so a test can see whether it survives.
+async function openExplanation(fixture: ComponentFixture<CaseAnalysis>, page: HTMLElement) {
+  explainButton(page, 'Current ratio')!.click();
+  TestBed.inject(HttpTestingController).expectOne(EXPLAIN_URL).flush(answer({}));
+  await settle(fixture);
+  expect(explanationArea(page, 'Current ratio').textContent).toContain('AI draft');
+}
+
+it('keeps the results and the explanation when a poll changes nothing', async () => {
+  const { fixture, http, page } = await showResults();
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'queued')]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  await settle(fixture);
+  await openExplanation(fixture, page);
+
+  // A poll brings a new list with the same statuses: nothing is loaded again.
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'queued')]);
+  await settle(fixture);
+  // From queued to processing changes nothing in the results either.
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'processing')]);
+  await settle(fixture);
+  http.expectNone('/api/cases/case-1/analysis');
+  expect(explanationArea(page, 'Current ratio').textContent).toContain('AI draft');
+  http.verify();
+});
+
+it('loads the results again when a document becomes ready or failed', async () => {
+  const { fixture, http, page } = await showResults();
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'processing')]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  await settle(fixture);
+  await openExplanation(fixture, page);
+
+  // Ready: the results load again and the old explanation is cleared.
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'ready')]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  await settle(fixture);
+  expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe('');
+
+  // A new upload (queued), then that file failing: each loads the results again.
+  fixture.componentRef.setInput('documents', [
+    doc('doc-1', 'ready'),
+    doc('doc-2', 'ready'),
+    doc('doc-3', 'queued'),
+  ]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  await settle(fixture);
+  fixture.componentRef.setInput('documents', [
+    doc('doc-1', 'ready'),
+    doc('doc-2', 'ready'),
+    doc('doc-3', 'failed'),
+  ]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  await settle(fixture);
+  http.verify();
+});
+
+it('says how many documents are still processing, in singular or plural', async () => {
+  const note = (page: HTMLElement) => page.querySelector('p.processing');
+
+  const one = await showResults({ ...ANALYSIS, documents_processing: 1 });
+  expect(note(one.page)!.textContent!.trim()).toBe(
+    '1 document still processing. Its figures are not included yet.',
+  );
+  TestBed.resetTestingModule();
+
+  const two = await showResults({ ...ANALYSIS, documents_processing: 2 });
+  expect(note(two.page)!.textContent!.trim()).toBe(
+    '2 documents still processing. Their figures are not included yet.',
+  );
+  TestBed.resetTestingModule();
+
+  const none = await showResults(ANALYSIS);
+  expect(note(none.page)).toBeNull();
+  expect(none.page.textContent).not.toContain('still processing');
+});
+
+it('says how many documents could not be processed, in singular or plural', async () => {
+  const note = (page: HTMLElement) => page.querySelector('p.failed');
+
+  const one = await showResults({ ...ANALYSIS, documents_failed: 1 });
+  expect(note(one.page)!.textContent!.trim()).toBe(
+    '1 document could not be processed and is not included.',
+  );
+  TestBed.resetTestingModule();
+
+  const two = await showResults({ ...ANALYSIS, documents_failed: 2 });
+  expect(note(two.page)!.textContent!.trim()).toBe(
+    '2 documents could not be processed and are not included.',
+  );
+  TestBed.resetTestingModule();
+
+  const none = await showResults(ANALYSIS);
+  expect(note(none.page)).toBeNull();
+  expect(none.page.textContent).not.toContain('could not be processed');
+});
+
+it('shows the processing note and the failed note together', async () => {
+  const { page } = await showResults({ ...ANALYSIS, documents_processing: 1, documents_failed: 1 });
+  expect(page.querySelector('p.processing')!.textContent).toContain('1 document still processing');
+  expect(page.querySelector('p.failed')!.textContent).toContain(
+    '1 document could not be processed',
+  );
 });

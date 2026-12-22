@@ -3,7 +3,7 @@
 ```mermaid
 flowchart TD
   ASK[Nilesh asks for a feature] --> O[Orchestrator writes the spec]
-  O --> OK1{Nilesh approves the spec}
+  O --> OK1{Verifier passes the spec}
   OK1 --> EV[Orchestrator writes the evals]
   EV --> W1[Worker 1] & W2[Worker 2]
   W1 & W2 --> V{Verifier}
@@ -27,6 +27,10 @@ Open the `FinSightAI` folder in Claude Code and type:
 ```
 
 To continue later, name the spec: `/feature continue specs/01-login.md`.
+
+## Spec approval
+
+Nilesh's rule (2026-12-21): a spec counts as approved once the verifier passes it, and the build starts at once. He still sees the spec, and he can stop or change it at any time. Merging (Nilesh's rule, 2026-12-21): Claude owns the merge. A feature is merged once the verifier, the judge (where the path has one), all tests and evals, the GitHub checks and the GitHub review on the newest commit are clean, and then the next feature in the build order starts. Steps that need Nilesh's Mac, such as a real Ollama run, are listed for him and do not block the rest.
 
 ## Small features: the quick path
 

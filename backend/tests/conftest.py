@@ -2,6 +2,7 @@
 
 # Pytest loads this file automatically before it runs any test.
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -18,6 +19,16 @@ load_dotenv()
 # replace get_provider (see test_explanations.py).
 os.environ["LLM_PROVIDER"] = "mock"
 os.environ["LLM_MOCK_MODE"] = "normal"
+
+# The tests never use your Redis database (0). The few tests that need a real Redis
+# use database 3; all other tests get the fake queue below.
+redis_base = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
+if redis_base.count("/") > 2:
+    redis_base = redis_base.rsplit("/", 1)[0]
+os.environ["REDIS_URL"] = f"{redis_base}/3"
+# Fixed job settings, whatever .env says.
+os.environ["JOB_TIMEOUT_SECONDS"] = "120"
+os.environ["PROCESSING_DELAY_SECONDS"] = "0"
 
 # Use the same database server, but a separate database called finsight_test.
 # Your real cases are never touched by the tests.
@@ -47,3 +58,43 @@ def empty_tables():
     assert engine.url.database == "finsight_test"
     with engine.begin() as connection:
         connection.execute(text("TRUNCATE credit_cases CASCADE"))
+
+
+# Every test gets a fake queue instead of Redis (spec 04). It writes down the ids of
+# the documents an upload queued: fake_queue.enqueued. Set fake_queue.reachable = False
+# to act as if Redis were down. A test that needs the real queue removes the override.
+@pytest.fixture(autouse=True)
+def fake_queue():
+    from jobs.queue import FakeQueue, get_queue
+    from main import app
+
+    queue = FakeQueue()
+
+    def use_fake_queue() -> FakeQueue:
+        return queue
+
+    app.dependency_overrides[get_queue] = use_fake_queue
+    yield queue
+    app.dependency_overrides.pop(get_queue, None)
+
+
+# Read the pages in a thread, the way the worker reads a short file. No process pool.
+async def read_in_thread(content: bytes, pool) -> list[str]:
+    from pdf.reader import extract_pages
+
+    return await asyncio.to_thread(extract_pages, content)
+
+
+# process_now(document_id) runs the background job at once, inside the test, and
+# returns its result ("ready", "failed", "gone" or "skipped"). Route tests upload,
+# call process_now, then read the pages or the analysis.
+@pytest.fixture
+def process_now():
+    from jobs.documents import process_document
+    from jobs.settings import read_job_settings
+
+    def run_job(document_id) -> str:
+        ctx = {"settings": read_job_settings(), "reader": read_in_thread}
+        return asyncio.run(process_document(ctx, str(document_id)))
+
+    return run_job

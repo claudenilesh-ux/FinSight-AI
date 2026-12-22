@@ -3,6 +3,7 @@
 # Add a story by writing a function whose name starts with "story_".
 # Its first line describes it. A failed assert means the story failed.
 
+import time
 from pathlib import Path
 
 SAMPLES = Path(__file__).parents[1] / "samples"
@@ -27,7 +28,24 @@ def upload_sample(api, case_id: str, filename: str):
     return api.post(f"/cases/{case_id}/documents", files={"file": (filename, content)})
 
 
+# Since spec 04 an upload answers 202 and a worker reads the pages in the background.
+# Wait until no document of the case is still "queued" or "processing".
+def wait_for_documents(api, case_id: str, seconds: int = 30) -> list[dict]:
+    deadline = time.monotonic() + seconds
+    while True:
+        documents = api.get(f"/cases/{case_id}/documents").json()
+        unfinished = []
+        for document in documents:
+            if document["status"] in ("queued", "processing"):
+                unfinished.append(document["filename"])
+        if not unfinished:
+            return documents
+        assert time.monotonic() < deadline, f"still processing after {seconds} s: {unfinished}"
+        time.sleep(0.3)
+
+
 def get_analysis(api, case_id: str) -> dict:
+    wait_for_documents(api, case_id)
     response = api.get(f"/cases/{case_id}/analysis")
     assert response.status_code == 200, response.text
     return response.json()
@@ -40,7 +58,7 @@ def story_analyst_reviews_a_case(api):
     assert case_id in listed_ids
 
     uploaded = upload_sample(api, case_id, "dubai-star-trading-2025.pdf")
-    assert uploaded.status_code == 201, uploaded.text
+    assert uploaded.status_code == 202, uploaded.text
 
     revenue = None
     for figure in get_analysis(api, case_id)["figures"]:
@@ -62,6 +80,7 @@ def story_cases_stay_separate(api):
     first_case = create_case(api)
     second_case = create_case(api)
     document_id = upload_sample(api, first_case, "dubai-star-trading-2025.pdf").json()["id"]
+    wait_for_documents(api, first_case)
 
     assert api.get(f"/cases/{second_case}/documents").json() == []
     stolen = api.get(f"/cases/{second_case}/documents/{document_id}/pages")
@@ -73,7 +92,7 @@ def story_cases_stay_separate(api):
 def story_bad_files_change_nothing(api):
     """A file that is not a PDF and a repeated file are refused, and the results stay the same."""
     case_id = create_case(api, "Al Noor Foods LLC")
-    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 201
+    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 202
     before = get_analysis(api, case_id)
 
     fake = api.post(f"/cases/{case_id}/documents", files={"file": ("fake.pdf", b"not a pdf")})
@@ -87,8 +106,8 @@ def story_bad_files_change_nothing(api):
 def story_documents_of_two_companies_are_not_mixed(api):
     """Al Noor's balance sheet and Dubai Star's cash flow never give ratios together."""
     case_id = create_case(api, "Al Noor Foods LLC")
-    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 201
-    assert upload_sample(api, case_id, "dubai-star-cash-flow-2025.pdf").status_code == 201
+    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 202
+    assert upload_sample(api, case_id, "dubai-star-cash-flow-2025.pdf").status_code == 202
     analysis = get_analysis(api, case_id)
 
     checks = {check["filename"]: check for check in analysis["documents"]}
@@ -119,10 +138,11 @@ def delete_document(api, case_id: str, document_id: str):
 
 
 def story_health_checks_the_database(api):
-    """The health check says the database is reachable."""
+    """The health check says the database and the job queue are reachable."""
     response = api.get("/health")
     assert response.status_code == 200, response.text
-    assert response.json() == {"status": "ok", "service": "finsight-ai", "database": "ok"}
+    expected = {"status": "ok", "service": "finsight-ai", "database": "ok", "queue": "ok"}
+    assert response.json() == expected
 
 
 def story_analyst_deletes_a_wrong_document(api):
@@ -155,7 +175,7 @@ def story_analyst_deletes_a_wrong_document(api):
     assert again.json()["detail"] == "Document not found"
 
     # The same file can be uploaded again after it was deleted.
-    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 201
+    assert upload_sample(api, case_id, "1-balance-sheet.pdf").status_code == 202
     restored = get_analysis(api, case_id)
     assert find_by_name(restored["ratios"], "current_ratio")["value"] == "1.10"
 

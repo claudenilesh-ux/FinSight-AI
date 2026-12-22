@@ -24,10 +24,23 @@ const DOCUMENT: CaseDocument = {
   page_count: 2,
   pages_without_text: [2],
   uploaded_at: '2026-12-21T05:40:00Z',
+  status: 'ready',
+  error: null,
+  processed_at: '2026-12-21T05:40:03Z',
+  tries: 1,
+};
+// The same document before the background job has read it.
+const QUEUED: CaseDocument = {
+  ...DOCUMENT,
+  status: 'queued',
+  page_count: null,
+  pages_without_text: [],
+  processed_at: null,
+  tries: 0,
 };
 const LIST = '/api/cases/case-1/documents';
 const ANALYSIS = '/api/cases/case-1/analysis';
-const NOTHING = { documents: [], figures: [], ratios: [], warnings: [] };
+const NOTHING = { documents: [], figures: [], ratios: [], warnings: [], documents_processing: 0 };
 
 describe('CaseDocuments', () => {
   let fixture: ComponentFixture<CaseDocuments>;
@@ -48,9 +61,16 @@ describe('CaseDocuments', () => {
 
   afterEach(() => http.verify());
 
+  afterEach(() => vi.useRealTimers());
+
   // Not whenStable(): one answer can start the next request, so it would wait forever.
   async function render() {
-    await new Promise((done) => setTimeout(done));
+    if (vi.isFakeTimers()) {
+      // With fake timers, a real wait would never end: move the fake clock by 0 ms instead.
+      await vi.advanceTimersByTimeAsync(0);
+    } else {
+      await new Promise((done) => setTimeout(done));
+    }
     fixture.detectChanges();
   }
 
@@ -96,19 +116,24 @@ describe('CaseDocuments', () => {
     expect(articles[1].textContent).toContain('may be a scan');
   });
 
-  it('uploads the chosen file, then refreshes the list and opens the text', async () => {
+  it('uploads the chosen file, then refreshes the list and opens it', async () => {
     await reply(LIST, []);
     const file = new File(['%PDF-'], 'statement.pdf');
     choose(file);
 
+    // The API answers 202 with a queued document: its pages are read later.
     const post = http.expectOne({ method: 'POST', url: LIST });
     expect((post.request.body as FormData).get('file')).toEqual(file);
-    post.flush(DOCUMENT);
+    post.flush(QUEUED, { status: 202, statusText: 'Accepted' });
     await render();
-    await reply(LIST, [DOCUMENT]);
-    await reply(ANALYSIS, NOTHING);
-    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue' }]);
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
     expect(page.querySelector('[role=status]')!.textContent).toContain('statement.pdf uploaded');
+    // The opened file is not read yet, so its pages are not asked for.
+    expect(page.querySelector('#source')!.parentElement!.textContent).toContain(
+      'Pages are not ready yet.',
+    );
+    http.expectNone(`${LIST}/doc-1/pages`);
   });
 
   it('loads the results again when another document is added', async () => {
@@ -426,13 +451,344 @@ describe('CaseDocuments', () => {
     for (const item of deleteButtons()) {
       expect(item.disabled).toBe(true);
     }
-    http.expectOne({ method: 'POST', url: LIST }).flush({ ...DOCUMENT, id: 'doc-3' });
+    const added = { ...DOCUMENT, id: 'doc-3' };
+    http.expectOne({ method: 'POST', url: LIST }).flush(added);
     await render();
-    await reply(LIST, [DOCUMENT, CASH]);
+    await reply(LIST, [DOCUMENT, CASH, added]);
     await reply(ANALYSIS, NOTHING);
     await reply(`${LIST}/doc-3/pages`, []);
     for (const item of deleteButtons()) {
       expect(item.disabled).toBe(false);
     }
+  });
+
+  // --- Background reading: status labels, polling and the page viewer ---
+
+  const PROCESSING: CaseDocument = { ...QUEUED, status: 'processing', tries: 1 };
+  const FAILED: CaseDocument = {
+    ...QUEUED,
+    id: 'doc-9',
+    filename: 'broken.pdf',
+    status: 'failed',
+    error: 'The PDF is damaged.',
+    tries: 1,
+  };
+  const STILL_PROCESSING = 'Still processing. Refresh to check again.';
+  const REFRESH_FAILED = 'Could not refresh the list. Trying again…';
+
+  // The row of the list that shows this file name.
+  function row(filename: string) {
+    const rows = Array.from(page.querySelectorAll<HTMLElement>('section.documents li'));
+    const found = rows.find((item) => item.textContent!.includes(filename));
+    if (found === undefined) {
+      throw new Error(`No row for ${filename}`);
+    }
+    return found;
+  }
+
+  // The area at the bottom that shows the text of the opened file.
+  function viewer() {
+    return page.querySelector<HTMLElement>('section.source')!;
+  }
+
+  // Move the fake clock on, then update the screen.
+  async function wait(milliseconds: number) {
+    await vi.advanceTimersByTimeAsync(milliseconds);
+    fixture.detectChanges();
+  }
+
+  it('shows "Processing…" without a page count, and the reason for a failed file', async () => {
+    const cash = { ...PROCESSING, id: 'doc-2', filename: 'cash.pdf' };
+    await reply(LIST, [QUEUED, cash, FAILED]);
+    await reply(ANALYSIS, NOTHING);
+
+    expect(row('statement.pdf').textContent).toContain('Processing…');
+    expect(row('statement.pdf').textContent).not.toMatch(/page/);
+    expect(row('cash.pdf').textContent).toContain('Processing…');
+    expect(row('broken.pdf').textContent).toContain('Could not be processed: The PDF is damaged.');
+    expect(row('broken.pdf').textContent).not.toContain('Processing…');
+    // A failed file can still be deleted.
+    expect(row('broken.pdf').querySelector('button.delete')).not.toBeNull();
+  });
+
+  it('shows the page count and no "Processing…" for a ready file', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    expect(row('statement.pdf').textContent).toContain('2 pages');
+    expect(row('statement.pdf').textContent).not.toContain('Processing…');
+  });
+
+  it('asks for the list every 2 seconds while a file is unfinished, then stops', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
+
+    // Not before 2 seconds.
+    await wait(1999);
+    http.expectNone({ method: 'GET', url: LIST });
+    await wait(1);
+    await reply(LIST, [PROCESSING]);
+    expect(row('statement.pdf').textContent).toContain('Processing…');
+
+    await wait(2000);
+    await reply(LIST, [DOCUMENT]);
+    // It became ready: the label goes, the page count shows, and the results load again.
+    await reply(ANALYSIS, NOTHING);
+    expect(row('statement.pdf').textContent).toContain('2 pages');
+    expect(row('statement.pdf').textContent).not.toContain('Processing…');
+
+    // Nothing is unfinished any more: no more polling.
+    await wait(10000);
+    http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('keeps the list and polls again after a poll that failed', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+
+    // One poll fails: the last list stays, with a short note instead of the full error.
+    await wait(2000);
+    http
+      .expectOne({ method: 'GET', url: LIST })
+      .flush('down', { status: 500, statusText: 'Server Error' });
+    await render();
+    const documents = page.querySelector('section.documents')!;
+    expect(row('statement.pdf').textContent).toContain('Processing…');
+    expect(documents.textContent).toContain(REFRESH_FAILED);
+    expect(documents.textContent).not.toContain('Documents could not be loaded');
+    // The results stay too, and do not load again.
+    expect(page.querySelector('app-case-analysis')).not.toBeNull();
+    http.expectNone({ method: 'GET', url: ANALYSIS });
+
+    // The next poll works: the file is ready and the note goes away.
+    await wait(2000);
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    expect(row('statement.pdf').textContent).toContain('2 pages');
+    expect(documents.textContent).not.toContain(REFRESH_FAILED);
+  });
+
+  it('keeps polling after several failed polls, and still stops after 5 minutes', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+
+    // Every poll fails for 5 minutes.
+    for (let i = 1; i < 150; i++) {
+      await wait(2000);
+      http
+        .expectOne({ method: 'GET', url: LIST })
+        .flush('down', { status: 500, statusText: 'Server Error' });
+      await render();
+    }
+    await wait(2000);
+    http.expectNone({ method: 'GET', url: LIST });
+    const documents = page.querySelector('section.documents')!;
+    expect(documents.textContent).toContain(STILL_PROCESSING);
+    // It no longer says it is trying again, because it is not.
+    expect(documents.textContent).not.toContain(REFRESH_FAILED);
+    await wait(60000);
+    http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('shows the full error when the first load of the list fails', async () => {
+    vi.useFakeTimers();
+    http
+      .expectOne({ method: 'GET', url: LIST })
+      .flush('down', { status: 500, statusText: 'Server Error' });
+    await render();
+    const documents = page.querySelector('section.documents')!;
+    expect(documents.textContent).toContain('Documents could not be loaded');
+    expect(documents.textContent).not.toContain(REFRESH_FAILED);
+    await wait(10000);
+    http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('does not poll when every file is ready or failed', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [DOCUMENT, FAILED]);
+    await reply(ANALYSIS, NOTHING);
+    await wait(10000);
+    http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('stops polling the old case when another case is opened', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2' });
+    fixture.detectChanges();
+    await reply('/api/cases/case-2/documents', []);
+    await wait(10000);
+    http.expectNone({ method: 'GET', url: LIST });
+    http.expectNone({ method: 'GET', url: '/api/cases/case-2/documents' });
+  });
+
+  it('polls the new case when it has an unfinished file', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2' });
+    fixture.detectChanges();
+    const other = { ...QUEUED, case_id: 'case-2' };
+    await reply('/api/cases/case-2/documents', [other]);
+    await reply('/api/cases/case-2/analysis', NOTHING);
+    await wait(2000);
+    await reply('/api/cases/case-2/documents', [other]);
+    http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('does not poll during a delete, and goes on after it', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED, CASH]);
+    await reply(ANALYSIS, NOTHING);
+
+    // Delete the ready file while the other one is still queued.
+    deleteButtons()[1].click();
+    fixture.detectChanges();
+    button('Yes')!.click();
+    fixture.detectChanges();
+    const request = http.expectOne({ method: 'DELETE', url: `${LIST}/doc-2` });
+    await wait(6000);
+    http.expectNone({ method: 'GET', url: LIST });
+
+    // The delete works: the list loads once, and polling goes on.
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await render();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+    await wait(2000);
+    await reply(LIST, [QUEUED]);
+  });
+
+  it('goes on polling after a delete that failed', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED, CASH]);
+    await reply(ANALYSIS, NOTHING);
+    deleteButtons()[1].click();
+    fixture.detectChanges();
+    button('Yes')!.click();
+    fixture.detectChanges();
+    const request = http.expectOne({ method: 'DELETE', url: `${LIST}/doc-2` });
+    await wait(3000);
+    http.expectNone({ method: 'GET', url: LIST });
+
+    request.flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    await wait(2000);
+    await reply(LIST, [QUEUED, CASH]);
+  });
+
+  it('stops after 5 minutes and says so, and a new upload starts again', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+
+    // 5 minutes are 150 polls of 2 seconds. The file never becomes ready.
+    for (let i = 1; i < 150; i++) {
+      await wait(2000);
+      await reply(LIST, [QUEUED]);
+    }
+    expect(page.textContent).not.toContain(STILL_PROCESSING);
+    await wait(2000);
+    http.expectNone({ method: 'GET', url: LIST });
+    expect(page.querySelector('section.documents')!.textContent).toContain(STILL_PROCESSING);
+    await wait(60000);
+    http.expectNone({ method: 'GET', url: LIST });
+
+    // A new upload polls for another 5 minutes, and the message goes away.
+    choose(new File(['%PDF-'], 'cash.pdf'));
+    const added = { ...QUEUED, id: 'doc-2', filename: 'cash.pdf' };
+    http.expectOne({ method: 'POST', url: LIST }).flush(added);
+    await render();
+    await reply(LIST, [QUEUED, added]);
+    await reply(ANALYSIS, NOTHING);
+    expect(page.textContent).not.toContain(STILL_PROCESSING);
+    await wait(2000);
+    await reply(LIST, [QUEUED, added]);
+  });
+
+  it('starts the 5 minutes again when another case is opened', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+    // 4 minutes on case-1.
+    for (let i = 0; i < 120; i++) {
+      await wait(2000);
+      await reply(LIST, [QUEUED]);
+    }
+
+    fixture.componentRef.setInput('case', { ...CASE, id: 'case-2' });
+    fixture.detectChanges();
+    const other = { ...QUEUED, case_id: 'case-2' };
+    const otherList = '/api/cases/case-2/documents';
+    await reply(otherList, [other]);
+    await reply('/api/cases/case-2/analysis', NOTHING);
+    // 2 more minutes: case-2 is still polled, because its 5 minutes started at the change.
+    for (let i = 0; i < 60; i++) {
+      await wait(2000);
+      await reply(otherList, [other]);
+    }
+    expect(page.textContent).not.toContain(STILL_PROCESSING);
+  });
+
+  it('shows "Pages are not ready yet." and loads the pages when the file becomes ready', async () => {
+    vi.useFakeTimers();
+    await reply(LIST, [QUEUED]);
+    await reply(ANALYSIS, NOTHING);
+    row('statement.pdf').querySelector<HTMLButtonElement>('button.document')!.click();
+    fixture.detectChanges();
+    await render();
+    expect(viewer().textContent).toContain('Pages are not ready yet.');
+    http.expectNone(`${LIST}/doc-1/pages`);
+
+    // Still processing: still no pages request.
+    await wait(2000);
+    await reply(LIST, [PROCESSING]);
+    http.expectNone(`${LIST}/doc-1/pages`);
+    expect(viewer().textContent).toContain('Pages are not ready yet.');
+
+    // Ready: the pages load by themselves.
+    await wait(2000);
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue 4,200,000' }]);
+    expect(viewer().textContent).toContain('Revenue 4,200,000');
+    expect(viewer().textContent).not.toContain('Pages are not ready yet.');
+  });
+
+  it('does not load the open file again while another file is still processing', async () => {
+    vi.useFakeTimers();
+    const cash = { ...PROCESSING, id: 'doc-2', filename: 'cash.pdf' };
+    await reply(LIST, [DOCUMENT, cash]);
+    await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
+    row('statement.pdf').querySelector<HTMLButtonElement>('button.document')!.click();
+    fixture.detectChanges();
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue 4,200,000' }]);
+    expect(viewer().textContent).toContain('Revenue 4,200,000');
+
+    // Three polls: each one sends a new list, but the open file has not changed.
+    // Like the real API, each answer holds new objects, so we send copies.
+    for (let poll = 0; poll < 3; poll++) {
+      await wait(2000);
+      await reply(LIST, [{ ...DOCUMENT }, { ...cash }]);
+      // Its pages are not asked for again, and its text stays on the screen.
+      http.expectNone(`${LIST}/doc-1/pages`);
+      expect(viewer().textContent).toContain('Revenue 4,200,000');
+    }
+  });
+
+  it('shows the reason instead of pages for a failed file', async () => {
+    await reply(LIST, [FAILED]);
+    await reply(ANALYSIS, NOTHING);
+    row('broken.pdf').querySelector<HTMLButtonElement>('button.document')!.click();
+    fixture.detectChanges();
+    await render();
+    expect(viewer().textContent).toContain('Could not be processed: The PDF is damaged.');
+    expect(viewer().textContent).not.toContain('Pages are not ready yet.');
+    http.expectNone(`${LIST}/doc-9/pages`);
   });
 });
