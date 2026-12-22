@@ -182,6 +182,48 @@ describe('App', () => {
     expect(page.querySelector<HTMLInputElement>('#company')!.value).toBe('Dubai Star Trading LLC');
   });
 
+  // --- The tabs of a case ---
+
+  // The parts of the case that are not hidden.
+  function openPanels() {
+    const open: string[] = [];
+    for (const panel of page.querySelectorAll<HTMLElement>('[role=tabpanel]')) {
+      if (!panel.hidden) {
+        open.push(panel.id);
+      }
+    }
+    return open;
+  }
+
+  it('shows one part of the case at a time, by click and by arrow key', async () => {
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+    expect(openPanels()).toEqual(['panel-analysis']);
+
+    click('Credit memo');
+    expect(openPanels()).toEqual(['panel-memo']);
+
+    // After the last tab comes the first one again.
+    const right = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true });
+    page.querySelector('#tab-memo')!.dispatchEvent(right);
+    fixture.detectChanges();
+    expect(openPanels()).toEqual(['panel-analysis']);
+    expect(page.querySelector('#tab-analysis')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps the open tab when another case is chosen', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(2));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Ask the documents');
+    page.querySelectorAll<HTMLButtonElement>('nav li button')[1].click();
+    fixture.detectChanges();
+    http.expectOne('/api/cases/case-2/documents').flush([]);
+    expect(page.querySelector('h1')!.textContent).toBe('Company 2');
+    expect(openPanels()).toEqual(['panel-ask']);
+  });
+
   // --- Paging through the case list ---
 
   // Find a button by its visible text, such as 'Older'.

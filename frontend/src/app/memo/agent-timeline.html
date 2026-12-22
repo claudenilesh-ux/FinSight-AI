@@ -1,0 +1,23 @@
+<div class="timeline" aria-hidden="true">
+  @for (bar of bars(); track bar.key) {
+    <div class="agent-row">
+      <span class="name">{{ bar.label }}</span>
+      <span class="lane">
+        <span
+          [class]="'bar ' + bar.status"
+          [style.left.%]="bar.left"
+          [style.width.%]="bar.width"
+        ></span>
+      </span>
+      <span class="time">
+        @if (bar.status === 'skipped') {
+          Skipped
+        } @else if (bar.status === 'stopped') {
+          Stopped
+        } @else {
+          {{ bar.time }}
+        }
+      </span>
+    </div>
+  }
+</div>

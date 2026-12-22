@@ -1,0 +1,81 @@
+/* Styles for the picture of a multi-agent review only (agent-timeline.html). */
+.timeline {
+  display: grid;
+  margin-top: 1rem;
+  padding-block: 0.25rem;
+  border-block: 1px solid var(--line);
+}
+
+.agent-row {
+  display: grid;
+  grid-template-columns: 11.5rem minmax(0, 1fr) 3.5rem;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 1.875rem;
+  font-size: 0.875rem;
+  animation: rise var(--calm) var(--ease) backwards;
+}
+
+.lane {
+  position: relative;
+  height: 0.5rem;
+  background: var(--quiet);
+  border-radius: 0.25rem;
+}
+
+/* The bar grows from its start when the agent appears. */
+.bar {
+  position: absolute;
+  inset-block: 0;
+  min-width: 0.25rem;
+  overflow: hidden;
+  background: var(--accent);
+  border-radius: 0.25rem;
+  transform-origin: left;
+  animation: grow var(--slow) var(--ease) backwards;
+}
+
+@keyframes grow {
+  from {
+    scale: 0 1;
+  }
+}
+
+.bar.stopped {
+  background: var(--review);
+}
+
+.bar.skipped {
+  background: var(--field);
+}
+
+/* A light runs along the bar of an agent that is working. */
+.bar.running {
+  background: color-mix(in srgb, var(--accent) 45%, var(--panel));
+}
+
+.bar.running::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  background: var(--accent);
+  border-radius: inherit;
+  animation: run 1.4s ease-in-out infinite;
+}
+
+.time {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-align: right;
+}
+
+@media (max-width: 40rem) {
+  .agent-row {
+    grid-template-columns: 7.5rem minmax(0, 1fr) 3rem;
+    gap: 0.5rem;
+    padding-block: 0.25rem;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+  }
+}

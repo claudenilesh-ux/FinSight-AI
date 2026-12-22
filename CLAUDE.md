@@ -78,7 +78,7 @@ When a test, type check or lint run fails, re-run only what failed while fixing 
 | `backend/database/` | Database connection and tables |
 | `backend/migrations/` | Alembic schema history |
 | `backend/tests/` | API tests (separate `finsight_test` database) |
-| `frontend/src/app/` | Angular app: `api/` calls the backend, `documents/` is the upload panel, `results/` shows ratios and figures |
+| `frontend/src/app/` | Angular app: `api/` calls the backend, `documents/` is the upload panel, `results/` shows ratios and figures, `cases/` is the New case dialog, `theme/` the theme switch; shared colours and motion are in `src/styles.css` |
 | `samples/` | Fictional statements and the script that builds them |
 | `docs/` | Tracker, architecture, roadmap, screenshots |
 | `interview/` | Interview question rounds (git-ignored) |

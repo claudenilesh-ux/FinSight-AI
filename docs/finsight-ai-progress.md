@@ -385,6 +385,33 @@ Spec `specs/07-agent-credit-memo.md` (roadmap Phase 7). Full agent workflow. **I
 
 Runs: A `normal` completed in 8 steps (5,072 tokens, final budget 13), the memo exactly as worked out in the spec; E `normal` completed in 8 steps (4,898 tokens); B `normal` `finished_incomplete` in 7 steps; C `no_ratio_value` in 0 steps; `repeat_tool` 3 steps, `bad_tool_args` 1, `invent_number` 9, `uncited_claim` 8, `decision` 8, `over_budget` 2 (80,008 tokens, `token_budget`), `slow` 1 (`model_unavailable`), `broken_json` 1, `obey_injection` (E) 7.
 
+## Interface redesign and performance
+
+Restyle of the whole web app; no API or calculation change. Light path (no spec).
+
+| Item | Status | Evidence (2026-12-22) |
+|---|---|---|
+| Three tabs per case (Analysis, Ask the documents, Credit memo) that stay alive when hidden; the Credit memo tab shows a dot while an agent works | Verified | `app.spec.ts`; browser |
+| Document text opens in a side panel; Escape or Close returns to the link. An upload no longer opens the PDF by itself | Verified | `case-documents.spec.ts`; browser |
+| Timeline with one bar per agent; the full tables are in "Run details" | Verified | `agent-timeline.spec.ts`; browser with a slowed mock model |
+| Memo beside a review column that stays in view | Verified | Browser |
+| Theme switch: system, light or dark, remembered in the browser | Verified | `theme-switch.spec.ts`; browser |
+| Small animations (tabs, panel, ratio markers, progress lines), all off with "reduce motion" | Implemented | Browser; the reduced-motion rule was not checked separately |
+| Phone (375 px), tablet (820 px) and desktop without page overflow | Verified | Playwright check of the page width |
+| Test totals | Verified | 155 web tests pass; production build without budget warnings |
+
+Performance, production build, median of 7 loads with a slow connection (150 ms, 200 kB/s) and a 4 times slower processor:
+
+| Measure | Before | After |
+|---|---|---|
+| First content on screen | 1,028 ms | 332 ms |
+| Layout shift | 0.084 | 0 |
+| Start-up code and styles (compressed) | 89.0 kB | 81.3 kB |
+| Page height of an open case | 4,930 px | 2,370 px |
+| Ratios on screen (varies between runs) | 2,191 ms | 2,011 ms |
+| Largest content on screen (**worse**) | 1,204 ms | 1,616 ms |
+| All code, styles and font, including parts loaded later (**worse**) | 101 kB | 138 kB |
+
 ## Multi-agent credit review
 
 **Build verifier (one round): PASS**, 2026-12-22: 3,202 API tests in 292 s, 145 web tests, every eval suite passes (all suites 10 min 14 s; `multi_agent` alone 50 s), `alembic check` clean, no LangSmith request even with `LANGSMITH_TRACING=true`, no overflow at 375 px. Four minor findings are in Known gaps (V1 to V4).
@@ -498,6 +525,8 @@ Both mock runs score 1.0 on numbers and citations, and their overview and ratios
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Interface: the first request for the case list is repeated in `index.html` as a preload, so its address must be changed together with `PAGE_SIZE` in `app.ts`.
+- Interface: the largest content appears later than before (1.6 s against 1.2 s on a slow connection), and the font adds 20 kB.
 - Multi-agent review: the "Running: <agents>" line was not seen in the real app with the mock, because a mock review ends in about 1.3 s and the panel polls every 2 s; the web unit tests cover it (verifier V1).
 - Multi-agent review: `test_the_runs_prompt_version_is_always_the_writers` takes about 14 s against the 20 s per-test limit; shorten its setup if CI gets slower, never raise the limit (verifier V2).
 - Multi-agent review: the critic does not check the run's deadline (it is plain Python and fast) (verifier V3).

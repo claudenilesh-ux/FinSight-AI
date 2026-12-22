@@ -1,69 +1,92 @@
 <!-- The left side: logo, "New case" button and the list of cases. -->
 <aside class="rail">
-  <p class="brand">
-    <img src="favicon.svg" alt="" width="28" height="28" />
-    FinSight AI
-  </p>
-  <button type="button" class="new-case" (click)="dialog.showModal()">
-    <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-    New case
-  </button>
-  <p role="status">{{ savedMessage() }}</p>
+  <div class="rail-top">
+    <p class="brand">
+      <img src="favicon.svg" alt="" width="26" height="26" />
+      FinSight AI
+    </p>
+    <!-- Only on small screens: opens and closes the case list. -->
+    <button
+      type="button"
+      class="list-toggle"
+      aria-controls="case-list"
+      [attr.aria-expanded]="listOpen()"
+      (click)="listOpen.set(!listOpen())"
+    >
+      Cases
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+      </svg>
+    </button>
+    <button type="button" class="new-case" (click)="startNewCase()">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+      New case
+    </button>
+  </div>
+  <p role="status" class="saved success">{{ savedMessage() }}</p>
 
-  @if (listState() === 'failed') {
-    <p role="alert" class="error">Cases could not be loaded. Check that the API is running.</p>
-    <button type="button" (click)="loadCases()">Try again</button>
-  } @else if (cases().length) {
-    <nav aria-label="Cases">
-      <ul>
-        <!-- Repeat this block for every case. -->
-        @for (case of cases(); track case.id) {
-          <li>
-            <button
-              type="button"
-              class="case"
-              [attr.aria-current]="selected()?.id === case.id"
-              (click)="selected.set(case)"
-            >
-              {{ case.company_name }}
-              <span>{{ case.currency }} {{ case.requested_amount | number: '1.2-2' }}</span>
-            </button>
-          </li>
+  <div id="case-list" class="rail-list" [class.open]="listOpen()">
+    @if (listState() === 'failed') {
+      <p role="alert" class="error">Cases could not be loaded. Check that the API is running.</p>
+      <button type="button" (click)="loadCases()">Try again</button>
+    } @else if (cases().length) {
+      <nav aria-label="Cases">
+        <ul>
+          <!-- Repeat this block for every case. -->
+          @for (case of cases(); track case.id) {
+            <li>
+              <button
+                type="button"
+                class="case"
+                [attr.aria-current]="selected()?.id === case.id"
+                (click)="openCase(case)"
+              >
+                {{ case.company_name }}
+                <span>{{ case.currency }} {{ case.requested_amount | number: '1.2-2' }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+      </nav>
+    } @else if (listState() === 'loading') {
+      <p class="unseen">Loading cases…</p>
+      <div class="skeleton case-skeleton"></div>
+      <div class="skeleton case-skeleton"></div>
+      <div class="skeleton case-skeleton"></div>
+    } @else if (offset() > 0) {
+      <!-- An empty page after the first one: "Newer" goes back. -->
+      <p>No more cases</p>
+    }
+
+    <!-- Paging: 20 cases at a time. Both buttons wait while a page loads. -->
+    @if (cases().length || offset() > 0) {
+      <div class="pager">
+        @if (listState() === 'ready' && cases().length) {
+          <p>Cases {{ offset() + 1 }} to {{ offset() + cases().length }}</p>
         }
-      </ul>
-    </nav>
-  } @else if (listState() === 'loading') {
-    <p>Loading cases…</p>
-  } @else if (offset() > 0) {
-    <!-- An empty page after the first one: "Newer" goes back. -->
-    <p>No more cases</p>
-  }
-
-  <!-- Paging: 20 cases at a time. Both buttons wait while a page loads. -->
-  @if (cases().length || offset() > 0) {
-    <div class="pager">
-      @if (listState() === 'ready' && cases().length) {
-        <p>Cases {{ offset() + 1 }} to {{ offset() + cases().length }}</p>
-      }
-      <div class="pager-buttons">
-        <button
-          type="button"
-          [disabled]="offset() === 0 || listState() === 'loading'"
-          (click)="showNewer()"
-        >
-          Newer
-        </button>
-        <button
-          type="button"
-          [disabled]="!hasOlder() || listState() === 'loading'"
-          (click)="showOlder()"
-        >
-          Older
-        </button>
+        <div class="pager-buttons">
+          <button
+            type="button"
+            [disabled]="offset() === 0 || listState() === 'loading'"
+            (click)="showNewer()"
+          >
+            Newer
+          </button>
+          <button
+            type="button"
+            [disabled]="!hasOlder() || listState() === 'loading'"
+            (click)="showOlder()"
+          >
+            Older
+          </button>
+        </div>
       </div>
+    }
+    <div class="rail-foot">
+      <p class="fine-print">Practice project. Use fictional companies only.</p>
+      <app-theme-switch />
     </div>
-  }
-  <p class="fine-print">Practice project. Use fictional companies only.</p>
+  </div>
 </aside>
 
 <!-- The right side: the open case, or a short help text if there are no cases. -->
@@ -71,6 +94,7 @@
   @if (selected(); as case) {
     <header class="case-header">
       <h1>{{ case.company_name }}</h1>
+      <span class="pill">{{ case.status | titlecase }}</span>
       <dl>
         <div>
           <dt>Loan amount requested</dt>
@@ -86,139 +110,90 @@
           </div>
         }
         <div>
-          <dt>Status</dt>
-          <dd>
-            <span class="pill">{{ case.status | titlecase }}</span>
-          </dd>
-        </div>
-        <div>
           <dt>Created</dt>
           <dd>{{ case.created_at | date: 'd MMM y, HH:mm' }}</dd>
         </div>
       </dl>
     </header>
-    <!-- This tag shows another component: documents/case-documents.ts. -->
-    <app-case-documents [case]="case" />
-    <!-- Questions about the documents, with citations: ask/case-ask.ts. -->
-    <app-case-ask [case]="case" />
-    <!-- The AI-drafted credit memo that a person approves: memo/case-memo.ts. -->
-    <app-case-memo [case]="case" />
+
+    <div
+      #tabRow
+      class="tabs"
+      role="tablist"
+      aria-label="Parts of the case"
+      (keydown.arrowright)="moveTab(1)"
+      (keydown.arrowleft)="moveTab(-1)"
+    >
+      @for (item of tabs; track item.id) {
+        <button
+          type="button"
+          role="tab"
+          [id]="'tab-' + item.id"
+          [attr.aria-controls]="'panel-' + item.id"
+          [attr.aria-selected]="tab() === item.id"
+          [tabIndex]="tab() === item.id ? 0 : -1"
+          (click)="tab.set(item.id)"
+        >
+          {{ item.name }}
+          @if (item.id === 'memo' && memoWorking()) {
+            <span class="working"><span class="unseen">, agents are working</span></span>
+          }
+        </button>
+      }
+    </div>
+
+    <!-- All three parts stay loaded and are only hidden, so a question or an agent run goes on
+         while the user looks at another tab. "@defer (on idle)" loads the code of a part when
+         the browser has nothing else to do, which keeps the first screen light. -->
+    <div
+      id="panel-analysis"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-analysis"
+      [hidden]="tab() !== 'analysis'"
+    >
+      <!-- This tag shows another component: documents/case-documents.ts. -->
+      <app-case-documents [case]="case" />
+    </div>
+    <div
+      id="panel-ask"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-ask"
+      [hidden]="tab() !== 'ask'"
+    >
+      <!-- Questions about the documents, with citations: ask/case-ask.ts. -->
+      @defer (on idle; when tab() === 'ask') {
+        <app-case-ask [case]="case" />
+      }
+    </div>
+    <div
+      id="panel-memo"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-memo"
+      [hidden]="tab() !== 'memo'"
+    >
+      <!-- The AI-drafted credit memo that a person approves: memo/case-memo.ts. -->
+      @defer (on idle; when tab() === 'memo') {
+        <app-case-memo #memoPanel [case]="case" />
+      }
+    </div>
   } @else if (listState() === 'ready') {
-    <div class="empty">
+    <div class="empty rise">
       <h1>No cases yet</h1>
       <p class="note">
         Create a case for a company, then upload its financial statements to see the ratios.
       </p>
+      <button type="button" class="primary" (click)="startNewCase()">Create the first case</button>
     </div>
   }
 </main>
 
-<!-- The "New case" window. It stays hidden until showModal() opens it. -->
-<dialog #dialog aria-labelledby="new-case" (close)="resetForm()">
-  <header>
-    <h2 id="new-case">New case</h2>
-    <button type="button" class="icon-only" aria-label="Close" (click)="dialog.close()">
-      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
-    </button>
-  </header>
-  <form [formGroup]="form" (ngSubmit)="createCase()" novalidate>
-    <div class="field">
-      <label for="company">Company name</label>
-      <input
-        id="company"
-        formControlName="company_name"
-        autocomplete="off"
-        maxlength="200"
-        aria-describedby="company-error"
-        [attr.aria-invalid]="showError('company_name')"
-      />
-      <p id="company-error" class="error">
-        @if (showError('company_name')) {
-          Enter the company name.
-        }
-      </p>
-    </div>
-
-    <!-- Two buttons to choose the currency. Only one can be active. -->
-    <fieldset class="field">
-      <legend>Currency</legend>
-      <div class="segments">
-        @for (currency of currencies; track currency.code) {
-          <label>
-            <input type="radio" formControlName="currency" [value]="currency.code" />
-            <span
-              ><strong>{{ currency.code }}</strong> {{ currency.name }}</span
-            >
-          </label>
-        }
-      </div>
-    </fieldset>
-
-    <div class="field">
-      <label for="amount">Loan amount requested</label>
-      <div class="with-prefix">
-        <span aria-hidden="true">{{ form.controls.currency.value }}</span>
-        <input
-          id="amount"
-          formControlName="requested_amount"
-          autocomplete="off"
-          inputmode="decimal"
-          placeholder="250000.50"
-          aria-describedby="amount-error"
-          [attr.aria-invalid]="showError('requested_amount')"
-        />
-      </div>
-      <p id="amount-error" class="error">
-        @if (showError('requested_amount')) {
-          Enter an amount above zero, without commas and with up to 2 decimals.
-        }
-      </p>
-    </div>
-
-    <!-- These two decide how much the new loan costs each month. -->
-    <div class="pair">
-      <div class="field">
-        <label for="months">Length in months</label>
-        <input
-          id="months"
-          formControlName="loan_months"
-          autocomplete="off"
-          inputmode="numeric"
-          placeholder="36"
-          aria-describedby="months-error"
-          [attr.aria-invalid]="showError('loan_months')"
-        />
-        <p id="months-error" class="error">
-          @if (showError('loan_months')) {
-            Enter a whole number from 1 to 360.
-          }
-        </p>
-      </div>
-      <div class="field">
-        <label for="rate">Interest % per year</label>
-        <input
-          id="rate"
-          formControlName="interest_rate"
-          autocomplete="off"
-          inputmode="decimal"
-          placeholder="8"
-          aria-describedby="rate-error"
-          [attr.aria-invalid]="showError('interest_rate')"
-        />
-        <p id="rate-error" class="error">
-          @if (showError('interest_rate')) {
-            Enter a rate from 0 to 100, with up to 2 decimals.
-          }
-        </p>
-      </div>
-    </div>
-
-    <p role="alert" class="error">{{ saveError() }}</p>
-    <div class="actions">
-      <button type="button" (click)="dialog.close()">Cancel</button>
-      <button type="submit" class="primary" [disabled]="saving()">
-        {{ saving() ? 'Creating…' : 'Create case' }}
-      </button>
-    </div>
-  </form>
-</dialog>
+@defer (on idle; when newCaseOpen()) {
+  <app-new-case
+    [open]="newCaseOpen()"
+    (closed)="newCaseOpen.set(false)"
+    (created)="showCreated($event)"
+  />
+}

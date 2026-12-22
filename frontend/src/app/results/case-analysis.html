@@ -3,21 +3,31 @@
 } @else if (analysis.hasValue()) {
   <!-- Documents still being read in the background: their figures are not in the results. -->
   @if (processingNote(); as note) {
-    <p role="status" class="processing">{{ note }}</p>
+    <p role="status" class="notice processing busy">{{ note }}</p>
   }
   <!-- Documents that failed: they are left out, so the analyst must know. -->
   @if (failedNote(); as note) {
-    <p role="status" class="failed">{{ note }}</p>
+    <p role="status" class="notice failed">{{ note }}</p>
   }
   <!-- Warnings come first, so nobody misses them. -->
   @for (warning of analysis.value().warnings; track warning) {
-    <p role="alert" class="warning">{{ warning }}</p>
+    <p role="alert" class="notice warning">{{ warning }}</p>
   }
 
   <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
-  <section aria-labelledby="ratios">
+  <section class="panel" aria-labelledby="ratios">
     <h2 id="ratios">Ratios</h2>
     <p class="summary">{{ summary() }}</p>
+    <!-- One block per ratio, in the order of the table: the sentence above as a picture. -->
+    <div class="tally" aria-hidden="true">
+      @for (ratio of analysis.value().ratios; track ratio.name) {
+        <span
+          [class.ok]="ratio.needs_review === false"
+          [class.review]="ratio.needs_review === true"
+          [title]="title(ratio.name)"
+        ></span>
+      }
+    </div>
     <table class="ratios">
       <thead>
         <tr>
@@ -50,10 +60,11 @@
                       class="marker"
                       [class.review]="ratio.needs_review"
                       [style.left.%]="left"
+                      [style.--at]="left"
                     ></span>
                   </span>
                 </td>
-                <td>
+                <td class="limit">
                   <span class="pill" [class.review]="ratio.needs_review">
                     <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
                       @if (ratio.needs_review) {
@@ -69,7 +80,7 @@
                 </td>
               } @else {
                 <td class="blank"></td>
-                <td>
+                <td class="limit">
                   <span class="question">None set</span>
                   <ng-container *ngTemplateOutlet="explainButton; context: { $implicit: ratio }" />
                 </td>
@@ -115,7 +126,7 @@
   </section>
 
   <!-- Table 2: which documents were used, and why some were left out. -->
-  <section aria-labelledby="checks">
+  <section class="panel" aria-labelledby="checks">
     <h2 id="checks">Documents checked</h2>
     <div class="table-scroll">
       <table>
@@ -134,7 +145,7 @@
               <td>{{ typeText(check) }}</td>
               <td>{{ check.company_found ?? 'None found' }}</td>
               @if (check.use_for_calculations) {
-                <td>Yes</td>
+                <td class="used">Yes</td>
               } @else {
                 <td class="problem">No. {{ check.problem }}</td>
               }
@@ -146,7 +157,7 @@
   </section>
 
   <!-- Table 3: the figures from the PDFs. Click a source to see its page. -->
-  <section aria-labelledby="figures">
+  <section class="panel" aria-labelledby="figures">
     <h2 id="figures">Figures used</h2>
     <div class="table-scroll">
       <table>
@@ -186,7 +197,15 @@
     </div>
   </section>
 } @else {
-  <p>Loading figures and ratios…</p>
+  <p class="unseen">Loading figures and ratios…</p>
+  <div class="panel loading" aria-hidden="true">
+    <div class="skeleton line-short"></div>
+    <div class="skeleton line-long"></div>
+    <div class="skeleton row"></div>
+    <div class="skeleton row"></div>
+    <div class="skeleton row"></div>
+    <div class="skeleton row"></div>
+  </div>
 }
 
 <!-- The "Explain" button of one ratio. Written once here, and shown in both kinds of row
@@ -195,6 +214,7 @@
   <button
     type="button"
     class="explain"
+    [class.busy]="explaining() === ratio.name"
     [attr.aria-label]="explainLabel(ratio)"
     [disabled]="explaining() !== null"
     (click)="explain(ratio)"

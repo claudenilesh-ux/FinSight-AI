@@ -1,0 +1,109 @@
+<!-- The "New case" window. It stays hidden until showModal() opens it. -->
+<dialog #dialog aria-labelledby="new-case" (close)="resetForm()">
+  <header>
+    <h2 id="new-case">New case</h2>
+    <button type="button" class="icon-only" aria-label="Close" (click)="dialog.close()">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
+    </button>
+  </header>
+  <form [formGroup]="form" (ngSubmit)="createCase()" novalidate>
+    <div class="field">
+      <label for="company">Company name</label>
+      <input
+        id="company"
+        formControlName="company_name"
+        autocomplete="off"
+        maxlength="200"
+        aria-describedby="company-error"
+        [attr.aria-invalid]="showError('company_name')"
+      />
+      <p id="company-error" class="error">
+        @if (showError('company_name')) {
+          Enter the company name.
+        }
+      </p>
+    </div>
+
+    <!-- Two buttons to choose the currency. Only one can be active. -->
+    <fieldset class="field">
+      <legend>Currency</legend>
+      <div class="segments">
+        @for (currency of currencies; track currency.code) {
+          <label>
+            <input type="radio" formControlName="currency" [value]="currency.code" />
+            <span
+              ><strong>{{ currency.code }}</strong> {{ currency.name }}</span
+            >
+          </label>
+        }
+      </div>
+    </fieldset>
+
+    <div class="field">
+      <label for="amount">Loan amount requested</label>
+      <div class="with-prefix">
+        <span aria-hidden="true">{{ form.controls.currency.value }}</span>
+        <input
+          id="amount"
+          formControlName="requested_amount"
+          autocomplete="off"
+          inputmode="decimal"
+          placeholder="250000.50"
+          aria-describedby="amount-error"
+          [attr.aria-invalid]="showError('requested_amount')"
+        />
+      </div>
+      <p id="amount-error" class="error">
+        @if (showError('requested_amount')) {
+          Enter an amount above zero, without commas and with up to 2 decimals.
+        }
+      </p>
+    </div>
+
+    <!-- These two decide how much the new loan costs each month. -->
+    <div class="pair">
+      <div class="field">
+        <label for="months">Length in months</label>
+        <input
+          id="months"
+          formControlName="loan_months"
+          autocomplete="off"
+          inputmode="numeric"
+          placeholder="36"
+          aria-describedby="months-error"
+          [attr.aria-invalid]="showError('loan_months')"
+        />
+        <p id="months-error" class="error">
+          @if (showError('loan_months')) {
+            Enter a whole number from 1 to 360.
+          }
+        </p>
+      </div>
+      <div class="field">
+        <label for="rate">Interest % per year</label>
+        <input
+          id="rate"
+          formControlName="interest_rate"
+          autocomplete="off"
+          inputmode="decimal"
+          placeholder="8"
+          aria-describedby="rate-error"
+          [attr.aria-invalid]="showError('interest_rate')"
+        />
+        <p id="rate-error" class="error">
+          @if (showError('interest_rate')) {
+            Enter a rate from 0 to 100, with up to 2 decimals.
+          }
+        </p>
+      </div>
+    </div>
+
+    <p role="alert" class="error">{{ saveError() }}</p>
+    <div class="actions">
+      <button type="button" (click)="dialog.close()">Cancel</button>
+      <button type="submit" class="primary" [disabled]="saving()">
+        {{ saving() ? 'Creating…' : 'Create case' }}
+      </button>
+    </div>
+  </form>
+</dialog>

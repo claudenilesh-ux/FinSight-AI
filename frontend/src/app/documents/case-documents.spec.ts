@@ -116,7 +116,7 @@ describe('CaseDocuments', () => {
     expect(articles[1].textContent).toContain('may be a scan');
   });
 
-  it('uploads the chosen file, then refreshes the list and opens it', async () => {
+  it('uploads the chosen file, then refreshes the list and keeps the side panel closed', async () => {
     await reply(LIST, []);
     const file = new File(['%PDF-'], 'statement.pdf');
     choose(file);
@@ -129,10 +129,8 @@ describe('CaseDocuments', () => {
     await reply(LIST, [QUEUED]);
     await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
     expect(page.querySelector('[role=status]')!.textContent).toContain('statement.pdf uploaded');
-    // The opened file is not read yet, so its pages are not asked for.
-    expect(page.querySelector('#source')!.parentElement!.textContent).toContain(
-      'Pages are not ready yet.',
-    );
+    // The side panel would cover the list, where the progress is shown.
+    expect(page.querySelector('#source')).toBeNull();
     http.expectNone(`${LIST}/doc-1/pages`);
   });
 
@@ -145,7 +143,6 @@ describe('CaseDocuments', () => {
     await render();
     await reply(LIST, [DOCUMENT, added]);
     await reply(ANALYSIS, NOTHING);
-    await reply(`${LIST}/doc-2/pages`, []);
   });
 
   it('opens the right file at the right page from a figure', async () => {
@@ -174,6 +171,25 @@ describe('CaseDocuments', () => {
     ]);
     expect(document.activeElement!.id).toBe('page-2');
     expect(document.activeElement!.textContent).toContain('Interest paid 90,000');
+  });
+
+  it('closes the side panel with Escape and gives the focus back', async () => {
+    document.body.append(page); // Only attached elements can take focus.
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    const opener = page.querySelector<HTMLButtonElement>('li button.document')!;
+    opener.focus();
+    opener.click();
+    fixture.detectChanges();
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Revenue' }]);
+    expect(document.activeElement!.id).toBe('source');
+
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    await render();
+    expect(page.querySelector('#source')).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 
   it('shows the reason the API gives for refusing a file', async () => {
@@ -212,7 +228,6 @@ describe('CaseDocuments', () => {
     );
     await reply(LIST, [DOCUMENT]);
     await reply(ANALYSIS, NOTHING);
-    await reply(`${LIST}/doc-3/pages`, []);
   });
 
   it('does not send a file that is too big', async () => {
@@ -456,7 +471,6 @@ describe('CaseDocuments', () => {
     await render();
     await reply(LIST, [DOCUMENT, CASH, added]);
     await reply(ANALYSIS, NOTHING);
-    await reply(`${LIST}/doc-3/pages`, []);
     for (const item of deleteButtons()) {
       expect(item.disabled).toBe(false);
     }

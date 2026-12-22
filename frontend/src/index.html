@@ -5,9 +5,39 @@
     <title>FinSight AI: credit cases</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Credit review workspace: ratios, sources and memos." />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <!-- Ask for the font early, so the text does not change its look after the page opens. -->
+    <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Ask for the first page of cases together with the code, not after it. Angular picks the
+         answer up. The address must be the same as in app.ts (PAGE_SIZE + 1) and cases-api.ts. -->
+    <link rel="preload" href="/api/cases?limit=21&offset=0" as="fetch" crossorigin />
+    <!-- Use the saved theme before anything is drawn, so a dark screen never flashes white.
+         The switch itself is in app/theme/theme-switch.ts. -->
+    <script>
+      try {
+        const theme = localStorage.getItem('finsight-theme');
+        if (theme === 'light' || theme === 'dark') {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch {}
+    </script>
   </head>
   <body>
-    <app-root></app-root>
+    <!-- Angular replaces everything inside app-root. Until then this empty frame is shown,
+         so the first thing on the screen already has the shape of the app. -->
+    <app-root>
+      <div class="boot" aria-hidden="true">
+        <div class="boot-rail">
+          <img src="favicon.svg" alt="" width="26" height="26" />
+          FinSight AI
+        </div>
+        <div class="boot-main">
+          <div class="skeleton boot-title"></div>
+          <div class="skeleton boot-facts"></div>
+          <div class="skeleton boot-panel"></div>
+        </div>
+      </div>
+    </app-root>
   </body>
 </html>

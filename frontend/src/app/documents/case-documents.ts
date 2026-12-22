@@ -67,7 +67,7 @@ export class CaseDocuments {
   // These start again whenever the user opens another case ("source"), so nothing
   // from the old case stays on the screen. "computation" gives the start value.
 
-  // The PDF whose text is shown at the bottom. undefined means none.
+  // The PDF whose text is shown in the side panel. undefined means none.
   // It is a copy from the moment it was opened. shownDocument below has its newest status.
   protected readonly openedDocument = linkedSignal<CreditCase, CaseDocument | undefined>({
     source: this.case,
@@ -215,6 +215,9 @@ export class CaseDocuments {
     }
     return `/api/cases/${document.case_id}/documents/${document.id}/pages`;
   });
+
+  // The button that opened the side panel, to give the focus back when it closes.
+  private opener: HTMLElement | undefined;
 
   // How many documents in the list are still being read.
   protected readonly unfinishedCount = computed(() => {
@@ -393,9 +396,39 @@ export class CaseDocuments {
 
   // The user clicked a figure's source: open that PDF at the right page.
   protected showSource(figure: Figure, documents: CaseDocument[]) {
-    const document = documents.find((item) => item.id === figure.document_id);
-    this.openedDocument.set(document);
+    const opened = documents.find((item) => item.id === figure.document_id);
+    this.rememberOpener();
+    this.openedDocument.set(opened);
     this.pageToShow.set(figure.page_number);
+  }
+
+  // The user clicked a PDF in the list: show its text in the side panel. A second click
+  // on the same PDF closes the panel again.
+  protected openDocument(chosen: CaseDocument) {
+    if (this.openedDocument()?.id === chosen.id) {
+      this.closeSource();
+      return;
+    }
+    this.rememberOpener();
+    this.openedDocument.set(chosen);
+    this.pageToShow.set(null);
+    // Move the focus into the panel, so the keyboard and Escape work there at once.
+    this.focusAfterRender.set('source');
+  }
+
+  // Close the side panel and put the focus back on the button that opened it.
+  protected closeSource() {
+    this.openedDocument.set(undefined);
+    this.opener?.focus();
+    this.opener = undefined;
+  }
+
+  // Remember which button opens the side panel. A button inside the panel does not count.
+  private rememberOpener() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest('.source') === null) {
+      this.opener = active;
+    }
   }
 
   // The user picked files: remember them for the open case.
@@ -470,9 +503,8 @@ export class CaseDocuments {
     } else {
       this.message.set(`${uploaded.length} files uploaded.`);
     }
+    // The side panel stays closed: it would cover the list where the progress is shown.
     this.documents.reload();
-    // Open the last one.
-    this.openedDocument.set(uploaded[uploaded.length - 1]);
   }
 
   // Turn an error from the API into a sentence the user can understand.
