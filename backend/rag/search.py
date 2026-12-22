@@ -54,15 +54,19 @@ NOT_SEARCHABLE_REASONS = [
 
 # Keyword half (Search rule 1). plainto_tsquery joins the words with AND (" & "), so a
 # natural question would almost never match; the replace() turns AND into OR (" | ").
+# Ties follow the document's upload order (upload time, then document id only when two
+# documents have the same time), then chunk_index. The random document id alone would
+# give a different order on every run.
 KEYWORD_SQL = text(
     """
     SELECT c.id, c.document_id, c.chunk_index, ts_rank_cd(c.search_vector, q.query) AS score
-    FROM chunks c,
+    FROM chunks c
+         JOIN case_documents d ON d.id = c.document_id,
          (SELECT CAST(replace(CAST(plainto_tsquery('english', :question) AS text),
                               ' & ', ' | ') AS tsquery) AS query) q
     WHERE c.case_id = :case_id AND c.embedding_model = :model
       AND c.document_id = ANY(:document_ids) AND c.search_vector @@ q.query
-    ORDER BY score DESC, c.document_id, c.chunk_index
+    ORDER BY score DESC, d.uploaded_at, d.id, c.chunk_index
     LIMIT :limit
     """
 )
@@ -189,9 +193,29 @@ def keyword_candidates(
     return candidates
 
 
-# The sort key of a vector row: nearest first, then a fixed order for ties.
-def vector_row_order(row) -> tuple:
-    return (row.distance, row.document_id, row.chunk_index)
+# The upload time of each of the given documents, by document id. It decides the order
+# of chunks that tie (Search rules 2 and 5).
+def upload_times(session: Session, document_ids: list[UUID]) -> dict:
+    if len(document_ids) == 0:
+        return {}
+    query = select(DocumentRow.id, DocumentRow.uploaded_at).where(
+        DocumentRow.id.in_(document_ids)
+    )
+    times = {}
+    for document_id, uploaded_at in session.execute(query):
+        times[document_id] = uploaded_at
+    return times
+
+
+# The sort key of a vector row: nearest first; ties by the document's upload order
+# (upload time, then document id), then chunk_index.
+def vector_row_order(row, times: dict) -> tuple:
+    return (row.distance, times[row.document_id], str(row.document_id), row.chunk_index)
+
+
+# The first item of a (sort key, value) pair.
+def sort_key_of(pair: tuple) -> tuple:
+    return pair[0]
 
 
 # The vector half alone. It sets the two HNSW settings itself, for the open transaction
@@ -216,11 +240,18 @@ def vector_candidates(
         "document_ids": document_ids,
         "limit": limit,
     }
+    # Read before the chunks: a document deleted in between has lost its chunks too,
+    # so every chunk found below has an upload time here.
+    times = upload_times(session, document_ids)
     rows = list(session.execute(VECTOR_SQL, parameters))
     # Python sorts again, so chunks at the same distance always come in the same order.
-    rows.sort(key=vector_row_order)
-    candidates = []
+    # (The SQL orders by distance only, so the HNSW index can be used.)
+    keyed_rows = []
     for row in rows:
+        keyed_rows.append((vector_row_order(row, times), row))
+    keyed_rows.sort(key=sort_key_of)
+    candidates = []
+    for key, row in keyed_rows:
         vector_score = 1 - float(row.distance)
         candidates.append(Candidate(row.id, row.document_id, row.chunk_index, vector_score))
     return candidates
@@ -231,8 +262,8 @@ def vector_candidates(
 
 # Reciprocal Rank Fusion: each chunk gets 1 / (60 + rank) from every list it is in.
 # Ranks start at 1. Returns (chunk id, rrf score, keyword rank, vector rank), best first;
-# ties by the best single rank. search_case breaks the remaining ties by document and
-# chunk_index.
+# ties by the best single rank. build_results breaks the remaining ties by the
+# document's upload order and chunk_index.
 def rrf_merge(keyword_ids: list, vector_ids: list) -> list[tuple]:
     merged = {}
     rank = 0
@@ -281,18 +312,19 @@ def rerank(question: str, results: list[SearchResult]) -> list[SearchResult]:
 # ---------- The whole search ----------
 
 
-# The chunk rows (with their document's filename) for the given chunk ids.
+# The chunk rows (with their document's filename and upload time) for the given
+# chunk ids.
 def load_chunks(session: Session, chunk_ids: list[UUID]) -> dict:
     if len(chunk_ids) == 0:
         return {}
     query = (
-        select(ChunkRow, DocumentRow.filename)
+        select(ChunkRow, DocumentRow.filename, DocumentRow.uploaded_at)
         .join(DocumentRow, DocumentRow.id == ChunkRow.document_id)
         .where(ChunkRow.id.in_(chunk_ids))
     )
     chunks = {}
-    for chunk, filename in session.execute(query):
-        chunks[chunk.id] = (chunk, filename)
+    for chunk, filename, uploaded_at in session.execute(query):
+        chunks[chunk.id] = (chunk, filename, uploaded_at)
     return chunks
 
 
@@ -303,7 +335,8 @@ def rounded(score: float | None) -> float | None:
     return round(score, SCORE_DECIMALS)
 
 
-# Builds the results in merge order: RRF score, best rank, document id, chunk_index.
+# Builds the results in merge order: RRF score, best rank, the document's upload order,
+# chunk_index.
 def build_results(
     session: Session,
     merged: list[tuple],
@@ -328,7 +361,7 @@ def build_results(
         # ran. Its chunks are gone, so they are skipped, not an error.
         if chunk_id not in chunks:
             continue
-        chunk, filename = chunks[chunk_id]
+        chunk, filename, uploaded_at = chunks[chunk_id]
         result = SearchResult(
             chunk_id=chunk.id,
             document_id=chunk.document_id,
@@ -344,20 +377,22 @@ def build_results(
             vector_score=rounded(vector_scores.get(chunk_id)),
         )
         # The exact (unrounded) score decides the order, not the rounded one.
-        results.append((rrf_score, result))
+        results.append((rrf_score, uploaded_at, result))
 
     results.sort(key=result_order)
     ordered = []
     for entry in results:
-        ordered.append(entry[1])
+        ordered.append(entry[2])
     return ordered
 
 
-# Search rule 5: rrf score descending, then best single rank, document id, chunk_index.
+# Search rule 5: rrf score descending, then best single rank, then the document's upload
+# order (upload time, then document id only for the same time), then chunk_index.
+# entry is (exact rrf score, the document's upload time, SearchResult).
 def result_order(entry: tuple) -> tuple:
-    rrf_score, result = entry
+    rrf_score, uploaded_at, result = entry
     rank = best_rank(result.keyword_rank, result.vector_rank)
-    return (-rrf_score, rank, str(result.document_id), result.chunk_index)
+    return (-rrf_score, rank, uploaded_at, str(result.document_id), result.chunk_index)
 
 
 def chunk_ids_of(candidates: list[Candidate]) -> list[UUID]:

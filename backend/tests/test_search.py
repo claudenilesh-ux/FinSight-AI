@@ -4,6 +4,7 @@
 
 import logging
 import math
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -414,9 +415,11 @@ def test_rrf_merge_breaks_a_score_tie_by_the_best_rank():
     assert order.index("S") < order.index("T")
 
 
-# Search rule 5, the last steps: same score, then best single rank, document id and
-# chunk_index. Checked on the sort key of the final list.
-def test_result_order_uses_best_rank_then_document_then_chunk_index():
+# Search rule 5, the last steps: same score, then best single rank, the document's
+# upload order (upload time, then document id) and chunk_index. Checked on the sort key
+# of the final list. The document uploaded first has the larger id, so the test fails
+# if the key goes back to the document id alone.
+def test_result_order_uses_best_rank_then_upload_order_then_chunk_index():
     def result(document_id: str, chunk_index: int, keyword_rank, vector_rank) -> SearchResult:
         return SearchResult(
             chunk_id=uuid4(),
@@ -433,18 +436,53 @@ def test_result_order_uses_best_rank_then_document_then_chunk_index():
             vector_score=None,
         )
 
-    first_document = "00000000-0000-0000-0000-000000000001"
-    second_document = "00000000-0000-0000-0000-000000000002"
-    worse_rank = result(first_document, 0, 9, 9)
-    second_doc = result(second_document, 0, 1, None)
-    later_chunk = result(first_document, 7, None, 1)
-    earlier_chunk = result(first_document, 3, 1, None)
-    entries = [(0.5, worse_rank), (0.5, second_doc), (0.5, later_chunk), (0.5, earlier_chunk)]
+    smaller_id = "00000000-0000-0000-0000-000000000001"
+    larger_id = "00000000-0000-0000-0000-000000000002"
+    early = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    late = datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+    # The larger id was uploaded first (early), the smaller one later (late).
+    worse_rank = result(larger_id, 0, 9, 9)
+    later_upload = result(smaller_id, 0, 1, None)
+    later_chunk = result(larger_id, 7, None, 1)
+    earlier_chunk = result(larger_id, 3, 1, None)
+    entries = [
+        (0.5, early, worse_rank),
+        (0.5, late, later_upload),
+        (0.5, early, later_chunk),
+        (0.5, early, earlier_chunk),
+    ]
     entries.sort(key=result_order)
     ordered = []
     for entry in entries:
-        ordered.append(entry[1])
-    assert ordered == [earlier_chunk, later_chunk, second_doc, worse_rank]
+        ordered.append(entry[2])
+    assert ordered == [earlier_chunk, later_chunk, later_upload, worse_rank]
+
+
+# Two documents uploaded at the very same time: only then does the document id decide.
+def test_result_order_uses_the_document_id_only_for_the_same_upload_time():
+    def result(document_id: str) -> SearchResult:
+        return SearchResult(
+            chunk_id=uuid4(),
+            document_id=UUID(document_id),
+            filename="f.pdf",
+            page_number=1,
+            section=None,
+            chunk_index=0,
+            text="t",
+            rrf_score=0.1,
+            keyword_rank=1,
+            keyword_score=None,
+            vector_rank=None,
+            vector_score=None,
+        )
+
+    same_time = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    larger = result("00000000-0000-0000-0000-000000000002")
+    smaller = result("00000000-0000-0000-0000-000000000001")
+    entries = [(0.5, same_time, larger), (0.5, same_time, smaller)]
+    entries.sort(key=result_order)
+    assert entries[0][2] == smaller
+    assert entries[1][2] == larger
 
 
 # A unit vector of DIMENSIONS numbers with a in place 0 and b in place 1.
@@ -599,20 +637,33 @@ def test_a_tie_between_the_lists_is_ordered_by_chunk_index(process_now, index_no
     assert chunk_ids_in(answer) == [ids[1], ids[0], ids[3], ids[2]]
 
 
-def test_ties_across_documents_are_ordered_by_document_id(process_now, index_now, use_embedder):
+# A tie across two documents follows their upload order (Search rules 1, 2 and 5), never
+# the random document id, so a search gives the same order on every run. The document
+# with the larger id is made the earlier upload, so the test fails if any of the three
+# orders (keyword SQL, vector re-sort, final order) goes back to the document id.
+def test_ties_across_documents_follow_the_upload_order(process_now, index_now, use_embedder):
     use_embedder(FakeEmbedder("fixed", two_number_vector(1.0, 0.0)))
     case_id = new_case()
-    first_id = add_document(process_now, index_now, case_id, TRADING, "trading.pdf")
-    second_id = add_document(process_now, index_now, case_id, NOTES, "notes.pdf")
+    trading_id = add_document(process_now, index_now, case_id, TRADING, "trading.pdf")
+    notes_id = add_document(process_now, index_now, case_id, NOTES, "notes.pdf")
+    larger_id = trading_id
+    smaller_id = notes_id
+    if notes_id > trading_id:
+        larger_id = notes_id
+        smaller_id = trading_id
+    set_document_columns(larger_id, uploaded_at=datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc))
+    set_document_columns(smaller_id, uploaded_at=datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc))
     same_vector = two_number_vector(0.6, 0.8)
-    first_ids = put_chunks(first_id, case_id, [(0, "Bank facility.", same_vector)])
-    second_ids = put_chunks(second_id, case_id, [(0, "Bank facility.", same_vector)])
-    expected = [first_ids[0], second_ids[0]]
-    if second_id < first_id:
-        expected = [second_ids[0], first_ids[0]]
+    larger_ids = put_chunks(larger_id, case_id, [(0, "Bank facility.", same_vector)])
+    smaller_ids = put_chunks(smaller_id, case_id, [(0, "Bank facility.", same_vector)])
     for mode in ("hybrid", "vector", "keyword"):
         answer = search(case_id, "bank facility", mode)
-        assert chunk_ids_in(answer) == expected, mode
+        # Setup check: the two chunks really tie in this mode.
+        first = answer["results"][0]
+        second = answer["results"][1]
+        assert first["keyword_score"] == second["keyword_score"], mode
+        assert first["vector_score"] == second["vector_score"], mode
+        assert chunk_ids_in(answer) == [larger_ids[0], smaller_ids[0]], mode
 
 
 # Search rule 9: vector and hybrid always return k results when there are k chunks,

@@ -100,7 +100,7 @@ The mock is a **hashed bag of words with character trigrams**, 768 numbers:
 **What the mock proves:** the whole path works (chunks, batches, concurrency, storage, the HNSW and GIN indexes, case filters, RRF, metrics, logs) with no network, and the same input always gives the same ranks, so the evals are repeatable in CI. Character trigrams make it a little better than exact keywords at word forms ("recognised"/"recognition").
 **What it does not prove:** anything about meaning. The mock's "vector search" is still a word-matching search, so hybrid-vs-vector on the mock compares two lexical methods. Whether vectors find "When is revenue recognised?" in a note that says "Sales of goods are recorded…" is only shown by the real model (R27).
 
-Draft measurement (a throwaway prototype of these exact rules on the golden set, before any feature code; measured again after the verifier's round with whitespace rule 2, the overlap rule 6, the `use_for_questions` filter and pgvector 1.0.0 with the HNSW and GIN indexes, and unchanged): keyword-only P@5 0.188, R@5 0.853, MRR 0.775; vector-only (mock) 0.176, 0.824, 0.835; hybrid 0.200, 0.912, 0.781. So on the mock, hybrid finds more relevant chunks in the top 5 (recall) but puts the first one a little lower than vector-only (MRR), because both halves are lexical and the keyword half ranks the three statement pages high for words such as "statements", "revenue" and "cash". This is the expected reason to write down if the build shows the same.
+Draft measurement (a throwaway prototype of these exact rules on the golden set, before any feature code; measured again after the verifier's round with whitespace rule 2, the overlap rule 6, the `use_for_questions` filter and pgvector 1.0.0 with the HNSW and GIN indexes, and unchanged; measured once more after ties were ordered by upload order instead of the random document id (Search rules 1, 2 and 5), three runs in a row with identical values, the same as below): keyword-only P@5 0.188, R@5 0.853, MRR 0.775; vector-only (mock) 0.176, 0.824, 0.835; hybrid 0.200, 0.912, 0.781. So on the mock, hybrid finds more relevant chunks in the top 5 (recall) but puts the first one a little lower than vector-only (MRR), because both halves are lexical and the keyword half ranks the three statement pages high for words such as "statements", "revenue" and "cash". This is the expected reason to write down if the build shows the same.
 
 ## Search rules
 
@@ -109,13 +109,15 @@ Constants: `CANDIDATES = 50`, `RRF_CONSTANT = 60`, query deadline 15 s.
 1. **Keyword candidates** (skipped in `mode=vector`):
    ```sql
    SELECT c.id, ts_rank_cd(c.search_vector, q.query) AS score
-   FROM chunks c,
+   FROM chunks c
+        JOIN case_documents d ON d.id = c.document_id,
         (SELECT CAST(replace(CAST(plainto_tsquery('english', :question) AS text), ' & ', ' | ') AS tsquery) AS query) q
    WHERE c.case_id = :case_id AND c.embedding_model = :model
      AND c.document_id = ANY(:document_ids) AND c.search_vector @@ q.query
-   ORDER BY score DESC, c.document_id, c.chunk_index
+   ORDER BY score DESC, d.uploaded_at, d.id, c.chunk_index
    LIMIT 50
    ```
+   Ties follow the document's **upload order** (`uploaded_at`, then the document id only when two documents have the same time), then `chunk_index`. The document id is a random UUID, so ordering ties by it first gave a different order, and different eval scores, on every run (verifier finding V7).
    A question of only stop words gives an empty query and no keyword candidates (not an error).
 2. **Vector candidates** (skipped in `mode=keyword`): embed the question with `purpose="query"` (one text, deadline 15 s). In the same transaction: `SET LOCAL hnsw.iterative_scan = strict_order`, `SET LOCAL hnsw.ef_search = 100`, then
    ```sql
@@ -126,10 +128,10 @@ Constants: `CANDIDATES = 50`, `RRF_CONSTANT = 60`, query deadline 15 s.
    ORDER BY c.embedding <=> :vector
    LIMIT 50
    ```
-   `:vector` is bound as `bindparam("vector", type_=Vector(768))` (or written `CAST(:vector AS vector)`), so PostgreSQL gets a `vector`, never text. (Only the distance in `ORDER BY`, so the HNSW index can be used.) Python then sorts the rows by distance, then `document_id`, then `chunk_index`, so ties are stable. `vector_score = 1 − distance`.
+   `:vector` is bound as `bindparam("vector", type_=Vector(768))` (or written `CAST(:vector AS vector)`), so PostgreSQL gets a `vector`, never text. (Only the distance in `ORDER BY`, so the HNSW index can be used.) Python then sorts the rows by distance, then the document's upload order (`uploaded_at`, then `document_id`), then `chunk_index`, so ties are the same on every run; the upload times are read just before this query, so the SQL itself still orders by distance only. `vector_score = 1 − distance`.
 3. **Ranks** start at 1 in each list.
 4. **RRF:** `rrf_score = Σ 1 / (60 + rank)` over the lists the chunk is in. In `mode=vector` or `keyword` only that one list is used, so the order is that list's order.
-5. **Order:** `rrf_score` descending; ties by the best single rank (lowest), then `document_id`, then `chunk_index`.
+5. **Order:** `rrf_score` descending; ties by the best single rank (lowest), then the document's upload order (`uploaded_at`, then `document_id`), then `chunk_index`.
 6. `rerank()` (R20), then the first `k`.
 7. `:model` is the current embedding model name (R8), in all modes, so a search never mixes vectors of two models and every mode searches the same chunks.
 8. Scores in the response are rounded to 6 decimals. They are search scores, not financial figures.

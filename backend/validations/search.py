@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 MOST_QUESTION_CHARACTERS = 500
 NEEDS_LETTER_OR_DIGIT = "The question must contain a letter or a digit."
 HAS_NUL_CHARACTER = "The question must not contain a NUL character."
-QUESTION_TOO_LONG =f"The question can have at most {MOST_QUESTION_CHARACTERS} characters."
+QUESTION_TOO_LONG = f"The question can have at most {MOST_QUESTION_CHARACTERS} characters."
 
 # The three ways to search: both halves merged, or one half alone (for comparison).
 SearchMode = Literal["hybrid", "vector", "keyword"]
