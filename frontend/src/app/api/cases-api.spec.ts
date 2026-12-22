@@ -1,18 +1,9 @@
-// Tests for the API service: the ask() stream and its event reader (spec 06, R26), the memo
-// requests, and the early case list.
+// Tests for the ask() stream of the API service and its event reader (spec 06, R26).
 
 import { HttpEventType, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom } from 'rxjs';
-import {
-  AskEvent,
-  CasesApi,
-  CreditCase,
-  MemoDecision,
-  MemoEdit,
-  parseServerSentEvents,
-} from './cases-api';
+import { AskEvent, CasesApi, MemoDecision, MemoEdit, parseServerSentEvents } from './cases-api';
 
 const ROUTING = 'event: status\ndata: {"stage": "routing"}\n\n';
 const SEARCHING = 'event: status\ndata: {"stage": "searching"}\n\n';
@@ -186,42 +177,5 @@ it.each(CALLS)('%s sends the right method, URL and body', (_name, call, method, 
   expect(request.request.method).toBe(method);
   expect(request.request.body).toEqual(body);
   request.flush({});
-  http.verify();
-});
-
-// ---------- list: the early answer from index.html ----------
-
-const EARLY_ADDRESS = '/api/cases?limit=21&offset=0';
-
-// Put an early answer in place, like the script in index.html does.
-function setEarlyCases(answer: Promise<CreditCase[]>) {
-  window.earlyCases = { address: EARLY_ADDRESS, answer };
-}
-
-it('uses the early list once, then asks the API again', async () => {
-  const { api, http } = setUp();
-  setEarlyCases(Promise.resolve([]));
-  expect(await firstValueFrom(api.list(21, 0))).toEqual([]);
-  http.expectNone(EARLY_ADDRESS);
-
-  api.list(21, 0).subscribe();
-  http.expectOne(EARLY_ADDRESS).flush([]);
-  http.verify();
-});
-
-it('asks the API itself when the early request failed', async () => {
-  const { api, http } = setUp();
-  setEarlyCases(Promise.reject(new Error('The cases could not be loaded early.')));
-  const answer = firstValueFrom(api.list(21, 0));
-  await new Promise((done) => setTimeout(done)); // Let the failed answer arrive.
-  http.expectOne(EARLY_ADDRESS).flush([]);
-  expect(await answer).toEqual([]);
-});
-
-it('does not use the early list for another page', () => {
-  const { api, http } = setUp();
-  setEarlyCases(Promise.resolve([]));
-  api.list(21, 20).subscribe();
-  http.expectOne('/api/cases?limit=21&offset=20').flush([]);
   http.verify();
 });

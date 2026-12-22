@@ -4,7 +4,7 @@
 
 import { HttpClient, HttpEvent, HttpEventType } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { catchError, from, Observable, Subscriber } from 'rxjs';
+import { Observable, Subscriber } from 'rxjs';
 
 // What we send to create a case.
 export interface CaseCreate {
@@ -418,18 +418,6 @@ export interface Memo {
   history: MemoAction[];
 }
 
-// The first page of cases, which index.html asks for before this code has arrived.
-interface EarlyCases {
-  address: string;
-  answer: Promise<CreditCase[]>;
-}
-
-declare global {
-  interface Window {
-    earlyCases?: EarlyCases;
-  }
-}
-
 // A service: one shared object that any component can ask for.
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
@@ -438,18 +426,8 @@ export class CasesApi {
   // The dev server forwards /api to FastAPI (see proxy.conf.json), so no CORS setup is needed.
   // Get one page of cases, newest first. "offset" is how many cases to skip,
   // "limit" is how many to send at most.
-  list(limit: number, offset: number): Observable<CreditCase[]> {
-    const address = `/api/cases?limit=${limit}&offset=${offset}`;
-    const request = this.http.get<CreditCase[]>(address);
-
-    // Use the early answer only once: every later call must get the newest list.
-    const early = window.earlyCases;
-    window.earlyCases = undefined;
-    if (early === undefined || early.address !== address) {
-      return request;
-    }
-    // If the early request failed, send the normal one.
-    return from(early.answer).pipe(catchError(() => request));
+  list(limit: number, offset: number) {
+    return this.http.get<CreditCase[]>(`/api/cases?limit=${limit}&offset=${offset}`);
   }
 
   // Save a new case.

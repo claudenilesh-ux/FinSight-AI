@@ -20,37 +20,48 @@
       } catch {}
     </script>
     <!-- Ask for the first data while the code is still on its way, so the results are there when
-         the app starts. api/cases-api.ts picks up the list. If anything here fails, the app
-         simply asks again itself. -->
+         the app starts. api/early-answers.ts hands the answers to the app. If anything here
+         fails, the app simply asks again itself. -->
     <script>
-      // Ask for something early. The app's own request for the same address gets this answer.
-      function askEarly(address) {
-        const link = document.createElement('link');
-        link.rel = 'preload';
-        link.as = 'fetch';
-        link.crossOrigin = 'anonymous';
-        link.href = address;
-        document.head.append(link);
-      }
+      // One answer for each address. The app takes each answer once.
+      window.earlyAnswers = {};
 
-      async function loadFirstCases(address) {
+      async function getJson(address) {
         const response = await fetch(address);
         if (!response.ok) {
-          throw new Error('The cases could not be loaded early.');
+          throw new Error('The early request failed.');
         }
-        const cases = await response.json();
-        // The app opens the newest case, so its documents and results are needed next.
+        return response.json();
+      }
+
+      // Remember an answer that is still on its way.
+      function keepAnswer(address, answer) {
+        window.earlyAnswers[address] = answer;
+        // The app handles a failed answer. This only stops the browser from reporting it twice.
+        answer.catch(() => {});
+      }
+
+      async function loadCases() {
+        const cases = await getJson('/api/cases?limit=21&offset=0');
+        // The app opens the newest case, so its documents are needed next.
         if (cases.length > 0) {
-          askEarly(`/api/cases/${cases[0].id}/documents`);
-          askEarly(`/api/cases/${cases[0].id}/analysis`);
+          const address = `/api/cases/${cases[0].id}`;
+          keepAnswer(`${address}/documents`, loadDocuments(address));
         }
         return cases;
       }
 
-      const address = '/api/cases?limit=21&offset=0';
-      window.earlyCases = { address: address, answer: loadFirstCases(address) };
-      // The app handles a failed answer. This line only keeps the browser from reporting it twice.
-      window.earlyCases.answer.catch(() => {});
+      async function loadDocuments(address) {
+        const documents = await getJson(`${address}/documents`);
+        // Ask for the results only after the list has arrived, never at the same time. The
+        // results must be at least as new as the list, or a finished document could be missing.
+        if (documents.length > 0) {
+          keepAnswer(`${address}/analysis`, getJson(`${address}/analysis`));
+        }
+        return documents;
+      }
+
+      keepAnswer('/api/cases?limit=21&offset=0', loadCases());
     </script>
   </head>
   <body>

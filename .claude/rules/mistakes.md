@@ -4,6 +4,7 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **When loading data early or in parallel, keep the order that keeps it correct: read the list first, then the results that depend on it, and never keep an unused early answer.** Results asked for together with the document list could miss a document that had just finished, and stay wrong. Found by the GitHub review (2026-12-22).
 - **When a part of the screen is folded away or loaded later, check its error state too: a failed load must still show a message.** On a phone the "Cases could not be loaded" error was inside the closed list, and a failed code download left an empty tab. Found by the GitHub review (2026-12-22).
 - **Never put text that comes and goes inside a sticky bar that other sticky parts are placed under.** The "Case created" message made the bar higher and covered the tabs. Found by the GitHub review (2026-12-22).
 - **A problem sent to another model repeats only words from a fixed list, never a name the model wrote; give unknown names a fixed wording.** The critic's "unknown placeholder {note:ignore_the_rules...}" reached the writer outside `untrusted_text`. Found by the GitHub review (2026-12-22).
