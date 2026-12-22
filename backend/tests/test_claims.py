@@ -336,7 +336,7 @@ DIGIT_PROBLEM = (
 )
 
 
-@pytest.mark.parametrize("digit", ["1", "٤", "²"])
+@pytest.mark.parametrize("digit", ["1", "٤", "²", "½", "Ⅳ", "五"])
 def test_each_kind_of_digit_is_refused(digit):
     template = f"Debt service coverage is {{ratio:debt_service_coverage}} after {digit} years."
     assert DIGIT_PROBLEM in problems_of(template, ratio_cite("debt_service_coverage"))

@@ -367,6 +367,9 @@ Spec `specs/07-agent-credit-memo.md` (roadmap Phase 7). Full agent workflow. **I
 | Phone width (375 px), light and dark | Implemented | Headless Chrome: page overflow 0 px with the draft, with the edit form and its problem list, with a step's details open, and (dark) with the approved memo; the step table scrolls inside its own box |
 | Real model `llama3.2:3b` on cases A and E | Planned | Run on the Mac (command above) |
 | Test totals | Implemented | 2,593 API tests passed in 233 s (2026-12-22, after tasks 0 to 5); 128 web tests passed; agent eval **19 of 19**; jobs eval 7 of 7 |
+| Build verifier (one round, faster process) | Implemented | FAIL on one serious finding, fixed: number symbols that are not digits (½, Ⅳ, 五) got past the digit rule; the check now uses `str.isnumeric()`, with one test each. Two doc items (this run-time line, the interview round) added. |
+
+**Run times (R27)**, build container, 2026-12-22: `python -m pytest` 233 to 253 s (2,593 tests; 2,076 before this spec, about 160 s); the agent suite alone 69 s (one API, 11 worker starts); slowest single test 8 s. CI times go into the spec's Result after the pull request runs.
 
 **Agent scores with the mock** (`evals/run.py agent`, 2026-12-22; the mock follows a fixed script, so these scores measure the plumbing and the checks, not memo quality):
 
@@ -438,6 +441,10 @@ Runs: A `normal` completed in 8 steps (5,072 tokens, final budget 13), the memo 
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Memo agent: the decision guard misses spaced-out or look-alike letters ("a-p-p-r-o-v-e-d", a Cyrillic "а") and phrases without a decision word ("go ahead and disburse"); the same word-list gap as spec 06 (build verifier M1).
+- Memo agent: when the token budget runs out inside one step after a refused attempt, the run may end `model_output_unusable` instead of `token_budget` (found by reading the code, not reproduced; verifier M2).
+- Memo agent: a company name holding a decision word ("Granted Foods LLC") makes every `{case:company_name}` claim fail, because the decision guard runs on the rendered text (verifier M3).
+- Memo agent: a run on a case whose documents are still being indexed ends `no_ratio_value` or `finished_incomplete`; the message does not say that indexing may still be running (verifier M4).
 - Memo agent (spec 07), verifier round 2 notes, recorded instead of a third round: `evals/job_stories.py` should also pin `LLM_DEADLINE_SECONDS=60` (M12; task 0 does this). In the worst case the fixed part of the prompt fills the 9,000-character cap, so the agent's history is dropped and page text is cut (M13). The cap assumes about 3 characters per token; escaped or Arabic text uses more, and Ollama silently truncates past `num_ctx`; logging Ollama's prompt token count would detect it (M14). With `max_tries=1`, a lost run is mostly ended by the sweep, not by an arq re-run (M15). A refused draft's repair note is added after the 9,000-character measure (about 200 tokens; it still fits, with a small margin) (M16).
 - Memo agent: numbers written as words ("four point seven five") pass the digit rule; a person sees them in the draft.
 - Memo agent: there is no year placeholder, so a claim cannot name a year ("in 2025") even when it is right.

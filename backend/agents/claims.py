@@ -418,11 +418,12 @@ def length_problems(i: int, template: str) -> list[str]:
     return []
 
 
-# Any digit outside placeholders: "1", but also "٤" (Arabic-Indic) and "²" (superscript),
-# because str.isdigit() is true for them all.
+# Any number character outside placeholders: "1", but also "٤" (Arabic-Indic), "²"
+# (superscript), "½" (fraction), "Ⅳ" (Roman numeral) and "五" (Chinese numeral),
+# because str.isnumeric() is true for them all.
 def digit_problems(i: int, template: str) -> list[str]:
     for character in without_placeholders(template):
-        if character.isdigit():
+        if character.isnumeric():
             return [f"claim {i} {DIGIT_PROBLEM}"]
     return []
 
