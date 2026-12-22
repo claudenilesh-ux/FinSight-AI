@@ -1,8 +1,9 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Seven suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval and ask.
-For the real local model: evals/run.py --provider ollama (explanations)
-and evals/run.py ask --provider ollama (questions with citations, spec 06)
+Eight suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask and agent.
+For the real local model: evals/run.py --provider ollama (explanations),
+evals/run.py ask --provider ollama (questions with citations, spec 06)
+and evals/run.py agent --provider ollama (the credit memo agent, spec 07)
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 See evals/README.md.
@@ -33,6 +34,7 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.exc import OperationalError
 
+import agent
 import ask
 import end_to_end
 import explanations
@@ -511,6 +513,46 @@ def run_ask(provider: str = "mock") -> list[bool]:
     return results
 
 
+# The agent suite (spec 07). The agent runs in the worker, so the worker's mock mode
+# decides what the "model" answers. One API stays up for the whole suite:
+#   1. a worker in "normal" mode indexes cases A, B, C and E and runs the normal rows;
+#   2. that worker stops, so the start rules can leave a run "queued" (409);
+#   3. one worker per other mock mode, one at a time (the first takes the queued run);
+#   4. the final rows: isolation through the API, the log lines and the scores.
+# With provider "ollama" (Nilesh's computer) only A and E run, against the real model.
+def run_agent_suite(provider: str = "mock") -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    state = agent.AgentState(provider)
+    api_log = LOG_FOLDER / "agent-api.log"
+    with running_api(agent.worker_env(provider, "normal"), timeout=60, api_log_path=api_log) as api:
+        lab = api.lab
+        state.read_api_log = api_log.read_text
+        state.read_worker_log = lab.workers[0].log
+        if provider == "ollama":
+            results = run_rows(agent.OLLAMA_ROWS, api, state)
+        else:
+            results = run_rows(agent.NORMAL_ROWS, api, state)
+            lab.workers[0].stop()
+            results = results + run_rows(agent.START_ROWS, api, state)
+            for mode, extra_env, rows in agent.MODE_ROWS:
+                print(f"  ({mode})")
+                env = {**agent.worker_env(provider, mode), **extra_env}
+                log_path = LOG_FOLDER / f"agent-worker-{mode}.log"
+                worker = Worker(lab.database_url, lab.redis_url, env, log_path)
+                lab.workers.append(worker)
+                state.read_worker_log = worker.log
+                try:
+                    results = results + run_rows(rows, api, state)
+                finally:
+                    worker.stop()
+            results = results + run_rows(agent.FINAL_ROWS, api, state)
+
+    print("        Agent scores:")
+    for name, value in state.scores.items():
+        print(f"          {name}: {value}")
+    return results
+
+
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
 def run_ollama() -> bool:
     with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
@@ -527,7 +569,7 @@ def run_suites(names: list[str]) -> bool:
     scores = {}
     api_suites = []
     for suite in names:
-        if suite not in ("explanations", "jobs", "retrieval", "ask"):
+        if suite not in ("explanations", "jobs", "retrieval", "ask", "agent"):
             api_suites.append(suite)
     if api_suites:
         with running_api() as api:
@@ -549,6 +591,9 @@ def run_suites(names: list[str]) -> bool:
     if "ask" in names:
         print("\nask")
         scores["ask"] = run_ask()
+    if "agent" in names:
+        print("\nagent")
+        scores["agent"] = run_agent_suite()
 
     print("\nScores")
     everything_passed = True
@@ -609,6 +654,7 @@ def read_embedding_choice(arguments: list[str]) -> list[str]:
 def main() -> None:
     all_suites = [
         "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
+        "agent",
     ]  # fmt: skip
     chosen = read_embedding_choice(sys.argv[1:])
     if chosen == ["serve"]:
@@ -617,6 +663,14 @@ def main() -> None:
     if chosen == ["ask", "--provider", "ollama"]:
         results = run_ask("ollama")
         print(f"\nask with Ollama: {sum(results)} of {len(results)}")
+        if not results or not all(results):
+            print("FAIL")
+            raise SystemExit(1)
+        print("PASS")
+        return
+    if chosen == ["agent", "--provider", "ollama"]:
+        results = run_agent_suite("ollama")
+        print(f"\nagent with Ollama: {sum(results)} of {len(results)}")
         if not results or not all(results):
             print("FAIL")
             raise SystemExit(1)
