@@ -577,3 +577,99 @@ class MemoApprovalRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# ---------- Eval history (spec 09a) ----------
+#
+# Every eval run (evals/run.py) leaves one eval_runs row and one eval_scores row per
+# metric, so scores can be followed over time. The gate itself compares with the
+# committed file evals/baseline.json, not with these tables.
+
+
+class EvalRunRow(Base):
+    """One run of evals/run.py: which suites, with which prompts, models and commit."""
+
+    __tablename__ = "eval_runs"
+    __table_args__ = (
+        CheckConstraint("finished_at >= started_at", name="ck_eval_runs_times"),
+        CheckConstraint("duration_seconds >= 0", name="ck_eval_runs_duration"),
+        CheckConstraint(
+            "git_commit IS NULL OR git_commit ~ '^[0-9a-f]{40}$'",
+            name="ck_eval_runs_git_commit",
+        ),
+        CheckConstraint("provider IN ('mock', 'ollama')", name="ck_eval_runs_provider"),
+        CheckConstraint("cardinality(suites) > 0", name="ck_eval_runs_suites"),
+        CheckConstraint(
+            "rows_passed >= 0 AND rows_passed <= rows_total", name="ck_eval_runs_rows"
+        ),
+        CheckConstraint(
+            "gate_result IS NULL OR gate_result IN ('pass', 'fail', 'error')",
+            name="ck_eval_runs_gate_result",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    duration_seconds: Mapped[Decimal] = mapped_column(Numeric(10, 1))
+    # Empty when git was not available.
+    git_commit: Mapped[str | None] = mapped_column(String(40))
+    git_dirty: Mapped[bool | None]
+    provider: Mapped[str] = mapped_column(String(20))
+    llm_model: Mapped[str] = mapped_column(String(100))
+    embedding_model: Mapped[str] = mapped_column(String(100))
+    # The version of every prompt that was loaded, such as {"explain_ratio": 1}.
+    prompt_versions: Mapped[dict] = mapped_column(JSONB)
+    suites: Mapped[list[str]] = mapped_column(ARRAY(String(30)))
+    full_run: Mapped[bool]
+    # False when LLM_PROMPTS_FOLDER pointed at another folder (the gate's proof).
+    prompts_folder_default: Mapped[bool]
+    # Seconds per suite, such as {"ask": 41.2}.
+    suite_seconds: Mapped[dict] = mapped_column(JSONB)
+    rows_passed: Mapped[int]
+    rows_total: Mapped[int]
+    # True when every row passed and no suite failed with an error.
+    passed: Mapped[bool]
+    # "pass", "fail" or "error" from the gate; empty when the gate did not run.
+    gate_result: Mapped[str | None] = mapped_column(String(10))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class EvalScoreRow(Base):
+    """One metric of one eval run, such as ask/citation_accuracy 0.7647 ("13 of 17")."""
+
+    __tablename__ = "eval_scores"
+    __table_args__ = (
+        UniqueConstraint("run_id", "suite", "metric", name="uq_eval_scores_run_suite_metric"),
+        CheckConstraint("suite ~ '^[a-z0-9_]+$'", name="ck_eval_scores_suite"),
+        CheckConstraint("metric ~ '^[a-z0-9_]+$'", name="ck_eval_scores_metric"),
+        # Numeric(12, 4) already refuses an infinite value (numeric field overflow);
+        # the checks catch NaN, which it accepts.
+        CheckConstraint(
+            "value NOT IN ('NaN', 'Infinity', '-Infinity')", name="ck_eval_scores_value_finite"
+        ),
+        CheckConstraint(
+            "pass_mark NOT IN ('NaN', 'Infinity', '-Infinity')",
+            name="ck_eval_scores_pass_mark_finite",
+        ),
+        # A score has a pass or fail exactly when it has a pass mark.
+        CheckConstraint(
+            "(pass_mark IS NULL) = (passed IS NULL)", name="ck_eval_scores_passed"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("eval_runs.id", ondelete="CASCADE"), index=True
+    )
+    suite: Mapped[str] = mapped_column(String(30))
+    metric: Mapped[str] = mapped_column(String(60))
+    value: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    pass_mark: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    # A short text such as "13 of 17".
+    detail: Mapped[str] = mapped_column(String(100))
+    higher_is_better: Mapped[bool]
+    # Whether the value reached its pass mark; empty without a pass mark.
+    passed: Mapped[bool | None]

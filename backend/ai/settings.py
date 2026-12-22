@@ -3,9 +3,11 @@
 # A wrong value stops the API at start with a clear message (see main.py),
 # so a typo never shows up later as a strange error in the middle of a request.
 
+import logging
 import math
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -39,6 +41,10 @@ MOCK_MODES = [
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The longest embedding model name: the length of case_documents.search_model (spec 05).
 MOST_MODEL_NAME_CHARACTERS = 100
+
+
+# The message when LLM_PROMPTS_FOLDER is not usable (spec 09a, R12).
+PROMPTS_FOLDER_MESSAGE = "LLM_PROMPTS_FOLDER must be an absolute path to an existing folder."
 
 
 class SettingsError(ValueError):
@@ -84,6 +90,30 @@ def read_embed_model() -> str:
     return model
 
 
+# Read LLM_PROMPTS_FOLDER (spec 09a, R12): None when it is unset or empty (an empty value
+# is missing, never "this folder"), else the folder. Only an absolute path to an existing
+# folder is accepted, so the folder never depends on where a program was started.
+def read_prompts_folder() -> Path | None:
+    text = os.environ.get("LLM_PROMPTS_FOLDER", "")
+    if text == "":
+        return None
+    folder = Path(text)
+    if not folder.is_absolute():
+        raise SettingsError(PROMPTS_FOLDER_MESSAGE)
+    if not folder.is_dir():
+        raise SettingsError(PROMPTS_FOLDER_MESSAGE)
+    return folder
+
+
+# Called once when the API or the worker starts (main.py, worker.py), never on each
+# model call: one WARNING when the prompts do not come from the default folder.
+def warn_if_prompts_folder_changed(logger: logging.Logger) -> None:
+    folder = read_prompts_folder()
+    if folder is None:
+        return
+    logger.warning("Prompts are loaded from %s, not the default folder.", folder)
+
+
 # Read every setting and check it. Raises SettingsError with a clear message.
 def read_settings() -> Settings:
     provider = os.environ.get("LLM_PROVIDER", "mock")
@@ -97,6 +127,9 @@ def read_settings() -> Settings:
         raise SettingsError(
             f"LLM_MOCK_MODE must be one of {', '.join(MOCK_MODES)}, not '{mock_mode}'."
         )
+
+    # Checked here too, so a wrong folder stops the API and the worker at start.
+    read_prompts_folder()
 
     embedding_provider = os.environ.get("EMBEDDING_PROVIDER", "mock")
     if embedding_provider not in EMBEDDING_PROVIDERS:

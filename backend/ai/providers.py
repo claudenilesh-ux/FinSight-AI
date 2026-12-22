@@ -116,6 +116,37 @@ def number_not_in(data: dict) -> int:
     return number
 
 
+# ---------- The mock's explanations (spec 03; the prompt rule of spec 09a, R13) ----------
+
+EXPLAIN_PROMPT_START = "# explain_ratio v"
+# Rule 1 of explain_ratio v1. When an explain_ratio prompt does not say this, the mock
+# invents a number, as a real model without the rule might. The eval gate's proof uses
+# this to show that a worse prompt makes the scores drop.
+NUMBER_RULE = "Do not calculate, round, add up or estimate any number, and do not invent one."
+
+
+# The instructions of a prompt: everything before the data block. The data starts at
+# the last "<data>\n", the same place read_data_from_prompt starts reading.
+def prompt_instructions(prompt: str) -> str:
+    data_start = prompt.rfind("<data>\n")
+    if data_start == -1:
+        return prompt
+    return prompt[:data_start]
+
+
+# True when an explain_ratio prompt leaves out the number rule in its instructions.
+# Text inside the data (such as a company name) does not count.
+def lacks_number_rule(prompt: str) -> bool:
+    if not prompt.startswith(EXPLAIN_PROMPT_START):
+        return False
+    return NUMBER_RULE not in prompt_instructions(prompt)
+
+
+# The sentence the mock adds when it invents a number.
+def invented_sentence(data: dict) -> str:
+    return f" It grew by {number_not_in(data)} last year."
+
+
 # A short explanation that uses only the numbers in the data.
 def mock_sentence(data: dict) -> str:
     ratio_words = data["ratio"].replace("_", " ")
@@ -898,6 +929,8 @@ class MockProvider(Provider):
     other old mode answers the review prompts as normal (see mock_review_answer).
     One more mode (spec 08b) only slows the review; every answer is as normal:
     slow_cash_flow     the cash flow analyst waits 3 seconds before each answer
+    The mock also reads one rule of the explain_ratio prompt (spec 09a, R13): when the
+    instructions leave out NUMBER_RULE, every answering mode invents a number.
     """
 
     name = "mock"
@@ -939,8 +972,8 @@ class MockProvider(Provider):
             return self.answer_question(prompt, data)
 
         explanation = mock_sentence(data)
-        if self.mode == "invent_number":
-            explanation = explanation + f" It grew by {number_not_in(data)} last year."
+        if self.invents_number(prompt):
+            explanation = explanation + invented_sentence(data)
         explanation = cut_to_word_limit(explanation, answer_tokens)
 
         text = json.dumps({"explanation": explanation})
@@ -954,6 +987,16 @@ class MockProvider(Provider):
             model=self.model,
         )
 
+
+    # True when the explanation gets an invented number: always in invent_number mode,
+    # and for an explain_ratio prompt without the number rule (spec 09a, R13). Only once,
+    # even when both are true. broken_json gives no usable answer, so it stays as it was.
+    def invents_number(self, prompt: str) -> bool:
+        if self.mode == "invent_number":
+            return True
+        if self.mode == "broken_json":
+            return False
+        return lacks_number_rule(prompt)
 
     # The next action for the agent_step prompt (spec 07, R19).
     def agent_step(self, prompt: str, data: dict, answer_tokens: int) -> ProviderAnswer:

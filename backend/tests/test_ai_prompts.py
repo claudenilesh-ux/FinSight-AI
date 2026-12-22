@@ -1,6 +1,7 @@
 # Tests for the prompt files and how the data goes into them.
 
 import json
+import os
 
 import pytest
 
@@ -9,8 +10,10 @@ from ai.prompts import (
     FILE_NAME,
     PROMPTS_FOLDER,
     PromptError,
+    all_prompt_versions,
     build_prompt,
     load_prompt,
+    prompts_folder,
 )
 
 
@@ -384,3 +387,104 @@ def test_writer_prompt_has_no_tool_action():
     text = review_prompt_text("memo_writer")
     assert '"tool"' not in text
     assert "submit_" not in text
+
+
+# ---------- LLM_PROMPTS_FOLDER and all_prompt_versions (spec 09a, R5 and R12) ----------
+
+
+def test_an_empty_prompts_folder_setting_means_the_default_folder(monkeypatch):
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", "")
+    assert prompts_folder() == PROMPTS_FOLDER
+    assert load_prompt("explain_ratio").label == "explain_ratio v1"
+
+
+def test_an_unset_prompts_folder_setting_means_the_default_folder(monkeypatch):
+    monkeypatch.delenv("LLM_PROMPTS_FOLDER", raising=False)
+    assert prompts_folder() == PROMPTS_FOLDER
+
+
+def test_the_tests_never_use_another_prompts_folder():
+    # conftest.py sets it to "", so a .env value never changes a test.
+    assert os.environ["LLM_PROMPTS_FOLDER"] == ""
+
+
+def test_prompts_are_loaded_from_the_folder_in_the_setting(tmp_path, monkeypatch):
+    (tmp_path / "explain_ratio.v7.md").write_text("# explain_ratio v7\nOther", encoding="utf-8")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path))
+    assert prompts_folder() == tmp_path
+    prompt = load_prompt("explain_ratio")
+    assert prompt.label == "explain_ratio v7"
+    assert prompt.text == "# explain_ratio v7\nOther"
+
+
+# The folder is read at each load, not once when the module is imported.
+def test_the_prompts_folder_is_read_at_each_load(tmp_path, monkeypatch):
+    (tmp_path / "explain_ratio.v7.md").write_text("# explain_ratio v7\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path))
+    assert load_prompt("explain_ratio").version == 7
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", "")
+    assert load_prompt("explain_ratio").version == 1
+
+
+@pytest.mark.parametrize("value", ["prompts", "./prompts", "ai/prompts"])
+def test_a_relative_prompts_folder_is_refused(value, monkeypatch):
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", value)
+    with pytest.raises(PromptError, match="must be an absolute path to an existing folder"):
+        prompts_folder()
+    with pytest.raises(PromptError, match="must be an absolute path to an existing folder"):
+        load_prompt("explain_ratio")
+
+
+def test_a_missing_prompts_folder_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path / "not_there"))
+    with pytest.raises(PromptError, match="must be an absolute path to an existing folder"):
+        prompts_folder()
+
+
+def test_a_file_as_prompts_folder_is_refused(tmp_path, monkeypatch):
+    a_file = tmp_path / "explain_ratio.v1.md"
+    a_file.write_text("# explain_ratio v1\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(a_file))
+    with pytest.raises(PromptError, match="must be an absolute path to an existing folder"):
+        prompts_folder()
+
+
+def test_all_prompt_versions_gives_the_highest_version_of_each_prompt(tmp_path):
+    (tmp_path / "hello.v1.md").write_text("# hello v1\n", encoding="utf-8")
+    (tmp_path / "hello.v10.md").write_text("# hello v10\n", encoding="utf-8")
+    (tmp_path / "hello.v2.md").write_text("# hello v2\n", encoding="utf-8")
+    (tmp_path / "abc.v3.md").write_text("# abc v3\n", encoding="utf-8")
+    # Files that are not prompt files are left out.
+    (tmp_path / "notes.txt").write_text("not a prompt", encoding="utf-8")
+    (tmp_path / "Bad.v1.md").write_text("# Bad v1\n", encoding="utf-8")
+    versions = all_prompt_versions(tmp_path)
+    assert versions == {"abc": 3, "hello": 10}
+    # Sorted by name.
+    assert list(versions) == ["abc", "hello"]
+
+
+def test_all_prompt_versions_of_the_default_folder():
+    versions = all_prompt_versions()
+    assert versions == all_prompt_versions(PROMPTS_FOLDER)
+    # What the gateway loads today.
+    assert versions["explain_ratio"] == 1
+    assert versions["answer_question"] == 2
+    assert versions["agent_step"] == 2
+    assert versions["memo_writer"] == 2
+    for name, version in versions.items():
+        assert load_prompt(name).version == version
+
+
+def test_all_prompt_versions_without_a_folder_uses_the_setting(tmp_path, monkeypatch):
+    (tmp_path / "explain_ratio.v900.md").write_text("# explain_ratio v900\n", encoding="utf-8")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path))
+    assert all_prompt_versions() == {"explain_ratio": 900}
+    # A folder given by the caller wins over the setting.
+    assert all_prompt_versions(PROMPTS_FOLDER)["explain_ratio"] == 1
+
+
+# The mock's number rule (spec 09a, R13) is rule 1 of explain_ratio v1, word for word.
+def test_explain_ratio_v1_holds_the_number_rule():
+    from ai.providers import NUMBER_RULE
+
+    assert NUMBER_RULE in load_prompt("explain_ratio", 1).text
