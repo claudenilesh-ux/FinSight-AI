@@ -39,6 +39,11 @@ Principle: **deterministic core, AI at the edges.** Python owns the numbers and 
   - `agent_steps`: one row per model call of a run: `step_number`, `tool`, `arguments` (as validated; the model's own words), `outcome` (`ok`, `tool_error`, `refused`, `repeated`, `stopped`, `model_error`), `progress`, `summary` (counts, file names, pages, problems; never page or chunk text), tokens, attempts, `latency_ms`.
   - `memos`: one per completed run: `status` (`draft`, `approved`, `rejected`), `version`, `sections` (templates with placeholders and citations), `approved_sections` (the rendered text frozen at approval, present exactly when approved). A composite foreign key `(run_id, case_id)` → `agent_runs (id, case_id)` means a memo can never name another case's run.
   - `memo_approvals`: every person's action on a memo (`edited`, `approved`, `rejected`) with the typed `reviewer`, `comment`, the `memo_version` and, for edits, `sections_before`.
+- Review tables *(built, spec 08a)*, in the migration `add_review_runs`:
+  - `agent_runs` gains `kind` (`single` or `review`, default `single`) and `stopped_agent` (the agent that stopped a review, set exactly when the stop reason is `agent_stopped`); the stop reasons grow from 13 to 15 (`agent_stopped`, `critic_rounds`). The partial unique index still allows one `queued` or `running` run per case, of either kind.
+  - `agent_steps` gains `agent` (default `memo_agent`) and `execution` (default 1); the unique step number is per `(run_id, agent, execution)`.
+  - `agent_tasks`: one row per agent execution of a review: `run_id` (`ON DELETE CASCADE`), `agent`, `execution` (unique per run and agent), `status` (`running`, `completed`, `stopped`, `skipped`), `stop_reason` (set exactly when not running), `steps_used`, `step_budget`, `tokens_in`, `tokens_out`, `model` and `prompt_version` (of the execution's first successful model call), `started_at` and `finished_at` from the database clock. The rows prove that the analysts overlapped.
+- All tables today: `credit_cases`, `case_documents`, `document_pages`, `chunks`, `agent_runs`, `agent_steps`, `agent_tasks`, `memos`, `memo_approvals`.
 - Planned tables: `llm_calls`, `eval_runs`, `eval_results`, `users`, `audit_log`.
 
 ### 2.2 Ingestion pipeline
@@ -96,7 +101,7 @@ One module that every model call goes through:
 Built so far (spec 03): `backend/ai/gateway.py` with the `mock` and `ollama` providers, versioned prompt files, Pydantic-checked JSON, a number check, one budget of 3 attempts and a 60-second deadline per call, and one log line per attempt. Spec 05 adds `embed_texts`: at most 16 texts per call, 3 attempts within a deadline, each answer checked (one vector per text, 768 finite numbers, not all zero; a wrong size is not retried), and one `embedding call:` log line per attempt (purpose, model, input prefix, tokens, latency, case id, trace id; never the texts). `nomic-embed-text` gets its `search_document: ` and `search_query: ` prefixes from named constants. Spec 06 adds a second kind of check: `generate(..., check_result=ANSWER_CHECK_FAILED)` names every broken rule (at most 5) in the repair note and the log line, and `token_budget` (8,000 tokens for an answer) stops new attempts once the attempts so far used it up (checked after each attempt, so one attempt can go over it). `GatewayResult` and both errors carry the number of attempts. Any unexpected error of a chat provider is logged by its type and retried like a model that is down. The Ollama chat call sets `num_ctx` 4,096 and runs inside `asyncio.timeout`, so its timeout is a total deadline for the attempt (as for embeddings). Failover, caching, token streaming and budgets per case come in Phase 11.
 
 ### 2.6 Agents and multi-agent orchestration
-Two levels. Level 1 is a **plain Python loop**; Level 2 will use **LangGraph** (open source), where its graph and checkpoints pay for themselves (Phase 8).
+Two levels. Level 1 is a **plain Python loop**; Level 2 uses **LangGraph** (open source), where its graph pays for itself (Phase 8; its PostgreSQL checkpoints come with spec 08b).
 
 **Level 1: single tool-calling agent** *(built, spec 07)*. Package `backend/agents/`, run by the arq worker as the job `run_agent` (started by `POST /cases/{id}/agent-runs`, 202; the web app polls the run every 2 s).
 - **The loop** (`agents/loop.py`): load the run, mark it `running`, a pre-check (no ratio with a value ends the run at once with `no_ratio_value` and no model call), then repeat: check the limits, build the prompt data, ask the model for one action, run the tool, save the step. No database connection is held during the model call; every database step has its own short session.
@@ -110,27 +115,33 @@ Two levels. Level 1 is a **plain Python loop**; Level 2 will use **LangGraph** (
 
 Level 2 uses the same safeguards for each agent and for the critic loop.
 
-**Level 2: multi-agent credit review.**
+**Level 2: multi-agent credit review** *(built, spec 08a, except checkpoints and resume, which are spec 08b)*. Run by the arq worker as the job `run_review` (started by `POST /cases/{id}/review-runs`, 202; arq timeout 450 s at the defaults, `max_tries=1`, the worker lock unchanged at 760 s).
 
 ```mermaid
 flowchart TD
-  S[Supervisor: plans the review] --> BS[Balance sheet analyst]
+  S[Supervisor: Python, plans the review] --> BS[Balance sheet analyst]
   S --> PL[Profit and loss analyst]
   S --> CF[Cash flow analyst]
-  BS & PL & CF --> R[Risk analyst: red flags]
+  BS & PL & CF --> G[gather]
+  G --> R[Risk analyst: red flags]
   R --> WR[Writer: draft memo]
   WR --> CR{Critic: numbers and citations check}
-  CR -- fails --> WR
-  CR -- passes --> H[Human approval]
-  H --> SAVE[Save approved memo]
+  CR -- fails, rounds left --> WR
+  CR -- passes --> M[Draft memo]
+  M --> H[Human approval: spec 07's memo API]
 ```
 
-- The three analysts run **in parallel** (fan-out, then fan-in into shared state).
-- Each agent has one job, its own prompt version, and only the tools it needs (least privilege).
-- The **critic** compares every number in the memo with the deterministic engine and every citation with the stored page; a failed check sends the draft back, with a maximum number of rounds.
-- **State and checkpoints** are stored in PostgreSQL, so a long run survives a restart and can be resumed.
-- **Human in the loop**: the graph pauses before saving; the analyst approves, edits or rejects in the UI.
-- Every run keeps a full **trace** (agents, tools, prompts, tokens, time) shown in the UI.
+- **The graph** (`agents/review_graph.py`): a `StateGraph` compiled **without** a checkpointer. Every conditional edge is added with its list of targets, so `get_graph()` shows the 16 edges and a test checks them exactly. Every path to the end sets one stop reason. The node functions are methods of `ReviewNodes`, built from the run row, so the case id is never in the shared state and no node can take it from there (hard rule 5). Graph steps are capped (`recursion_limit` 25).
+- **Shared state** (`ReviewState`, a `TypedDict` of plain JSON values): the plan, each agent's claims (templates and citations), pages read as `[document_id, page]` pairs, the draft, the critic's problems, the round and the stop reason. No page or chunk text and no provider object.
+- **Supervisor** (plain Python): the pre-check (no ratio with a value → stop, no model call) and the plan (an analyst runs when its statement has a ratio with a value; otherwise its node records it `skipped` and returns at once, so the join never waits for a node that did not start).
+- **Parallel analysts** (fan-out, fan-in): the three analyst nodes run in the same LangGraph superstep on its thread pool (`max_concurrency` 3); `add_edge([three analysts], "gather")` waits for all three. Each writes only its own key of dict channels with a merge reducer, and readers iterate the fixed `ANALYSTS` order, so the result never depends on who finished first. A unit test makes the overlap strict with a `threading.Barrier(3)`; in a run, the `agent_tasks` times show it (latest start before earliest end).
+- **Least privilege**: `AGENT_TOOLS` gives each agent only the tools it needs, checked in the gateway check and again in `run_review_tool`. Analysts' tools are scoped to their own statement's ratios and figures; only the risk analyst searches; the writer and the critic have no tools. Review agents answer their own `ReviewAction`; spec 07's tools and action model are unchanged.
+- **Per-agent limits** (`AGENT_LIMITS`): analysts 3 → 6 steps, 12,000 tokens, 120 s; risk analyst 4 → 8 steps, 15,000 tokens, 120 s; writer one call per round, 18,000 tokens over all rounds; each limited also by the run's deadline (`AGENT_TIMEOUT_SECONDS`). Whole run: 32 steps, 69,000 tokens.
+- **Writer and critic loop**: the writer gives one structured `MemoDraft` per round (spec 07's templates and citations; every finding and risk reaches it only as `untrusted_text`). The critic (`agents/critic.py`, plain Python) runs spec 07's `check_section` on the whole draft, with only pages of this case read in this run; a refused draft goes back with at most 10 problems, at most 3 drafts, then `critic_rounds`. Content rules run only here; the analysts' submit tools check scope and shape.
+- **Human in the loop**: the graph ends by producing the draft; the job creates the memo in the transaction that completes the run, and spec 07's memo API handles edits, approval and rejection. LangGraph's `interrupt()` is not used, because a memo can wait days for a person.
+- **Trace**: one `agent_tasks` row per agent execution and one `agent_steps` row per step (with `agent` and `execution`), both shown live in the web app's Agents and step tables; log lines `review agent:` per execution and `agent run: ... kind=review stopped_agent=...`.
+- **No cloud tracing** (hard rule 1): `invoke_graph` is the only caller of `graph.invoke` and runs it inside `langsmith.tracing_context(enabled=False)`; a subprocess test with the LangSmith variables set to `true` proves nothing is sent.
+- **Lost runs**: as Level 1, a review whose worker died is ended `interrupted` by the sweep and never resumed. **Next (spec 08b):** a PostgreSQL checkpointer, a lease and resume without repeating finished agents.
 
 ### 2.7 Guardrails and security
 - **Input**: document text is wrapped and labelled as untrusted; detection of injection patterns; file checks *(built)*.
@@ -153,7 +164,7 @@ flowchart TD
 - `/health` checks the database, queue and model provider.
 
 ### 2.10 Interfaces
-- Angular app *(built)*: cases, documents, figures with sources, ratios against limits, the "Ask the documents" panel (spec 06), and the credit memo panel with the agent run, its trace, and memo review and approval (spec 07). Next: eval dashboard.
+- Angular app *(built)*: cases, documents, figures with sources, ratios against limits, the "Ask the documents" panel (spec 06), and the credit memo panel with the agent run, its trace, and memo review and approval (spec 07), plus the multi-agent review with its Agents table (spec 08a). Next: eval dashboard.
 - **MCP server** exposing case tools (read-only by default), so assistants like Claude Desktop can use FinSight safely.
 
 ### 2.11 Delivery
@@ -174,8 +185,8 @@ Docker images for API, worker and web; one `compose.yaml` for everything local; 
 | Grounding, citations, abstention | Retrieval, critic | 6 |
 | Background jobs and parallel processing | Redis + arq workers, process pool | 5 |
 | Tool calling, function schemas | Single agent | 7 |
-| Multi-agent orchestration, fan-out/fan-in, supervisor | LangGraph credit review | 8 |
-| Agent state, memory, checkpoints | PostgreSQL checkpointer | 8 |
+| Multi-agent orchestration, fan-out/fan-in, supervisor | LangGraph credit review (built, spec 08a) | 8 |
+| Agent state, memory, checkpoints | Typed shared state (built, spec 08a); PostgreSQL checkpointer (spec 08b) | 8 |
 | Human in the loop | Memo approval | 7, 8 |
 | Evals, golden sets, LLM-as-judge, calibration | Evals | 6–9 |
 | Guardrails, prompt injection, PII, red-teaming | Guardrails | 10 |
