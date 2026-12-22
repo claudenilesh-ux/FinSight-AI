@@ -290,7 +290,7 @@ Pass marks: everything above exactly as worked out (deterministic mock); the sui
 
 ## Change after approval (2026-12-22)
 
-A parallel UI redesign (branch `feat/ui-redesign`) restyles every `.css` file. To avoid conflicts, task 6 renames nothing (M11 is narrowed): `roundText`, `round(task)` and the CSS class `.round` keep their names and no `.css` file changes; only the visible text becomes "attempt n", plus R19's "(resumed once)" / "(resumed twice)". The frontend test is renamed as M11 says.
+A parallel UI redesign (branch `feat/ui-redesign`) restyles every `.css` file. To avoid conflicts, task 6 renames nothing (M11 is narrowed): `roundText`, `round(task)` and the CSS class `.round` keep their names and no `.css` file changes; only the visible text becomes "attempt n", plus R19's "(resumed once)" / "(resumed twice)". The frontend test is renamed as M11 says. The timeline added by the redesign (`memo/agent-timeline.ts`) labels a later execution the same way, "Critic · attempt 2" instead of "Critic (2)", so every screen uses one wording (verifier V2).
 
 ## Tasks
 

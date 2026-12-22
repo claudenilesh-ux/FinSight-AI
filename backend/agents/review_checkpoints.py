@@ -203,6 +203,9 @@ class GuardedSaver(PostgresSaver):
                 self.renew_lease()
                 super().put_writes(config, safe_writes, task_id, task_path)
 
+    # The two reads below do not take self.guard. LangGraph 1.3.0 calls them only
+    # before the supersteps run, when no guarded write is open on this connection,
+    # and they only read. If a later version reads during a superstep, take the guard here.
     def get_tuple(self, config):
         self.check_thread(thread_of(config))
         return super().get_tuple(config)

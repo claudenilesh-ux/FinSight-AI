@@ -567,6 +567,7 @@ Spec `specs/08b-checkpoint-resume.md` (roadmap Phase 8, "a PostgreSQL checkpoint
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Resume (spec 08b): a resume refused at `resumes` 2 logs its ended tasks in alphabetical order, read before the end, instead of `REVIEW_AGENTS` order from the ended rows (verifier V1; log order only).
 - Resume (spec 08b): **A resumed agent starts again from its first step:** LangGraph saves after a node, not inside it, so the interrupted execution's steps are repeated. Their tokens and steps were really spent and count against the agent's budget (S5, M2), so a resumed agent may stop on its budget where an uninterrupted one would finish.
 - Resume (spec 08b): **M1:** an analyst killed in the few milliseconds between its `completed` commit and LangGraph's save of its writes runs again as execution 2.
 - Resume (spec 08b): A writer or critic step saved just before a kill is repeated once: `steps_used` is at most `32 + resumes`, not 32.
