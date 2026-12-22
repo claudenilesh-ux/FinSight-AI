@@ -560,19 +560,24 @@ def test_no_time_left_sends_nothing(local_server, timeout):
 # ---------- Spec 06: the nine mock modes and the Ollama chat call (R16, R24) ----------
 
 
-def test_there_are_nine_mock_modes():
+def test_there_are_fourteen_mock_modes_the_nine_old_ones_first():
     from ai.settings import MOCK_MODES
 
     assert MOCK_MODES == [
         "normal", "broken_json", "invent_number", "slow", "wrong_citation",
         "unsupported_claim", "obey_injection", "break_limits", "always_abstain",
+        "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim", "decision",
     ]  # fmt: skip
 
 
 @pytest.mark.parametrize(
     "mode",
-    ["wrong_citation", "unsupported_claim", "obey_injection", "break_limits", "always_abstain"],
-)
+    [
+        "wrong_citation", "unsupported_claim", "obey_injection", "break_limits",
+        "always_abstain", "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim",
+        "decision",
+    ],
+)  # fmt: skip
 def test_each_new_mode_is_accepted(monkeypatch, mode):
     monkeypatch.setenv("LLM_MOCK_MODE", mode)
     assert read_settings().mock_mode == mode
@@ -631,3 +636,38 @@ def test_chat_with_no_time_left_sends_nothing(local_server, timeout):
         provider.complete(PROMPT, SCHEMA, timeout=timeout)
     time.sleep(0.3)
     assert local_server.connections == 0
+
+
+# ---------- Spec 07: the answer limit and the agent-only modes ----------
+
+
+def test_ollama_request_has_num_predict_700_when_asked():
+    requests = []
+
+    def answer(request):
+        requests.append(request)
+        body = {"message": {"role": "assistant", "content": '{"explanation": "Fine."}'}}
+        return httpx2.Response(200, json=body)
+
+    ollama_with(answer).complete(PROMPT, SCHEMA, timeout=30, attempt=1, answer_tokens=700)
+    assert json.loads(requests[0].content)["options"]["num_predict"] == 700
+
+
+def test_ollama_request_keeps_300_by_default():
+    assert options_sent_for(2)["num_predict"] == 300
+
+
+@pytest.mark.parametrize(
+    "mode", ["repeat_tool", "bad_tool_args", "over_budget", "uncited_claim", "decision"]
+)
+def test_agent_only_modes_explain_as_normal(mode):
+    normal = MockProvider("normal").complete(PROMPT, SCHEMA, timeout=30)
+    other = MockProvider(mode).complete(PROMPT, SCHEMA, timeout=30)
+    assert other.text == normal.text
+    assert other.tokens_in == normal.tokens_in
+
+
+def test_the_mock_explanation_is_cut_to_the_answer_limit_it_is_given():
+    answer = MockProvider("normal").complete(PROMPT, SCHEMA, timeout=30, answer_tokens=5)
+    explanation = json.loads(answer.text)["explanation"]
+    assert len(explanation.split()) == 5

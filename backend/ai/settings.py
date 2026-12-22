@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 PROVIDERS = ["mock", "ollama"]
-# The first four are spec 03's; the other five break one rule of an answer (spec 06, R17).
+# The first four are spec 03's; the next five break one rule of an answer (spec 06, R17);
+# the last five break one rule of the memo agent (spec 07, R19). Fourteen in all.
 MOCK_MODES = [
     "normal",
     "broken_json",
@@ -23,6 +24,11 @@ MOCK_MODES = [
     "obey_injection",
     "break_limits",
     "always_abstain",
+    "repeat_tool",
+    "bad_tool_args",
+    "over_budget",
+    "uncited_claim",
+    "decision",
 ]
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The longest embedding model name: the length of case_documents.search_model (spec 05).

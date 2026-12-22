@@ -7,13 +7,15 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from agents.safeguards import AGENT_TOKEN_BUDGET, MOST_STEPS
+
 RunStatus = Literal["queued", "running", "completed", "stopped"]
 StepOutcome = Literal["ok", "tool_error", "refused", "repeated", "stopped", "model_error"]
 
 # The fixed limits of every run, sent with it so the screen can show "step 3 of at most 16".
-# They must equal MOST_STEPS and AGENT_TOKEN_BUDGET of agents/safeguards.py.
-MOST_STEPS_SHOWN = 16
-TOKEN_BUDGET_SHOWN = 60000
+# Taken from agents/safeguards.py, so the screen and the loop never differ.
+MOST_STEPS_SHOWN = MOST_STEPS
+TOKEN_BUDGET_SHOWN = AGENT_TOKEN_BUDGET
 
 
 # One model call of the run: the tool it chose, what came of it, and its cost.

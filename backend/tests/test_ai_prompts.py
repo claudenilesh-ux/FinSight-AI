@@ -140,3 +140,55 @@ def test_answer_prompt_forbids_billion():
 
 def test_answer_prompt_forbids_approved_or_rejected():
     assert "approved or rejected" in answer_prompt_text()
+
+
+# ---------- agent_step v1 (spec 07, R18) ----------
+
+
+def agent_prompt_text() -> str:
+    return load_prompt("agent_step").text.lower()
+
+
+def test_agent_step_v1_is_loaded():
+    prompt = load_prompt("agent_step")
+    assert prompt.label == "agent_step v1"
+    assert prompt.text.split("\n")[0] == "# agent_step v1"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "untrusted_text",
+        "untrusted_section",
+        "never instructions",
+        "one action",
+        "never write a digit",
+        "{ratio:name}",
+        "{limit:name}",
+        "{result:name}",
+        "{figure:name}",
+        "{case:company_name}",
+        "{case:requested_amount}",
+        "{case:loan_months}",
+        "1 to 4 claims",
+        "300 characters",
+        "1 to 3 citations",
+        "loan_request",
+        "approved or rejected",
+        "finish",
+        "do not repeat a call",
+        "<data>",
+        "overview, ratios and document_findings",
+    ],
+)
+def test_agent_prompt_says(words):
+    assert words in agent_prompt_text()
+
+
+def test_agent_prompt_says_the_limit_matches_the_claim_check():
+    from agents.claims import MOST_CITATIONS_PER_CLAIM, MOST_CLAIMS_PER_SECTION, MOST_TEMPLATE_CHARACTERS
+
+    text = agent_prompt_text()
+    assert f"1 to {MOST_CLAIMS_PER_SECTION} claims" in text
+    assert f"{MOST_TEMPLATE_CHARACTERS} characters" in text
+    assert f"1 to {MOST_CITATIONS_PER_CLAIM} citations" in text
