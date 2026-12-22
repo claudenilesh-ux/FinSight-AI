@@ -519,11 +519,12 @@ Spec `specs/09a-eval-history-gate.md` (roadmap Phase 9: "eval runner stored in `
 |---|---|---|
 | Every suite reports named metrics (`rows_passed`, `rows_total` plus its scores; 50 in all) | Implemented | `evals/metrics.py`, `evals/tests/test_metrics.py` |
 | `eval_runs` and `eval_scores` in the app database (migration `e3a9b6c1d204`); agents record only into a scratch database `finsight_evalcheck` | Implemented | `test_migration_eval_runs.py`, `test_eval_history.py`; two runs recorded in `finsight_evalcheck`, `finsight` untouched |
-| Gate (`evals/gate.py`): exact comparison of mock scores, fails on a drop, a missing metric, a weakened pass mark or a removed row; exit 0/1/2 | Implemented | `evals/tests/test_gate.py` (G1 to G27, G18b) |
+| Gate (`evals/gate.py`): exact comparison of mock scores, fails on a drop, a missing metric, a weakened pass mark or a removed row; exit 0/1/2 | Implemented | `evals/tests/test_gate.py` (G1 to G31, G18b) |
 | Baseline `evals/baseline.json` (50 metrics) made with `--update-baseline`; a second full run matched it exactly (no `better` or `new` lines) | Implemented | first run 122/122 rows in 14 min 22 s; second `run.py --gate` PASS, 50 unchanged, 13 min 51 s |
 | Proof: `evals/prove_gate.py` runs the explanations suite with a prompt missing the "do not invent" rule; the gate fails | Implemented | rows 4 of 7, `explanations_ok` 1.0 -> 0.0, `explanations_withheld` 0 -> 7, `Gate: FAIL (6 problems)`, proof PASS in 48 s |
 | CI: `run.py --gate`, `pytest evals/tests`, `prove_gate.py`, and a check that a PR does not lower `baseline.json` against `main` without an `accepted_drops` entry | Implemented | `checks.yml`; the baseline-change check tried locally (lowered value fails, with an entry passes) |
 | `LLM_PROMPTS_FOLDER` (absolute path only; one WARNING at start; recorded as `prompts_folder_default`) | Implemented | `test_ai_providers.py`, `test_ai_prompts.py`, `test_run_results.py` |
+| Build verifier fixes (F1 to F4): a changed `higher_is_better` in `baseline.json` is a drop of kind `direction` that needs an `accepted_drops` entry; `is_at_head` raises when the database cannot be reached; CI limit 30 minutes; `flock` in `verifier.md` | Implemented | G28 to G31 failed first (10 of 14), then `pytest evals/tests` 152 passed; `test_eval_history.py` 21 passed; `run.py` with an unreachable database printed `The app database could not be checked (OperationalError)`, exit 1, no password |
 
 ## Files
 

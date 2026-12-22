@@ -1,4 +1,4 @@
-# Tests of evals/gate.py (spec 09a, R8, R9, R10 and R19): cases G1 to G27 and G18b
+# Tests of evals/gate.py (spec 09a, R8, R9, R10 and R19): cases G1 to G31 and G18b
 # of the spec's "Evals" table. No database and no network.
 #
 # Every case starts from the small made-up baseline B of the spec:
@@ -819,6 +819,156 @@ def test_g27_new_file_not_json_is_refused(tmp_path, capsys):
     new_path.write_text("not JSON")
     code = gate.main(["--check-baseline-change", old_path, str(new_path)])
     assert code == 2
+
+
+# ---------- G28 to G31: a changed direction (build verifier finding F1) ----------
+# A direction flipped in baseline.json lets a worse value look better, so it counts as
+# a lowering of kind "direction" (from and to are true or false), which needs an
+# accepted_drops entry, like a lowered value.
+
+
+def flip_leaked_citations(document: dict) -> None:
+    # The verifier's case: a lower-is-better count turned into higher-is-better.
+    find(document, "ask", "leaked_citations").update({"higher_is_better": True, "pass_mark": 0.0})
+
+
+def direction_entry() -> dict:
+    return {"suite": "ask", "metric": "leaked_citations", "kind": "direction", "from": False, "to": True}
+
+
+def test_g28_flipped_direction_without_entry_fails(tmp_path, capsys):
+    new = make_baseline()
+    flip_leaked_citations(new)
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 1, output
+    expected = (
+        "FAIL  ask/leaked_citations: baseline direction changed "
+        "higher_is_better false -> true without an accepted_drops entry"
+    )
+    assert expected in output
+    assert len(gate.check_baseline_change(make_baseline(), new)) == 1
+
+
+def test_g28_flipped_direction_with_a_higher_value_fails(tmp_path, capsys):
+    # Leaked citations 0 -> 3 looks "better" under the new direction; still a change.
+    new = make_baseline()
+    flip_leaked_citations(new)
+    find(new, "ask", "leaked_citations")["value"] = 3.0
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 1, output
+    assert "ask/leaked_citations: baseline direction changed" in output
+
+
+def test_g28_higher_to_lower_is_better_fails(tmp_path, capsys):
+    new = make_baseline()
+    find(new, "ask", "citation_accuracy")["higher_is_better"] = False
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 1, output
+    assert "ask/citation_accuracy: baseline direction changed higher_is_better true -> false" in output
+
+
+def test_g29_flipped_direction_with_matching_entry_passes(tmp_path, capsys):
+    new = make_baseline()
+    flip_leaked_citations(new)
+    new["accepted_drops"] = [direction_entry()]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 0, output
+    assert "Baseline change: PASS" in output
+
+
+def test_g29_direction_entry_the_wrong_way_round_fails(tmp_path, capsys):
+    new = make_baseline()
+    flip_leaked_citations(new)
+    entry = direction_entry()
+    entry["from"] = True
+    entry["to"] = False
+    new["accepted_drops"] = [entry]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 1, output
+
+
+def test_g29_value_entry_does_not_cover_a_direction_change(tmp_path, capsys):
+    new = make_baseline()
+    flip_leaked_citations(new)
+    new["accepted_drops"] = [
+        {"suite": "ask", "metric": "leaked_citations", "kind": "value", "from": 0.0, "to": 0.0}
+    ]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 1, output
+
+
+def test_g29_unchanged_direction_needs_no_entry(tmp_path, capsys):
+    # A direction entry for a metric that did not change is harmless.
+    new = make_baseline()
+    new["accepted_drops"] = [direction_entry()]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 0, output
+
+
+def test_g30_update_with_flipped_direction_is_refused(tmp_path, capsys):
+    run = make_run()
+    flip_leaked_citations(run)
+    before = json.dumps(make_baseline())
+    code, output, baseline_path = update_baseline(tmp_path, capsys, run, make_baseline())
+    assert code == 2, output
+    assert baseline_path.read_text() == before
+    assert "ask/leaked_citations: baseline direction changed higher_is_better false -> true" in output
+
+
+def test_g30_update_with_flipped_direction_and_allow_drop_is_named(tmp_path, capsys):
+    run = make_run()
+    flip_leaked_citations(run)
+    code, output, baseline_path = update_baseline(
+        tmp_path, capsys, run, make_baseline(), allow_drop=True
+    )
+    assert code == 0, output
+    assert baseline_path.read_text() == expected_baseline_text(run, [direction_entry()])
+
+
+def test_g30_written_baseline_passes_the_change_check(tmp_path, capsys):
+    run = make_run()
+    flip_leaked_citations(run)
+    update_baseline(tmp_path, capsys, run, make_baseline(), allow_drop=True)
+    new = json.loads((tmp_path / "baseline.json").read_text())
+    assert gate.check_baseline_change(make_baseline(), new) == []
+
+
+def test_g30_gate_still_fails_a_run_with_another_direction(tmp_path, capsys):
+    # The baseline accepts the change, but a run must still match the baseline's direction.
+    baseline = make_baseline()
+    flip_leaked_citations(baseline)
+    baseline["accepted_drops"] = [direction_entry()]
+    code, output = gate_run(tmp_path, capsys, make_run(), baseline)
+    assert code == 1, output
+    assert "FAIL  ask/leaked_citations: direction changed" in output
+
+
+def test_g31_direction_entry_with_numbers_is_refused(tmp_path, capsys):
+    new = make_baseline()
+    entry = direction_entry()
+    entry["from"] = 0.0
+    entry["to"] = 1.0
+    new["accepted_drops"] = [entry]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 2, output
+
+
+def test_g31_direction_entry_with_null_is_refused(tmp_path, capsys):
+    new = make_baseline()
+    entry = direction_entry()
+    entry["to"] = None
+    new["accepted_drops"] = [entry]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 2, output
+
+
+def test_g31_value_entry_with_true_or_false_is_refused(tmp_path, capsys):
+    new = make_baseline()
+    new["accepted_drops"] = [
+        {"suite": "ask", "metric": "leaked_citations", "kind": "value", "from": False, "to": True}
+    ]
+    code, output = check_change(tmp_path, capsys, make_baseline(), new)
+    assert code == 2, output
 
 
 # ---------- The made-up data itself ----------

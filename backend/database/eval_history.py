@@ -17,7 +17,6 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -47,15 +46,14 @@ def newest_revisions() -> set[str]:
     return set(scripts.get_heads())
 
 
-# True when the database has every migration, so the eval tables exist.
-# False when it is behind, or cannot be reached (run.py then stops before any suite).
+# True when the database has every migration, so the eval tables exist; False when
+# it is behind. A database that cannot be reached is not "behind": the error is raised
+# (for example OperationalError), so run.py can say it could not be checked.
 def is_at_head(database_url: str) -> bool:
     engine = new_engine(database_url)
     try:
         with engine.connect() as connection:
             current = set(MigrationContext.configure(connection).get_current_heads())
-    except SQLAlchemyError:
-        return False
     finally:
         engine.dispose()
     return current == newest_revisions()

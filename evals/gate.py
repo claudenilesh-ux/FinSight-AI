@@ -8,8 +8,8 @@
         Writes the baseline from a full, clean mock run.
 
     python evals/gate.py --check-baseline-change OLD NEW
-        Checks that NEW (this pull request's baseline) did not lower OLD (main's)
-        without an accepted_drops entry.
+        Checks that NEW (this pull request's baseline) did not lower OLD (main's),
+        or change a metric's direction, without an accepted_drops entry.
 
 The default baseline is evals/baseline.json. See evals/README.md.
 """
@@ -29,7 +29,8 @@ DEFAULT_BASELINE = Path(__file__).parent / "baseline.json"
 DECIMALS = 4
 ID_PATTERN = r"[a-z0-9_]+"
 COMMIT_PATTERN = r"[0-9a-f]{40}"
-DROP_KINDS = ["value", "pass_mark", "removed"]
+# "direction": higher_is_better changed; its from and to are true or false, not numbers.
+DROP_KINDS = ["value", "pass_mark", "removed", "direction"]
 
 RUN_KEYS = {
     "format", "started_at", "finished_at", "duration_seconds", "git_commit", "git_dirty",
@@ -227,7 +228,11 @@ def check_drop(entry, where: str) -> None:
     if entry["kind"] not in DROP_KINDS:
         raise GateError(f"{where}: an accepted_drops entry has an unknown kind.")
     for key in ["from", "to"]:
-        if entry[key] is not None and not is_number(entry[key]):
+        if entry["kind"] == "direction":
+            # A direction entry names the old and the new higher_is_better.
+            if not isinstance(entry[key], bool):
+                raise GateError(f"{where}: a direction entry's '{key}' must be true or false.")
+        elif entry[key] is not None and not is_number(entry[key]):
             raise GateError(f"{where}: an accepted_drops entry's '{key}' is not a finite number.")
 
 
@@ -497,10 +502,23 @@ def drop_entry(old: dict, kind: str, to_value: float | None) -> dict:
     }
 
 
-def baseline_drops(old_baseline: dict, new_metrics: dict[str, dict]) -> list[dict]:
-    """Every metric of the old baseline that the new metrics lower, weaken or drop.
+def direction_entry(old: dict, new: dict) -> dict:
+    # A changed direction: from and to are the old and the new higher_is_better.
+    return {
+        "suite": old["suite"],
+        "metric": old["metric"],
+        "kind": "direction",
+        "from": old["higher_is_better"],
+        "to": new["higher_is_better"],
+    }
 
-    "Worse" is judged by the old baseline's direction, the same rule as R19.
+
+def baseline_drops(old_baseline: dict, new_metrics: dict[str, dict]) -> list[dict]:
+    """Every metric of the old baseline that the new metrics lower, weaken, drop or flip.
+
+    "Worse" is judged by the old baseline's direction, the same rule as R19. A changed
+    direction is a change of its own (kind "direction"): under a flipped direction a
+    worse value looks better, so the values are not compared then.
     """
     drops = []
     old_items = sorted(old_baseline["metrics"], key=suite_then_metric)
@@ -508,6 +526,9 @@ def baseline_drops(old_baseline: dict, new_metrics: dict[str, dict]) -> list[dic
         new = new_metrics.get(metric_id(old))
         if new is None:
             drops.append(drop_entry(old, "removed", None))
+            continue
+        if new["higher_is_better"] != old["higher_is_better"]:
+            drops.append(direction_entry(old, new))
             continue
         direction = old["higher_is_better"]
         if is_worse(old["value"], new["value"], direction):
@@ -517,8 +538,19 @@ def baseline_drops(old_baseline: dict, new_metrics: dict[str, dict]) -> list[dic
     return drops
 
 
+def bool_text(value: bool) -> str:
+    if value:
+        return "true"
+    return "false"
+
+
 def drop_text(entry: dict) -> str:
     name = f"{entry['suite']}/{entry['metric']}"
+    if entry["kind"] == "direction":
+        return (
+            f"{name}: baseline direction changed "
+            f"higher_is_better {bool_text(entry['from'])} -> {bool_text(entry['to'])}"
+        )
     if entry["kind"] == "removed":
         to_text = "missing"
     else:
@@ -618,7 +650,10 @@ def update_baseline(results_path, baseline_path, allow_drop: bool) -> int:
 # ---------- Checking a baseline change against main's (R19) ----------
 
 
-def same_number(first: float | None, second: float | None) -> bool:
+def same_number(first, second) -> bool:
+    # true and false (a direction entry) are compared as they are, never as 1 and 0.
+    if isinstance(first, bool) or isinstance(second, bool):
+        return first is second
     if first is None or second is None:
         return first is None and second is None
     return rounded(first) == rounded(second)
@@ -689,7 +724,7 @@ def parse_arguments(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("results", nargs="?", help="the results file of a run")
     parser.add_argument("--baseline", default=str(DEFAULT_BASELINE), help="the baseline file")
     parser.add_argument("--update-baseline", metavar="RESULTS", help="write the baseline from a run")
-    parser.add_argument("--allow-drop", action="store_true", help="accept lower values on purpose")
+    parser.add_argument("--allow-drop", action="store_true", help="accept lower values or a changed direction on purpose")
     parser.add_argument(
         "--check-baseline-change",
         nargs=2,

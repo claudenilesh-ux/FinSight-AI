@@ -14,7 +14,7 @@ If you are asked to review a draft spec, check that every requirement can be tes
 For finished work:
 
 1. **Code.** Read the full change with `git diff main` and `git status` (new files too). Look for wrong logic, missing cases, broken case isolation, numbers not calculated in Python, code a beginner could not read, changes outside the spec, and repeats of a logged mistake.
-2. **Tests.** From `backend/`: `lockf -k /tmp/finsight-tests.lock ../.venv/bin/python -m pytest`. From `frontend/`: `npm test -- --watch=false` and `npm run build`. After a table change, also run `alembic check` on the test database.
+2. **Tests.** From `backend/`: `lockf -k /tmp/finsight-tests.lock ../.venv/bin/python -m pytest`. On Linux, `lockf` does not exist: use `flock -w 900 /tmp/finsight-tests.lock ../.venv/bin/python -m pytest` instead, as in `worker.md`. From `frontend/`: `npm test -- --watch=false` and `npm run build`. After a table change, also run `alembic check` on the test database.
 3. **Evals.** From the project folder: `.venv/bin/python evals/run.py --no-record`, or the procedure in "Eval runs and the app database" below when the run must be recorded. If the agent tools changed, also `.venv/bin/python -m pytest .claude/loop`.
 4. **Real app.** If a screen changed, open it in the browser and go through the spec's user steps, one wrong input, and phone width (375 px). Start your own copy, so Nilesh's servers and data stay untouched:
    - API with the eval database: `.venv/bin/python evals/run.py serve` (port 8100)

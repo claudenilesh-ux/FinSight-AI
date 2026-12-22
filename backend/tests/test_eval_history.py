@@ -10,7 +10,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select, text
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from database.connection import engine
@@ -243,12 +243,16 @@ def test_a_database_behind_head_is_not_at_head():
     assert is_at_head(database_url()) is True
 
 
-def test_a_database_that_cannot_be_reached_is_not_at_head():
+# A database that cannot be reached is "could not be checked", never "behind":
+# is_at_head raises, and run.py prints only the error's type (build verifier, F3).
+def test_a_database_that_cannot_be_reached_raises():
     # Port 1 on this computer: nothing listens there, so the connection is refused.
     unreachable = engine.url.set(host="127.0.0.1", port=1).render_as_string(hide_password=False)
-    assert is_at_head(unreachable) is False
+    with pytest.raises(OperationalError):
+        is_at_head(unreachable)
 
 
-def test_a_database_that_does_not_exist_is_not_at_head():
+def test_a_database_that_does_not_exist_raises():
     missing = engine.url.set(database="finsight_no_such_database")
-    assert is_at_head(missing.render_as_string(hide_password=False)) is False
+    with pytest.raises(OperationalError):
+        is_at_head(missing.render_as_string(hide_password=False))
