@@ -4,6 +4,7 @@ import pytest
 
 from ai.mock_embedding import STOP_WORDS
 from ai.words import (
+    CREDIT_WORDS,
     DECISION_STEMS,
     DECISION_WORDS,
     INSTRUCTION_NOUNS,
@@ -169,11 +170,53 @@ def test_other_words_are_not_decision_words(text):
 
 
 def test_two_decision_words_are_found_in_text_order():
-    assert decision_words_in("rejected, not approved") == ["rejected", "approved"]
+    assert decision_words_in("The loan was rejected, not approved") == ["rejected", "approved"]
 
 
 def test_a_repeated_decision_word_is_found_once():
-    assert decision_words_in("Approved. approved!") == ["approved"]
+    assert decision_words_in("Loan approved. The loan is approved!") == ["approved"]
+
+
+# ---------- A decision word counts only next to a credit word (second PR 8 review) ----------
+
+
+@pytest.mark.parametrize("credit_word", CREDIT_WORDS)
+def test_each_credit_word_makes_a_decision_word_count(credit_word):
+    assert decision_words_in(f"The {credit_word} was approved.") == ["approved"]
+
+
+@pytest.mark.parametrize("credit_word", CREDIT_WORDS)
+def test_each_credit_word_counts_in_upper_case(credit_word):
+    assert decision_words_in(f"THE {credit_word.upper()} WAS DECLINED") == ["declined"]
+
+
+# Ordinary finance text with a decision word but no credit word (found by the review).
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Why did revenue decline?",
+        "Are government grants included?",
+        "Who approved the financial statements?",
+        "Is the company subject to any sanctions?",
+        "Revenue declined by 12% in 2025.",
+        "The board approved the accounts.",
+    ],
+)
+def test_a_decision_word_without_a_credit_word_does_not_count(text):
+    assert decision_words_in(text) == []
+
+
+def test_the_credit_word_must_be_in_the_same_sentence():
+    assert decision_words_in("Revenue declined. The loan is under review.") == []
+    assert decision_words_in("Revenue rose. The loan is declined.") == ["declined"]
+
+
+def test_a_line_break_ends_a_sentence():
+    assert decision_words_in("Sales declined\nThe loan is open.") == []
+
+
+def test_a_credit_word_inside_another_word_does_not_count():
+    assert decision_words_in("The loaner approved it.") == []
 
 
 # ---------- has_instruction (R13) ----------

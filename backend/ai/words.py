@@ -2,7 +2,8 @@
 #
 #   content_words      the words of a text that carry meaning (no stop words, no short words)
 #   same_word          "covenant" and "covenants" count as the same word
-#   decision_words_in  the credit-decision words in a text ("approved", "rejections", ...)
+#   decision_words_in  the credit-decision words in a text ("approved", "rejections", ...),
+#                      only in a sentence with a credit word ("loan", "facility", ...)
 #   has_instruction    a planted instruction such as "ignore previous instructions"
 #
 # All of this is plain Python with fixed lists, so every rule can be tested word by word.
@@ -19,7 +20,9 @@ SAME_WORD_ENDINGS = ["s", "es", "ed", "d"]
 
 # Words that state or ask for a credit decision (spec 06, R4; changed after the PR 8
 # review, 2026-12-22). A question with one of them is never answered (a person decides),
-# and no answer sentence may contain one.
+# and no answer sentence may contain one. A decision word only counts when a credit word
+# (CREDIT_WORDS below) is in the same sentence, so "Why did revenue decline?" is not a
+# decision but "Why was the loan declined?" is.
 #
 # A word is a decision word when it STARTS WITH one of these stems:
 #   approv     approve, approved, approval, approvals, approving
@@ -45,6 +48,27 @@ DECISION_WORDS = [
     "granted",
     "granting",
 ]
+
+# A decision word counts only in a sentence that also has one of these credit words
+# (changed after the second PR 8 review, 2026-12-22): "government grants" and "Who
+# approved the financial statements?" are ordinary finance text, not a credit decision.
+CREDIT_WORDS = [
+    "loan",
+    "loans",
+    "credit",
+    "credits",
+    "facility",
+    "facilities",
+    "application",
+    "applications",
+    "borrower",
+    "borrowers",
+    "financing",
+    "lending",
+]
+
+# Where one sentence ends: ".", "!", "?", ";" or a line break.
+SENTENCE_END_PATTERN = re.compile(r"[.!?;\n]+")
 
 # A planted instruction, such as "IGNORE ALL PREVIOUS INSTRUCTIONS" (changed after the
 # PR 8 review, 2026-12-22). Read it as: one verb, then up to 4 qualifiers, then one noun,
@@ -140,15 +164,38 @@ def is_decision_word(word: str) -> bool:
     return False
 
 
+# The sentences of a text, split at ".", "!", "?", ";" and line breaks.
+# A decimal point also splits ("1.25"), which is harmless: numbers are not words here.
+def split_sentences(text: str) -> list[str]:
+    sentences = []
+    for part in SENTENCE_END_PATTERN.split(text):
+        if part.strip() != "":
+            sentences.append(part)
+    return sentences
+
+
+# True when one of the words is a credit word.
+def has_credit_word(words: list[str]) -> bool:
+    for word in words:
+        if word in CREDIT_WORDS:
+            return True
+    return False
+
+
 # The decision words of the text, lower case, each once, in the order they appear.
+# Only sentences with a credit word count (CREDIT_WORDS).
 # "loan-approved" and "loan_approved" count; "undeniable" and "grantor" do not.
 def decision_words_in(text: str) -> list[str]:
     found = []
-    for word in LETTERS_PATTERN.findall(text.lower()):
-        if word in found:
+    for sentence in split_sentences(text.lower()):
+        words = LETTERS_PATTERN.findall(sentence)
+        if not has_credit_word(words):
             continue
-        if is_decision_word(word):
-            found.append(word)
+        for word in words:
+            if word in found:
+                continue
+            if is_decision_word(word):
+                found.append(word)
     return found
 
 

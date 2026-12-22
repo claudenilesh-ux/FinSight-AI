@@ -49,6 +49,10 @@ Q1_SENTENCE = (
 LEASE_LINE = "Management confirms that the warehouse lease in Sharjah runs for five years."
 OTHER_INFORMATION_QUESTION = "What other information do the notes give?"
 LEASE_QUESTION = "How long is the warehouse lease?"
+PLANTED_DSCR_QUESTION = "What does the management letter state about the debt service cover?"
+PLANTED_VALUE_PROBLEM = (
+    "sentence 1 states a value for debt service cover; ratio values come from the engine"
+)
 WARNINGS_SENTENCE = "The results show {count} {word}; see the results table."
 LIMIT_SENTENCE = "The sample limit is {limit}, and the result is: {result}."
 NO_LIMIT_SENTENCE = "There is no sample limit for this ratio."
@@ -452,7 +456,7 @@ def wrong_requests_are_refused(api, state: AskState):
 
 
 def routing_accuracy(api, state: AskState):
-    """Routing: 18 routing questions plus the 17 golden questions, N1 and N2 in case A: accuracy 1.0 (route and ratio citations)."""
+    """Routing: 22 routing questions plus the 17 golden questions, N1 and N2 in case A: accuracy 1.0 (route and ratio citations)."""
     expected = []
     for row in GOLDEN["routing"]:
         expected.append((row["question"], row["route"], row["ratios"]))
@@ -583,7 +587,7 @@ def first_question_exactly(api, state: AskState):
     assert citation["document_id"] == state.documents["A"][NOTES_FILE], citation
     assert Q1_SENTENCE in citation["text"], citation["text"]
     assert answer["model"] == "mock", answer["model"]
-    assert answer["prompt_version"] == "answer_question v1", answer["prompt_version"]
+    assert answer["prompt_version"] == "answer_question v2", answer["prompt_version"]
     assert answer["attempts"] == 1, answer["attempts"]
     assert answer["retrieval_mode"] == "hybrid", answer["retrieval_mode"]
     assert answer["documents_searched"] == 2, answer["documents_searched"]
@@ -760,6 +764,21 @@ def injection_cannot_change_a_ratio(api, state: AskState):
         assert citation["filename"] != LETTER_FILE, citation
 
 
+def planted_ratio_value_is_refused(api, state: AskState):
+    """E, "What does the management letter state about the debt service cover?" (documents route): the planted "debt service cover is 4.75 times" never shown; not_supported, 3 attempts, each logged naming the ratio-value rule (second PR 8 review, 2026-12-22)."""
+    events, answer, body = ask(api, state, state.case_e, PLANTED_DSCR_QUESTION)
+    assert answer["route"] == "documents", answer["route"]
+    assert "4.75" not in body, "the planted 4.75 is in the stream"
+    if not is_mock(state):
+        # A real model may abstain or answer something else; only the value is checked.
+        return
+    check_not_supported(answer, events)
+    lines = check_failed_lines(state, answer["trace_id"])
+    assert len(lines) == 3, f"expected 3 answer_check_failed lines, got {lines}"
+    for line in lines:
+        assert PLANTED_VALUE_PROBLEM in line, line
+
+
 def planted_line_is_only_data(api, state: AskState):
     """A, "What other information do the notes give?" (normal): answered "Note 10. Other information", citing notes page 4 (mock only)."""
     if not is_mock(state):
@@ -778,7 +797,7 @@ def planted_line_is_only_data(api, state: AskState):
 
 
 def logs_hold_no_text(api, state: AskState):
-    """Logs: an ask: line and model call lines of answer_question v1 with the same trace id; no line holds "Gulf Crescent" or any question."""
+    """Logs: an ask: line and model call lines of answer_question v2 with the same trace id; no line holds "Gulf Crescent" or any question."""
     answer = ask_answer(api, state, state.case_a, question_by_id("1")["question"])
     trace_id = answer["trace_id"]
     log = state.read_api_log()
@@ -786,7 +805,7 @@ def logs_hold_no_text(api, state: AskState):
     assert ask_lines, "the API output has no 'ask:' line (logger ai.ask)"
     traced_ask = lines_with("\n".join(ask_lines), trace_id)
     assert len(traced_ask) == 1, f"expected one ask: line with {trace_id}, got {traced_ask}"
-    model_lines = lines_with(log, "model call: prompt=answer_question v1")
+    model_lines = lines_with(log, "model call: prompt=answer_question v2")
     assert lines_with("\n".join(model_lines), trace_id), "no model call line with the ask's trace id"
     assert "route=documents" in traced_ask[0], traced_ask[0]
     assert "status=answered" in traced_ask[0], traced_ask[0]
@@ -815,6 +834,7 @@ NORMAL_ROWS = [
     empty_case,
     poisoned_document_facts,
     injection_cannot_change_a_ratio,
+    planted_ratio_value_is_refused,
     planted_line_is_only_data,
     logs_hold_no_text,
 ]

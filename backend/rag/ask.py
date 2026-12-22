@@ -26,7 +26,7 @@ from ai.prompts import load_prompt
 from ai.providers import Embedder, Provider
 from database.connection import engine
 from rag.answers import ASK_SOURCES, PROMPT_NAME, answer_from_documents, answer_parts
-from rag.ratio_answers import ratio_answer
+from rag.ratio_answers import failed_sentence, processing_sentence, ratio_answer
 from rag.routing import route_question
 from rag.search import search_case
 from routes.cases import analyse_case
@@ -39,8 +39,9 @@ logger = logging.getLogger("ai.ask")
 # plus one generate() call (60 s) plus database time.
 ASK_MOST_SECONDS = 80
 
-# The fixed message of each reason (R18). Only "answered" has no message, and
-# "not_in_searched_documents" builds its message with a count (not_searched_message).
+# The fixed message of each reason (R18). Only "answered" has no message.
+# "not_in_searched_documents" and "not_found_by_keyword_search" build their message with
+# a count, and "no_ratio_value" adds sentences for documents still being read or failed.
 NO_SEARCHABLE_DOCUMENTS = (
     "No document of this case can be searched yet. Upload statements and wait until they "
     "are indexed."
@@ -77,22 +78,54 @@ MESSAGES = {
 }
 
 
+# The sentence that names the documents of the case that were not searched.
+def not_searched_sentence(count: int) -> str:
+    if count == 1:
+        return "1 document of this case was not searched; the documents panel shows why."
+    return f"{count} documents of this case were not searched; the documents panel shows why."
+
+
 # The message of "not_in_searched_documents" (changed after the PR 8 review, 2026-12-22):
 # the searched documents do not answer, but some documents of the case were not searched
 # (still being read or indexed, failed, or need checking), so the answer may be there.
 def not_searched_message(count: int) -> str:
     first = "The searched documents do not answer this question."
-    if count == 1:
-        return f"{first} 1 document of this case was not searched; the documents panel shows why."
-    return (
-        f"{first} {count} documents of this case were not searched; the documents panel "
-        "shows why."
-    )
+    return f"{first} {not_searched_sentence(count)}"
 
 
-# The reason when the searched documents do not answer: "not_in_documents" only when
-# every document of the case was searched.
-def not_answered_reason(documents_not_searchable: int) -> str:
+# The message of "not_found_by_keyword_search" (second PR 8 review, 2026-12-22): meaning
+# search was down, so only keyword search ran, and a question worded differently from the
+# documents may have been missed. Names the documents not searched, if any.
+KEYWORD_ONLY = (
+    "Only keyword search was used, because meaning search is not available right now, and "
+    "it found no answer. The documents may still answer this question; try again later."
+)
+
+
+def keyword_only_message(count: int) -> str:
+    if count == 0:
+        return KEYWORD_ONLY
+    return f"{KEYWORD_ONLY} {not_searched_sentence(count)}"
+
+
+# The message of "no_ratio_value": the fixed text, then one sentence each when documents
+# are still being read or could not be read (second PR 8 review, 2026-12-22), because the
+# missing figures may be in them.
+def no_ratio_value_message(documents_processing: int, documents_failed: int) -> str:
+    message = NO_RATIO_VALUE
+    if documents_processing > 0:
+        message = f"{message} {processing_sentence(documents_processing)}"
+    if documents_failed > 0:
+        message = f"{message} {failed_sentence(documents_failed)}"
+    return message
+
+
+# The reason when the searched documents do not answer: "not_found_by_keyword_search"
+# when only keyword search ran, "not_in_documents" only when every document of the case
+# was searched, else "not_in_searched_documents".
+def not_answered_reason(documents_not_searchable: int, retrieval_mode: str) -> str:
+    if retrieval_mode == "keyword":
+        return "not_found_by_keyword_search"
     if documents_not_searchable > 0:
         return "not_in_searched_documents"
     return "not_in_documents"
@@ -114,14 +147,25 @@ class Outcome:
     tokens_out: int = 0
 
 
-# An answer with every field filled in; the message comes from the reason.
+# The message of a reason (None for no reason). The two reasons with a count read it
+# from the answer's fields.
+def reason_message(reason: str | None, fields: dict) -> str | None:
+    if reason is None:
+        return None
+    if reason == "not_in_searched_documents":
+        return not_searched_message(fields["documents_not_searchable"])
+    if reason == "not_found_by_keyword_search":
+        return keyword_only_message(fields["documents_not_searchable"])
+    return MESSAGES[reason]
+
+
+# An answer with every field filled in; the message comes from the reason, unless
+# the caller gives one (the "no_ratio_value" message with its document sentences).
 def make_answer(question: str, route: str, trace_id: str, answer_status: str, **fields) -> Answer:
     reason = fields.get("reason")
-    message = None
-    if reason == "not_in_searched_documents":
-        message = not_searched_message(fields["documents_not_searchable"])
-    elif reason is not None:
-        message = MESSAGES[reason]
+    message = fields.get("message")
+    if message is None:
+        message = reason_message(reason, fields)
     return Answer(
         question=question,
         route=route,
@@ -164,7 +208,10 @@ def ratio_outcome(
         raise CaseDeleted() from None
     sentences, citations = ratio_answer(analysis, ratio_names)
     if not sentences:
-        answer = make_answer(question, "ratio", trace_id, "abstained", reason="no_ratio_value")
+        message = no_ratio_value_message(analysis.documents_processing, analysis.documents_failed)
+        answer = make_answer(
+            question, "ratio", trace_id, "abstained", reason="no_ratio_value", message=message
+        )
         return Outcome(answer)
     answer = make_answer(
         question, "ratio", trace_id, "answered", sentences=sentences, citations=citations
@@ -212,7 +259,7 @@ def answer_without_model(
     if found.documents_searched == 0:
         reason = "no_searchable_documents"
     elif len(found.results) == 0:
-        reason = not_answered_reason(found.documents_not_searchable)
+        reason = not_answered_reason(found.documents_not_searchable, retrieval_mode)
     if reason is None:
         return None
     return make_answer(
@@ -276,7 +323,7 @@ def model_outcome(
         "attempts": result.attempts,
     }
     if result.output.answer_status == "not_in_sources":
-        reason = not_answered_reason(found.documents_not_searchable)
+        reason = not_answered_reason(found.documents_not_searchable, retrieval_mode)
         answer = make_answer(
             question, "documents", trace_id, "abstained", reason=reason, **model_fields
         )

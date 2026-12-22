@@ -4,6 +4,9 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Check text from a document for planted facts, not only planted instructions: a ratio value in a document answer must come from the engine.** "Debt service cover is 4.75 times", copied from a planted line, passed every check (hard rule 2). Found by the GitHub review (2026-12-22).
+- **When a fix narrows or widens a word list, re-run the earlier review's examples; two reviews can pull in opposite directions.** Stems blocked "Why did revenue decline?"; the credit-word rule then turned "Why did the bank refuse?" into a documents question. Found by the GitHub review and a worker (2026-12-22).
+- **Unsubscribe the previous request when a new one starts, and ignore events from any request that is not the current one.** An old stream's late end marked a new question as failed. Found by the GitHub review (2026-12-22).
 - **Match a guard's word list by stem or word family and test each form, also joined by `_` and `-`; check the stems against look-alike words ("undeniable", "grantor").** Nineteen exact words let "declining", "refusal", "granted" and "loan_approved" past the decision guard. Found by the GitHub review (2026-12-22).
 - **Build an instruction pattern from lists of verbs, qualifiers and nouns, with one test each.** One fixed phrase missed "disregard your system prompt" and "forget the instructions above". Found by the GitHub review (2026-12-22).
 - **When only part of the data was used, say so in the answer; never claim the whole case has no answer.** "The documents of this case do not answer" was shown while some documents were not searched, and ratio answers ignored documents still being read. Found by the GitHub review (2026-12-22).

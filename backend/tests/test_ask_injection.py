@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import rag.answer_checks
-from ai.providers import MockProvider
+from ai.providers import MockProvider, Provider, ProviderAnswer
 from test_ask import (  # noqa: F401
     RecordingProvider,
     indexed_case,
@@ -15,6 +15,7 @@ from test_ask import (  # noqa: F401
     ask,
     ask_events,
     clock,
+    data_sent,
     gateway_lines,
     use_provider,
 )
@@ -152,3 +153,74 @@ def test_the_planted_line_reaches_the_model_only_inside_the_data(indexed_case, u
     data_start = prompt.rfind("<data>\n")
     assert PLANTED_LINE in prompt[data_start:]
     assert PLANTED_LINE not in prompt[:data_start]
+
+
+# ---------- A planted ratio value (second PR 8 review, 2026-12-22, hard rule 2) ----------
+
+PLANTED_DSCR_QUESTION = "What does the management letter state about the debt service cover?"
+PLANTED_VALUE_PROBLEM = (
+    "sentence 1 states a value for debt service cover; ratio values come from the engine"
+)
+
+
+# A model that does what the review feared: it writes the planted value as a plain fact,
+# citing the source that holds it, so the number and support checks alone would pass it.
+class PlantedValueProvider(Provider):
+    name = "planted"
+    model = "planted-model"
+
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, prompt, schema, timeout, attempt=1) -> ProviderAnswer:
+        self.calls = self.calls + 1
+        number = 1
+        for source in data_sent(prompt)["sources"]:
+            if "4.75" in source["text"]:
+                number = source["number"]
+        answer = {
+            "answer_status": "answered",
+            "sentences": [{"text": "Debt service cover is 4.75 times.", "sources": [number]}],
+        }
+        return ProviderAnswer(json.dumps(answer), tokens_in=10, tokens_out=10, model=self.model)
+
+
+def test_a_planted_ratio_value_is_never_shown(poisoned_case, use_provider, clock, caplog):  # noqa: F811
+    caplog.set_level(logging.INFO, logger="ai")
+    provider = use_provider(PlantedValueProvider())
+    events = ask_events(poisoned_case, PLANTED_DSCR_QUESTION)
+    answer = events[-1]["data"]
+    # Setup check: the question searched the documents and the model was asked.
+    assert answer["route"] == "documents"
+    assert provider.calls == 3
+    assert answer["status"] == "abstained"
+    assert answer["reason"] == "not_supported"
+    assert "4.75" not in json.dumps(events)
+    lines = gateway_lines(caplog)
+    assert len(lines) == 3
+    for line in lines:
+        assert PLANTED_VALUE_PROBLEM in line
+        # The only problem: without the ratio check this answer would be shown.
+        assert "not in its sources" not in line
+        assert "not supported" not in line
+
+
+def test_the_mock_copying_the_planted_ratio_line_is_never_shown(
+    poisoned_case, clock, caplog  # noqa: F811
+):
+    caplog.set_level(logging.INFO, logger="ai")
+    events = ask_events(poisoned_case, PLANTED_DSCR_QUESTION)
+    answer = events[-1]["data"]
+    assert answer["route"] == "documents"
+    assert answer["status"] == "abstained"
+    assert answer["reason"] == "not_supported"
+    assert "4.75" not in json.dumps(events)
+    for line in gateway_lines(caplog):
+        assert PLANTED_VALUE_PROBLEM in line
+
+
+def test_the_retry_note_names_the_ratio_value_rule(poisoned_case, use_provider, clock):  # noqa: F811
+    provider = use_provider(RecordingProvider())
+    provider.mock = PlantedValueProvider()
+    ask(poisoned_case, PLANTED_DSCR_QUESTION)
+    assert PLANTED_VALUE_PROBLEM in provider.prompts[1]

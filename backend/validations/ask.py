@@ -14,6 +14,7 @@ AskReason = Literal[
     "no_searchable_documents",
     "not_in_documents",
     "not_in_searched_documents",
+    "not_found_by_keyword_search",
     "not_supported",
     "credit_decision",
     "no_ratio_value",

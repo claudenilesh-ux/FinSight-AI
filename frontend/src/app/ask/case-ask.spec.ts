@@ -417,3 +417,41 @@ it('cancels a running question when another case opens', async () => {
   type(fixture, panel, 'Which bank?');
   expect(buttonNamed(panel, 'Ask').disabled).toBe(false);
 });
+
+// Second PR 8 review (2026-12-22): the old stream ends after its answer, while a new
+// question already runs. Its late end must not show an error or enable Ask.
+it('ignores the late end of an old stream after a new question', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  push(fixture, api, { event: 'answer', data: ANSWERED });
+  const oldStream = api.streams[0];
+
+  askQuestion(fixture, panel, 'Which bank again?');
+  expect(api.questions.length).toBe(2);
+  // The old request is stopped when the new one starts.
+  expect(api.unsubscribed).toBe(1);
+  oldStream.complete();
+  fixture.detectChanges();
+
+  expect(panel.querySelector('[role=alert]')).toBeNull();
+  expect(buttonNamed(panel, 'Ask').disabled).toBe(true);
+  // The new question still gets its answer.
+  push(fixture, api, { event: 'answer', data: ANSWERED });
+  expect(panel.querySelector('.answer')).not.toBeNull();
+  expect(panel.querySelector('[role=alert]')).toBeNull();
+});
+
+it('ignores an old stream that keeps sending after a new question', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  push(fixture, api, { event: 'answer', data: ANSWERED });
+  const oldStream = api.streams[0];
+  askQuestion(fixture, panel, 'Which bank again?');
+
+  oldStream.next({ event: 'error', data: { detail: 'late' } });
+  oldStream.error(new Error('late'));
+  fixture.detectChanges();
+
+  expect(panel.querySelector('[role=alert]')).toBeNull();
+  expect(buttonNamed(panel, 'Ask').disabled).toBe(true);
+});

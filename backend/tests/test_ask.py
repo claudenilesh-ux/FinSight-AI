@@ -29,8 +29,15 @@ from ai.providers import (
 )
 from main import app
 from rag.answers import ASK_SOURCES, ASK_TOKEN_BUDGET, build_data
-from rag.ask import ASK_MOST_SECONDS, MESSAGES, not_searched_message
-from test_documents import client, make_pdf, new_case, upload
+from rag.ask import (
+    ASK_MOST_SECONDS,
+    KEYWORD_ONLY,
+    MESSAGES,
+    NO_RATIO_VALUE,
+    keyword_only_message,
+    not_searched_message,
+)
+from test_documents import client, make_pdf, new_case, set_status, upload
 
 SAMPLES = Path(__file__).parents[2] / "samples"
 NOTES = (SAMPLES / "dubai-star-notes-2025.pdf").read_bytes()
@@ -240,7 +247,7 @@ def test_a_documents_question_is_answered_with_its_citation(indexed_case, clock)
     assert answer["documents_not_searchable"] == 0
     assert answer["sources_given"] == 5
     assert answer["model"] == "mock"
-    assert answer["prompt_version"] == "answer_question v1"
+    assert answer["prompt_version"] == "answer_question v2"
     assert answer["attempts"] == 1
     assert len(answer["trace_id"]) == 32
     assert answer["question"] == BANK_QUESTION
@@ -337,6 +344,35 @@ def test_a_ratio_without_value_abstains():
     assert answer["sentences"] == []
 
 
+# Second PR 8 review (2026-12-22): when documents are still being read or failed, the
+# missing figures may be in them, so the message says so.
+def test_no_ratio_value_names_a_document_still_being_read():
+    case_id = new_case()
+    response = upload(case_id, TRADING, "waiting.pdf")
+    assert response.status_code == 202, response.text
+    answer = ask(case_id, "What is the DSCR?")
+    assert answer["reason"] == "no_ratio_value"
+    assert answer["message"] == (
+        f"{NO_RATIO_VALUE} 1 document is still being read; its figures are not included yet."
+    )
+
+
+def test_no_ratio_value_names_failed_and_unread_documents():
+    case_id = new_case()
+    waiting = []
+    for name in ("one.pdf", "two.pdf", "three.pdf"):
+        response = upload(case_id, make_pdf(f"Dubai Star Trading LLC\n{name}"), name)
+        assert response.status_code == 202, response.text
+        waiting.append(response.json()["id"])
+    set_status(waiting[0], "failed")
+    answer = ask(case_id, "What is the DSCR?")
+    assert answer["reason"] == "no_ratio_value"
+    assert answer["message"] == (
+        f"{NO_RATIO_VALUE} 2 documents are still being read; their figures are not included "
+        "yet. 1 document could not be read; its figures are not included."
+    )
+
+
 # ---------- Retrieval (R6) ----------
 
 
@@ -366,15 +402,44 @@ def test_a_case_without_documents_calls_no_model(use_provider, use_embedder):
     assert embedder.calls == 0
 
 
+# Changed after the second PR 8 review (2026-12-22): with only keyword search, "the
+# documents do not answer" would claim too much, so the reason says keyword search only.
 def test_no_keyword_result_abstains_without_a_model_call(indexed_case, use_provider, use_embedder):
     provider = use_provider(RecordingProvider())
     use_embedder(CountingEmbedder(error=ProviderUnavailable("down")))
     answer = ask(indexed_case["case_id"], "what is the")
     assert answer["retrieval_mode"] == "keyword"
     assert answer["status"] == "abstained"
-    assert answer["reason"] == "not_in_documents"
+    assert answer["reason"] == "not_found_by_keyword_search"
+    assert answer["message"] == KEYWORD_ONLY
     assert answer["sources_given"] == 0
     assert provider.calls == 0
+
+
+def test_not_in_sources_after_keyword_search_says_keyword_search_only(
+    indexed_case, use_provider, use_embedder, clock
+):
+    use_provider(RecordingProvider("always_abstain"))
+    use_embedder(CountingEmbedder(error=ProviderUnavailable("down")))
+    answer = ask(indexed_case["case_id"], BANK_QUESTION)
+    # Setup check: the model was asked, after a keyword search.
+    assert answer["retrieval_mode"] == "keyword"
+    assert answer["attempts"] == 1
+    assert answer["status"] == "abstained"
+    assert answer["reason"] == "not_found_by_keyword_search"
+    assert answer["message"] == KEYWORD_ONLY
+    assert "do not answer" not in answer["message"]
+
+
+def test_keyword_only_message():
+    assert keyword_only_message(0) == KEYWORD_ONLY
+    assert keyword_only_message(1) == (
+        f"{KEYWORD_ONLY} 1 document of this case was not searched; the documents panel shows why."
+    )
+    assert keyword_only_message(2) == (
+        f"{KEYWORD_ONLY} 2 documents of this case were not searched; the documents panel "
+        "shows why."
+    )
 
 
 # ---------- What the model gets (R7) ----------
@@ -468,7 +533,7 @@ def test_a_failed_check_abstains_as_not_supported(indexed_case, use_provider, cl
     assert answer["sentences"] == [] and answer["citations"] == []
     assert answer["attempts"] == 3
     assert answer["model"] == "mock"
-    assert answer["prompt_version"] == "answer_question v1"
+    assert answer["prompt_version"] == "answer_question v2"
     assert answer["sources_given"] == 5
 
 
@@ -480,7 +545,7 @@ def test_a_model_that_is_down_is_unavailable(indexed_case, use_provider, clock):
     assert answer["message"] == MESSAGES["model_unavailable"]
     assert answer["attempts"] == 3
     assert answer["model"] == "recording-model"
-    assert answer["prompt_version"] == "answer_question v1"
+    assert answer["prompt_version"] == "answer_question v2"
 
 
 def test_broken_json_is_unusable_output(indexed_case, use_provider, clock):
@@ -537,6 +602,8 @@ def test_not_in_sources_with_an_unsearched_document_names_it(indexed_case, use_p
     assert answer["sentences"] == [] and answer["citations"] == []
 
 
+# Only keyword search ran here (the embedder is down), so the keyword message comes
+# first and the unsearched documents are named after it (second PR 8 review).
 def test_no_result_with_two_unsearched_documents_names_them(
     indexed_case, use_provider, use_embedder, clock
 ):
@@ -548,8 +615,8 @@ def test_no_result_with_two_unsearched_documents_names_them(
     assert answer["documents_not_searchable"] == 2
     assert answer["sources_given"] == 0
     assert answer["status"] == "abstained"
-    assert answer["reason"] == "not_in_searched_documents"
-    assert answer["message"] == NOT_SEARCHED_TWO
+    assert answer["reason"] == "not_found_by_keyword_search"
+    assert answer["message"] == keyword_only_message(2)
     assert provider.calls == 0
 
 

@@ -4,7 +4,8 @@
 # a check in check_answer(), so each broken rule can be named in the repair note:
 #   R10  counts and lengths: 1 to 3 sentences, 1 to 250 characters, 1 to 3 sources,
 #        source numbers that exist
-#   R11  every number of a sentence is in its cited sources
+#   R11  every number of a sentence is in its cited sources (with the same scale word,
+#        if it has one), and no sentence states a value for a ratio of the engine
 #   R12  at least half of a sentence's words are in its cited sources ("supported")
 #   R13  no credit decision, no repeated instruction from a document
 # A problem never quotes document text: only fixed words, sentence and source numbers,
@@ -14,14 +15,37 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from ai.number_check import disallowed_numbers, find_numbers
+from ai.number_check import disallowed_numbers, find_numbers, find_scaled_numbers
 from ai.words import content_words, decision_words_in, has_instruction, has_same_word
+from rag.routing import aliases_found, has_any_phrase, normalise
 
 MOST_SENTENCES = 3
 MOST_SENTENCE_CHARACTERS = 250
 MOST_SOURCES_PER_SENTENCE = 3
 # A sentence is supported when at least this share of its words are in its sources.
 MIN_SUPPORT_SHARE = 0.5
+
+# A sentence that names a ratio with one of these words states a limit the document
+# sets ("The bank requires debt service cover of at least 1.25 times"), not the ratio's
+# value, so its numbers are checked like any other (second PR 8 review, 2026-12-22).
+REQUIREMENT_WORDS = [
+    "require",
+    "requires",
+    "required",
+    "requirement",
+    "requirements",
+    "covenant",
+    "covenants",
+    "must",
+    "at least",
+    "at most",
+    "minimum",
+    "maximum",
+    "not less than",
+    "not more than",
+    "no less than",
+    "no more than",
+]
 
 
 class AnswerSentence(BaseModel):
@@ -90,14 +114,36 @@ def limit_problems(index: int, sentence: AnswerSentence, source_count: int) -> l
     return problems
 
 
-# R11: the numbers of the sentence that are not in its cited sources.
+# R11: the numbers of the sentence that are not in its cited sources. A number with a
+# scale word ("AED 2 million") passes only when a cited source has the same number with
+# the same scale word.
 def number_problems(index: int, text: str, source_texts: list[str]) -> list[str]:
-    allowed = find_numbers("\n".join(source_texts))
-    bad_numbers = disallowed_numbers(text, allowed)
+    joined = "\n".join(source_texts)
+    allowed = find_numbers(joined)
+    allowed_scaled = find_scaled_numbers(joined)
+    bad_numbers = disallowed_numbers(text, allowed, allowed_scaled)
     if not bad_numbers:
         return []
     return [
         f"sentence {index} has numbers that are not in its sources: " + ", ".join(bad_numbers)
+    ]
+
+
+# R11 (second PR 8 review, 2026-12-22): a sentence may not state a value for a ratio the
+# engine calculates, even when a document says it ("the debt service cover is 4.75
+# times" planted in a letter): ratio values come from the engine (hard rule 2).
+# A sentence with a requirement word states the document's limit and is allowed.
+def ratio_value_problems(index: int, text: str) -> list[str]:
+    if not find_numbers(text):
+        return []
+    normalised = normalise(text)
+    aliases = aliases_found(normalised)
+    if not aliases:
+        return []
+    if has_any_phrase(normalised, REQUIREMENT_WORDS):
+        return []
+    return [
+        f"sentence {index} states a value for {aliases[0]}; ratio values come from the engine"
     ]
 
 
@@ -133,6 +179,7 @@ def check_answer(output: AnswerOutput, sources: list[dict]) -> list[str]:
         problems = problems + limit_problems(index, sentence, len(sources))
         source_texts = cited_texts(distinct_sources(sentence), sources)
         problems = problems + number_problems(index, sentence.text, source_texts)
+        problems = problems + ratio_value_problems(index, sentence.text)
         problems = problems + support_problems(index, sentence.text, source_texts)
         problems = problems + guard_problems(index, sentence.text)
     return problems

@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from ai.explanations import allowed_numbers, build_data
-from ai.number_check import disallowed_numbers, find_numbers
+from ai.number_check import disallowed_numbers, find_numbers, find_scaled_numbers
 from validations.results import Figure, Period, Ratio
 
 
@@ -151,3 +151,26 @@ def test_more_scale_words_fail(text, allowed, problems):
 )
 def test_words_like_scale_words_pass(text, allowed):
     assert disallowed_numbers(text, allowed) == []
+
+
+# ---------- Scale words the source writes (spec 06, second PR 8 review, 2026-12-22) ----------
+
+
+def test_find_scaled_numbers_reads_value_and_scale_word():
+    text = "AED 2 Million and 3.5  bn, but 12 months and 500,000."
+    assert find_scaled_numbers(text) == [(Decimal("2"), "million"), (Decimal("3.5"), "bn")]
+
+
+def test_a_scaled_number_in_the_allowed_pairs_passes():
+    allowed_scaled = [(Decimal("2"), "million")]
+    assert disallowed_numbers("AED 2 MILLION", [], allowed_scaled) == []
+
+
+def test_a_scaled_number_with_another_scale_word_fails():
+    allowed_scaled = [(Decimal("2"), "million")]
+    assert disallowed_numbers("AED 2 bn", [Decimal("2")], allowed_scaled) == ["2 bn"]
+
+
+def test_without_allowed_pairs_a_scale_word_still_always_fails():
+    # Spec 03's explanations pass no pairs, so their rule is unchanged.
+    assert disallowed_numbers("AED 2 million", [Decimal("2")]) == ["2 million"]

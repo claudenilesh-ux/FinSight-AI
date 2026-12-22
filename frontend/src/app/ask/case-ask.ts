@@ -83,6 +83,10 @@ export class CaseAsk {
   protected readonly openCitations = signal<number[]>([]);
   // The request that is running, if any.
   private request: Subscription | undefined;
+  // Counts the requests. Each request remembers its number, and its events count only
+  // while it is still the newest one, so a late event of an old stream changes nothing
+  // (changed after the second PR 8 review, 2026-12-22).
+  private requestNumber = 0;
 
   // Ask is possible with a question that is not only spaces, not too long, and when
   // nothing is running. ask() checks the same again.
@@ -133,17 +137,33 @@ export class CaseAsk {
     this.running.set(true);
     this.stage.set(null);
 
+    // Stop the previous request: its stream may still be open after its answer.
+    this.stopRequest();
+    const number = this.requestNumber;
     const caseId = this.case().id;
     this.request = this.api.ask(caseId, this.question().trim()).subscribe({
-      next: (askEvent) => this.receive(askEvent, caseId),
-      error: (error: unknown) => this.fail(error, caseId),
-      complete: () => this.finish(caseId),
+      next: (askEvent) => this.receive(askEvent, number),
+      error: (error: unknown) => this.fail(error, number),
+      complete: () => this.finish(number),
     });
   }
 
-  // One event of the stream. Events of another case than the open one are ignored.
-  private receive(askEvent: AskEvent, caseId: string) {
-    if (caseId !== this.case().id) {
+  // True when the request with this number is still the newest one. Another question or
+  // another case starts a new number, so events of older requests are ignored.
+  private isCurrent(number: number): boolean {
+    return number === this.requestNumber;
+  }
+
+  // Unsubscribe from the running request, and give the next one a new number.
+  private stopRequest() {
+    this.request?.unsubscribe();
+    this.request = undefined;
+    this.requestNumber = this.requestNumber + 1;
+  }
+
+  // One event of the stream. Events of an older request are ignored.
+  private receive(askEvent: AskEvent, number: number) {
+    if (!this.isCurrent(number)) {
       return;
     }
     if (askEvent.event === 'status') {
@@ -159,8 +179,8 @@ export class CaseAsk {
     }
   }
 
-  private fail(error: unknown, caseId: string) {
-    if (caseId !== this.case().id) {
+  private fail(error: unknown, number: number) {
+    if (!this.isCurrent(number)) {
       return;
     }
     this.running.set(false);
@@ -173,8 +193,8 @@ export class CaseAsk {
   }
 
   // The stream ended. Without an answer or an error event, something went wrong.
-  private finish(caseId: string) {
-    if (caseId !== this.case().id) {
+  private finish(number: number) {
+    if (!this.isCurrent(number)) {
       return;
     }
     if (this.running()) {
@@ -186,8 +206,7 @@ export class CaseAsk {
 
   // Stop the running request and empty the panel.
   private clear() {
-    this.request?.unsubscribe();
-    this.request = undefined;
+    this.stopRequest();
     this.running.set(false);
     this.question.set('');
     this.answer.set(null);
