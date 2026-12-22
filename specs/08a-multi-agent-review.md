@@ -327,4 +327,9 @@ Tasks 1, 2 and 6 run at the same time (task 2 writes `agents/review_agents.py` f
 
 ## Result
 
-Filled in at the end: judge's scores, review rounds, known gaps, pull request link.
+Merged as [PR 10](https://github.com/claudenilesh-ux/FinSight-AI/pull/10) on 2026-12-22 under the faster process.
+- Spec: two verifier checks; the first failed with 8 serious findings, so the work was split into 08a and 08b (checkpoints and resume).
+- Build verifier: PASS in one round, with 4 minor findings recorded as known gaps (V1 to V4).
+- GitHub review: one round, 2 important findings, both fixed in 7c8079b (problems never repeat a model-written placeholder; the writer sees its previous draft, prompt `memo_writer` v2).
+- Final: 3,223 API tests, 145 web tests, `multi_agent` eval 13/13 (analyst speed-up 2.99x), every other suite passes.
+- Still open: the Ollama run on Nilesh's Mac (`evals/run.py multi_agent --provider ollama`).
