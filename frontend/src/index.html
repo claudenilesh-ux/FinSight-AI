@@ -9,9 +9,6 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <!-- Ask for the font early, so the text does not change its look after the page opens. -->
     <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin />
-    <!-- Ask for the first page of cases together with the code, not after it. Angular picks the
-         answer up. The address must be the same as in app.ts (PAGE_SIZE + 1) and cases-api.ts. -->
-    <link rel="preload" href="/api/cases?limit=21&offset=0" as="fetch" crossorigin />
     <!-- Use the saved theme before anything is drawn, so a dark screen never flashes white.
          The switch itself is in app/theme/theme-switch.ts. -->
     <script>
@@ -21,6 +18,50 @@
           document.documentElement.dataset.theme = theme;
         }
       } catch {}
+    </script>
+    <!-- Ask for the first data while the code is still on its way, so the results are there when
+         the app starts. api/early-answers.ts hands the answers to the app. If anything here
+         fails, the app simply asks again itself. -->
+    <script>
+      // One answer for each address. The app takes each answer once.
+      window.earlyAnswers = {};
+
+      async function getJson(address) {
+        const response = await fetch(address);
+        if (!response.ok) {
+          throw new Error('The early request failed.');
+        }
+        return response.json();
+      }
+
+      // Remember an answer that is still on its way.
+      function keepAnswer(address, answer) {
+        window.earlyAnswers[address] = answer;
+        // The app handles a failed answer. This only stops the browser from reporting it twice.
+        answer.catch(() => {});
+      }
+
+      async function loadCases() {
+        const cases = await getJson('/api/cases?limit=21&offset=0');
+        // The app opens the newest case, so its documents are needed next.
+        if (cases.length > 0) {
+          const address = `/api/cases/${cases[0].id}`;
+          keepAnswer(`${address}/documents`, loadDocuments(address));
+        }
+        return cases;
+      }
+
+      async function loadDocuments(address) {
+        const documents = await getJson(`${address}/documents`);
+        // Ask for the results only after the list has arrived, never at the same time. The
+        // results must be at least as new as the list, or a finished document could be missing.
+        if (documents.length > 0) {
+          keepAnswer(`${address}/analysis`, getJson(`${address}/analysis`));
+        }
+        return documents;
+      }
+
+      keepAnswer('/api/cases?limit=21&offset=0', loadCases());
     </script>
   </head>
   <body>
