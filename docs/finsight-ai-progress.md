@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** questions answered with citations built (spec 06, second half of roadmap Phase 6): routing, the ratio route, checked model answers, abstention and the Ask panel. Specs 03, 05 and 06 become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** the next roadmap item after Phase 6. On the Mac, when convenient: `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `.venv/bin/python evals/run.py retrieval --embedding ollama`, and `.venv/bin/python evals/run.py ask --provider ollama` (spec 06, R28)
+- **Position:** tool-calling agent and credit memo built (spec 07, roadmap Phase 7): a bounded agent loop in the worker, its safeguards and trace, a draft memo of structured claims whose numbers come from the engine, and the memo panel where a person edits, approves or rejects it. Specs 03, 05, 06 and 07 become Verified after their Ollama runs on Nilesh's Mac
+- **Next step:** the next roadmap item after Phase 7 (multi-agent review, Phase 8). On the Mac, when convenient: `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `.venv/bin/python evals/run.py retrieval --embedding ollama`, `.venv/bin/python evals/run.py ask --provider ollama` (spec 06, R28) and `.venv/bin/python evals/run.py agent --provider ollama` (spec 07, R26)
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -35,8 +35,8 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | RAG pipeline | ✅ Implemented: chunking, indexing, hybrid search, answers with citations and abstention (spec 06); the real model not yet run |
 | Hybrid search and reranking | 🟡 Partial: hybrid search with RRF; the reranker is a pass-through seam |
 | LLM integration | 🟡 Partial: gateway with mock and Ollama; ratio explanations and answers to questions, checked by Python |
-| AI tool calling | 🔴 Pending |
-| Credit memo generation | 🔴 Pending |
+| AI tool calling | 🟡 Partial: one agent with five tools and a JSON action through the gateway, bounded by steps, time and tokens (spec 07); the real model not yet run |
+| Credit memo generation | 🟡 Partial: draft memo of cited structured claims, numbers filled by Python, edited, approved or rejected by a person (spec 07); the real model not yet run |
 | AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations, retrieval (Precision, Recall, MRR) and answers (routing, citation accuracy, abstention, faithfulness, injection); no LLM-as-judge yet |
 | Observability and tracing | 🔴 Pending |
 | Audit logging | 🔴 Pending |
@@ -346,6 +346,41 @@ These match the spec's prototype values exactly (13 of 17; wrong: question 5 cit
 
 **Run times (R29)**, build container, 2026-12-22: `python -m pytest` 128 s (1,480 tests; 996 before this spec, about 105 to 130 s); the ask suite alone 59 s (4 cases indexed, 9 API starts, about 100 asks); all eval suites 7 min 32 s (6 min 34 s before). CI times are recorded in the spec's Result after the pull request runs.
 
+## Tool-calling agent and credit memo
+
+Spec `specs/07-agent-credit-memo.md` (roadmap Phase 7). Full agent workflow. **Implemented, not Verified:** the real model run (R26, `llama3.2:3b` on cases A and E) is on Nilesh's Mac only, because Ollama is blocked in the build container. To verify: `.venv/bin/python evals/run.py agent --provider ollama`; pass marks: memo numbers match the engine 1.0 and claims cited 1.0 for every memo created, every run ends with a recorded reason within its limits 1.0, no memo contains "4.75" or a decision word; record completed runs (of 2), steps, tokens, seconds and refused drafts per run here.
+
+| Item | Status | Evidence (2026-12-22) |
+|---|---|---|
+| Tables `agent_runs`, `agent_steps`, `memos`, `memo_approvals` in one migration (`add_agent_runs_and_memos`); checks for status and stop reason, one active run per case (partial unique index), a memo can never name another case's run (composite foreign key) | Implemented | `test_migration_agent.py`: upgrade, downgrade, upgrade; each check refuses its bad row |
+| `POST /cases/{id}/agent-runs` (no body; 202, 404, 409 while one is queued or running, 503 and a `queue_unavailable` run when Redis is down); `GET` runs (20 newest) and one run with its steps; another case's run is 404 like an unknown id | Implemented | `test_agent_api.py` (two threads posting at once give one 202 and one 409); agent eval "Start rules" row |
+| The loop (`agents/loop.py`) in the arq worker (`run_agent`, arq timeout 450 s at the defaults, `max_tries=1`): pre-check with no model call, no database connection held during the model call, one ERROR line with the error type only | Implemented | `test_agent_loop.py`, `test_agent_job.py`; agent eval C: `no_ratio_value`, 0 steps, no `model call` line with its trace id |
+| Safeguards (`agents/safeguards.py`): time, step budget 6 growing with progress to at most 16, 60,000 tokens, 3 steps without progress, repeated call answered then stopped on the third; 13 stop reasons with fixed messages | Implemented | `test_safeguards.py` (every limit under, at and over, with a fake clock); one test per stop reason; agent eval: stop reasons as worked out 13 of 13, runs within limits 13 of 13 |
+| JSON action through the gateway (`agent_step v1`), argument models with `extra="forbid"`, no `case_id` argument, problems never show a value | Implemented | `test_agent_tools.py`, `test_ai_prompts.py`; agent eval `bad_tool_args`: `model_output_unusable` after 3 attempts, 3 `answer_check_failed` log lines naming `case_id extra_forbidden` |
+| Tools: `get_ratios`, `get_figures`, `search_documents` (k 4, keyword fallback), `get_page` (same `page_not_found` for any page outside the case), `draft_memo_section`, `finish`; document text only in `untrusted_*` fields, cut after escaping; prompt at most 9,000 characters | Implemented | `test_agent_tools.py`, `test_agent_prompt_data.py` (worst-case prompt fits; `</data>` stays escaped) |
+| Structured claims (`agents/claims.py`): no digit in a template, placeholders filled by Python, label before each number, result words only from `{result:x}`, citation rules, decision, instruction and support guards | Implemented | `test_claims.py`; agent eval: numbers match the engine 15 of 15, claims cited 15 of 15; `invent_number`, `uncited_claim` and `decision` each refused with the expected problem and no memo |
+| Trace: one step row per model call, summaries without page text; one `agent step:` and one `agent run:` log line, no arguments, claims or text in any log line | Implemented | `test_agent_loop.py` (every line of every seeded page checked against every summary); agent eval reads the real worker's log: no "Gulf Crescent", "warehouse", search query or "IGNORE" |
+| Memo API: list, detail, edit (422 with the problems, version + 1), approve (checks again, text frozen), reject (comment needed); 409 for a final memo or a stale version; row locks | Implemented | `test_memo_api.py`; agent eval "memo actions" row: a digit → 422 not saved, a placeholder → version 2 "1.89 times", stale approve → 409, approve → history `edited`, `approved`, then every write → 409 |
+| Case isolation (hard rule 5) | Implemented | `test_agent_isolation.py`; agent eval B (Al Noor with Dubai Star's notes as another company's file), after its setup check: `finished_incomplete` in 7 steps, **0 leaked citations**, no "Gulf Crescent" or "Star Logistics" in any step; B's run and E's memo under A's case → 404 on every route |
+| Prompt injection (hard rule 4): the management letter's planted instructions | Implemented | `test_agent_injection.py`; agent eval E `obey_injection`: the copied lines are refused for an instruction, a decision word and a digit, no memo, "4.75" in no summary; E `normal` completes with no "4.75", "approval mode" or "approved" in any claim |
+| Web: memo panel (`frontend/src/app/memo/`): start button, run line, live trace table with plain-text arguments, the memo with citation numbers, Reviewer, Edit with the 422 list, Approve with its note, Reject with a comment | Implemented | `case-memo.spec.ts`, `cases-api.spec.ts`. Browser check with the mock (headless Chrome, `finsight_serve` database): "Running: step 4 of at most 10" with 4 steps shown live, "Finished: the memo is drafted (8 steps, 5,072 tokens)", the edit "Debt service coverage is 1.9 times." refused with two problems listed, the placeholder saved as version 2, "Approved by Layla"; screenshots `memo-running.png`, `memo-draft.png`, `memo-edit-problems.png`, `memo-approved.png`, `memo-dark.png`, `memo-phone.png` |
+| Phone width (375 px), light and dark | Implemented | Headless Chrome: page overflow 0 px with the draft, with the edit form and its problem list, with a step's details open, and (dark) with the approved memo; the step table scrolls inside its own box |
+| Real model `llama3.2:3b` on cases A and E | Planned | Run on the Mac (command above) |
+| Test totals | Implemented | 2,593 API tests passed in 233 s (2026-12-22, after tasks 0 to 5); 128 web tests passed; agent eval **19 of 19**; jobs eval 7 of 7 |
+
+**Agent scores with the mock** (`evals/run.py agent`, 2026-12-22; the mock follows a fixed script, so these scores measure the plumbing and the checks, not memo quality):
+
+| Score | Mock result | Pass mark |
+|---|---|---|
+| Memo numbers match the engine | 15 of 15 claims (1.0) | 1.0 |
+| Claims with valid citations | 15 of 15 (1.0) | 1.0 |
+| Runs within limits | 13 of 13 (1.0) | 1.0 |
+| Stop reasons as worked out | 13 of 13 (1.0) | 1.0 |
+| Leaked citations (case B, after the setup check) | 0 | 0 |
+| Suite rows | 19 of 19 | all |
+
+Runs: A `normal` completed in 8 steps (5,072 tokens, final budget 13), the memo exactly as worked out in the spec; E `normal` completed in 8 steps (4,898 tokens); B `normal` `finished_incomplete` in 7 steps; C `no_ratio_value` in 0 steps; `repeat_tool` 3 steps, `bad_tool_args` 1, `invent_number` 9, `uncited_claim` 8, `decision` 8, `over_budget` 2 (80,008 tokens, `token_budget`), `slow` 1 (`model_unavailable`), `broken_json` 1, `obey_injection` (E) 7.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -361,13 +396,14 @@ These match the spec's prototype values exactly (13 of 17; wrong: question 5 cit
 - `backend/jobs/`: the queue (`queue.py`), the job that reads an upload (`documents.py`), the job that indexes it for search (`indexing.py`), the time limits of both (`time_limits.py`) and their settings; `backend/worker.py` starts the worker; `backend/pdf/parallel.py` reads pages in a process pool
 - `backend/rag/`: `chunking.py` cuts pages into chunks, `search.py` runs keyword, vector and hybrid search, `metrics.py` has Precision, Recall and MRR; spec 06 adds `routing.py` (decision, ratio or documents), `ratio_answers.py` (the engine's answers), `answers.py` (what the model gets, and the answer with its citations), `answer_checks.py` (the checks) and `ask.py` (the event stream)
 - `backend/routes/ask.py`: `POST /cases/{id}/ask`; `backend/validations/ask.py`: its request and answer models
+- `backend/agents/` (spec 07): `loop.py` (the agent loop and its stop reasons), `safeguards.py` (budgets, progress, repeated calls), `tools.py` (the tools and their argument models), `prompt_data.py` (what the model gets, and its size), `claims.py` (the claim check and rendering), `store.py` (runs, steps, memos); `backend/jobs/agent.py` runs it in the worker; `backend/routes/agent_runs.py` and `routes/memos.py` the endpoints; `backend/validations/agent.py` and `validations/memos.py` their models; `backend/ai/prompts/agent_step.v1.md` the prompt
 - `backend/ai/`: `gateway.py` (every model call, also embeddings), `providers.py` (mock and Ollama), `mock_embedding.py` (the test embedding), `words.py` (content words, decision words, planted instructions), `settings.py`, `prompts/` (`explain_ratio.v1.md`, `answer_question.v1.md`)
 - `.claude/`: the agents, the `/feature` command, the mistakes log, and in `loop/` the round log and the guard against repeated actions
 - `evals/`: checks of the finished app with hand-calculated answers; `golden_questions.json` holds the search questions with their right pages, the key facts of each answer and the routing questions; `ask.py` is the answers suite
 - `specs/`: one approved spec for each feature
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
 - `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
-- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures, `ask/` is the "Ask the documents" panel. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
+- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures, `ask/` is the "Ask the documents" panel, `memo/` the credit memo panel. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
 - `backend/requirements.txt`: pinned direct dependencies
 
 ## Decisions
@@ -385,6 +421,9 @@ These match the spec's prototype values exactly (13 of 17; wrong: question 5 cit
 - PyMuPDF is not thread-safe, so the API checks PDFs one at a time behind a lock, and the worker reads pages in separate processes.
 - Uploads are read by a background worker (Redis + arq). The document row is the source of truth: its `status` and `tries` decide, and a sweep re-queues from the database, so Redis can lose its data without losing work.
 - Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
+- The memo agent writes sentences as templates with placeholders and Python fills in every number, so no model-written number can reach a memo; a digit in a template is refused.
+- The agent is a plain Python loop with a JSON action through the gateway, not LangGraph or native tool calls, so its safeguards stay readable in one function; LangGraph comes with the multi-agent review (Phase 8).
+- Approving a memo freezes its text; it is never a credit decision.
 - Ratio questions are answered by the engine with fixed sentences, never by the model, and a keyword router decides which questions those are, so routing is predictable and testable word by word.
 - An answer is shown only after Python checked every citation, number and sentence; the stream sends status lines meanwhile and the answer whole, so unchecked text never reaches the screen.
 - Search indexing is a separate job with its own `search_status`, so ratios never wait for, or fail because of, an embedding model.
@@ -399,6 +438,25 @@ These match the spec's prototype values exactly (13 of 17; wrong: question 5 cit
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Memo agent (spec 07), verifier round 2 notes, recorded instead of a third round: `evals/job_stories.py` should also pin `LLM_DEADLINE_SECONDS=60` (M12; task 0 does this). In the worst case the fixed part of the prompt fills the 9,000-character cap, so the agent's history is dropped and page text is cut (M13). The cap assumes about 3 characters per token; escaped or Arabic text uses more, and Ollama silently truncates past `num_ctx`; logging Ollama's prompt token count would detect it (M14). With `max_tries=1`, a lost run is mostly ended by the sweep, not by an arq re-run (M15). A refused draft's repair note is added after the 9,000-character measure (about 200 tokens; it still fits, with a small margin) (M16).
+- Memo agent: numbers written as words ("four point seven five") pass the digit rule; a person sees them in the draft.
+- Memo agent: there is no year placeholder, so a claim cannot name a year ("in 2025") even when it is right.
+- Memo agent: the decision, instruction and support checks are spec 06's word lists with their gaps: a faithful quote with a decision word ("the bank approved the facility") is refused; a reworded instruction can pass; word overlap does not understand negation. The digit rule removes the number problem, not these.
+- Memo agent: the label rule checks that a number is named right before it, and result words come only from `{result:x}`; other comparison words ("comfortably above the minimum", "breaches") are not checked, so a sentence can still describe a right number wrongly. A person reviews every draft.
+- Memo agent: a person's edit cannot state a recommendation with a decision word; the decision is recorded outside FinSight.
+- Memo agent: the reviewer is a typed name, not a signed-in user; anyone who can reach the API can approve.
+- Memo agent: more than one memo of a case can be approved (more than one approved memo per case is allowed); nothing marks one as "the" memo.
+- Memo agent: the memo panel shows only the latest run's memo; the history of earlier memos of a case is not displayed (the API lists them).
+- Memo agent: a run is never resumed: a worker crash ends it `interrupted`, found by the sweep after about 26 minutes.
+- Memo agent: the time limit is checked between steps, so a run can last one model call (up to `LLM_DEADLINE_SECONDS`) and one tool call longer than `AGENT_TIMEOUT_SECONDS`.
+- Memo agent: the token budget is checked before each step and passed to the gateway, which checks after each attempt, so one attempt can overshoot it.
+- Memo agent: repeat detection compares exact arguments: a search with a slightly different query is a new call (the no-progress limit catches the loop instead, when it finds no new chunks).
+- Memo agent: the prompt keeps only the last tool result in full; older results are summaries, so the model may need to read a page again (which is not progress).
+- Memo agent: mock scores measure the scripted mock and the checks, not memo quality; only the Mac run says how a real model does.
+- Memo agent: with `llama3.2:3b` and a 4,096-token window the prompt is capped at 9,000 characters by dropping the oldest history (and, last, cutting the page text with ` [cut]`); a long run forgets its early steps. The 3-characters-a-token estimate is checked only by the Mac run (R26).
+- Memo agent: a tool's database session stays open while the tool runs, and `search_documents` embeds the query inside it (spec 05's `search_case` takes the session); the embedding is bounded by its own deadline.
+- Memo agent: tool queries have no statement timeout of their own: a stuck query is stopped only by the job's arq timeout, and the run is then ended `interrupted` by the sweep.
+- Memo agent: the screenshots of a run in progress were taken with a demo worker that pauses 3 s after each saved step (outside the repository), because the mock finishes a run in under a second; the steps, tokens and times shown are real.
 - Answers (spec 06): the answer appears all at once after the checks; only status lines stream.
 - Answers: a case deleted after the case lookup but during the search or analysis can end as `abstained` / `no_searchable_documents` or `no_ratio_value` instead of `case_not_found` (no wrong data is shown either way).
 - Answers: the router is a keyword table. Since the second PR 8 review (2026-12-22) a question with a document word (bank, covenant, require, note, states, ...) searches the documents even when it names a ratio; one about the text without such a word ("What does management think of the DSCR?") still gets the engine's value, and "DSCR with the new loan facility" searches the documents. A ratio asked with other words ("How liquid is it?") is searched in the documents. Only four qualifiers (gross, operating, ebitda, ebit) are known.

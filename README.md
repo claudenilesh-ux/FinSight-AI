@@ -40,6 +40,28 @@ The same panel in the dark theme, with a ratio question answered by the engine, 
 
 ![Phone width. The Ask panel with the answer and its citation list wrapped to the narrow screen.](docs/screenshots/ask-phone.png)
 
+The "Credit memo" panel starts a bounded AI agent in the background. Every step of the agent is shown as it happens (tool, outcome, whether it found new information, tokens, time):
+
+![Credit memo panel for Dubai Star Trading LLC with the line "Running: step 4 of at most 10" and a table of four steps: get_ratios, get_figures, search_documents (4 passages with their files and pages) and get_page (dubai-star-notes-2025.pdf, page 3), each "ok, new information".](docs/screenshots/memo-running.png)
+
+When the agent finishes, the memo appears as a **draft**. Every sentence is cited, and every number in it was filled in by Python from the engine, never written by the model:
+
+![A finished run of 8 steps and the draft memo: Overview, Ratios against sample limits and From the documents, each sentence with citation numbers, the citations listed below each section, a Reviewer box and the buttons Edit, Approve memo and Reject.](docs/screenshots/memo-draft.png)
+
+A person can edit the memo. An edit that types a number is refused with the list of problems; numbers come only from placeholders such as `{ratio:debt_service_coverage}`:
+
+![The memo in edit mode with each claim in a text box. Above, an alert: "The memo did not pass the checks." with "Ratios against sample limits: claim 1 has a digit; numbers come only from placeholders such as {ratio:debt_service_coverage}" and "claim 1 cites ratio debt_service_coverage but does not use it".](docs/screenshots/memo-edit-problems.png)
+
+Approving makes the memo's text final. It is not a credit decision:
+
+![The approved memo, version 2, with the badge "Approved" and the line "Approved by Layla, 22 Dec 2026 14:00"; the edited ratios claim now reads "Debt service coverage is 1.89 times."](docs/screenshots/memo-approved.png)
+
+The memo panel in the dark theme and at phone width (375 px), where the step table scrolls inside its own box:
+
+![Dark theme. The finished run's step table and the draft memo.](docs/screenshots/memo-dark.png)
+
+![Phone width. The run line, the step table cut at the right edge of its own scrolling box, and the draft memo wrapped to the narrow screen with the review buttons below.](docs/screenshots/memo-phone.png)
+
 ## Project folders
 
 | Folder                  | Contents                                             |
@@ -52,11 +74,12 @@ The same panel in the dark theme, with a ratio question answered by the engine, 
 | `backend/worker.py`     | Starts the background worker                         |
 | `backend/calculations/` | Loan payments and ratios                             |
 | `backend/rag/`          | Cuts pages into chunks and searches them (spec 05); routes questions, checks answers and builds them with citations (spec 06) |
+| `backend/agents/`       | The memo agent (spec 07): its loop, safeguards, tools, the claim check and the trace |
 | `backend/ai/`           | The one gateway for every model call, and the models |
 | `backend/database/`     | Database connection and tables                       |
 | `backend/migrations/`   | Database schema history                              |
 | `backend/tests/`        | API tests                                            |
-| `frontend/src/app/`     | Angular web app: `api/`, `documents/`, `results/` and `ask/` |
+| `frontend/src/app/`     | Angular web app: `api/`, `documents/`, `results/`, `ask/` and `memo/` |
 | `samples/`              | Fictional financial statements to try                |
 | `docs/`                 | Progress tracker and screenshots                     |
 
@@ -84,7 +107,7 @@ API docs: http://127.0.0.1:8000/docs
 arq worker.WorkerSettings
 ```
 
-Without a worker, uploads wait as "Processing…" and are read as soon as it starts. If the worker or Redis is stopped in the middle of a job, nothing is lost: the job runs again, and a sweep every minute picks up anything left waiting. A file that cannot be read after 3 tries is marked "Could not be processed".
+The worker also runs the memo agent (see "Draft a credit memo" below). Without a worker, uploads wait as "Processing…" and are read as soon as it starts, and agent runs wait as "Queued". If the worker or Redis is stopped in the middle of a job, nothing is lost: the job runs again, and a sweep every minute picks up anything left waiting. A file that cannot be read after 3 tries is marked "Could not be processed". An agent run is the exception: it is never run again, and a run lost this way is ended as "interrupted" by the sweep (after about 26 minutes); start a new one.
 
 In a third terminal, from the project folder, start the web app and open http://localhost:4200:
 
@@ -143,3 +166,25 @@ The mock model answers by copying the line of the sources that shares the most w
 
 The ask evals (`.venv/bin/python evals/run.py ask`) measure routing, citation accuracy, abstention and the injection cases; see `evals/README.md`.
 
+## Draft a credit memo with an AI agent
+
+The "Credit memo" panel under "Ask the documents" (or `POST /cases/<case id>/agent-runs`, no body) starts one **agent run** in the background worker. The API answers 202 at once; the panel polls the run every 2 seconds and shows every step. Only one run per case can be queued or running at a time (a second start answers 409).
+
+**How the agent works** (`backend/agents/`):
+
+1. The model picks **one action** per step, as JSON: `{"tool": ..., "arguments": {...}}` (prompt `agent_step v1`). The tools are `get_ratios`, `get_figures` (the engine's results), `search_documents` (hybrid search of this case), `get_page` (one page of this case), `draft_memo_section` and `finish`. Every argument is checked by a Pydantic model; there is no case argument, so a tool only ever sees the run's own case. Document text reaches the model only in fields named `untrusted_text`, as escaped data.
+2. The model writes each memo sentence as a **template with placeholders**, never with numbers: `Debt service coverage is {ratio:debt_service_coverage}; the sample limit is {limit:debt_service_coverage}, so the result is: {result:debt_service_coverage}.` Python refuses any digit in a template, fills every placeholder from the engine ("1.89 times"), and checks the citations (a ratio, the loan request, or a page read in this run), the label before each number, decision words and planted instructions. A refused draft goes back to the model with the list of problems.
+3. **Safeguards**, checked before every step: a time limit (`AGENT_TIMEOUT_SECONDS`, default 300, 30 to 600), a step budget that starts at 6 and grows by one only with each step that finds new information (at most 16), a token budget of 60,000, three steps in a row without progress, and the same tool call a third time. Every run ends with exactly one recorded reason, shown in plain words ("Stopped: the agent repeated the same tool call.").
+4. A run that finishes with all three sections (Overview, Ratios against sample limits, From the documents) creates a **draft memo**. Its text is worked out again from the current results each time it is read, until it is approved.
+
+**A person decides.** Type a name in "Reviewer", then:
+
+- **Edit** changes the templates; the same checks run again, and an edit with a typed number is refused with the problems listed (422). A saved edit makes a new version.
+- **Approve memo** runs the checks once more and freezes the text exactly as shown. Approving the memo makes its text final; it is not a credit decision. FinSight never approves or rejects credit.
+- **Reject** needs a comment.
+
+Every action is stored with the reviewer's name in `memo_approvals`. The API: `GET /cases/<id>/agent-runs` and `/agent-runs/<run id>` (with its steps), `GET /cases/<id>/memos` and `/memos/<memo id>`, `PUT /cases/<id>/memos/<memo id>`, `POST .../approve` and `POST .../reject`.
+
+Try it with the mock model: in a Dubai Star case with `dubai-star-trading-2025.pdf` and `dubai-star-notes-2025.pdf` indexed, press "Draft a credit memo". The mock follows a fixed script of 8 steps and drafts the memo in a few seconds. `LLM_MOCK_MODE` has five agent modes that break one rule on purpose: `repeat_tool` (the same call again and again), `bad_tool_args` (an argument the tool does not have), `over_budget` (40,000 tokens a step), `uncited_claim` and `decision` (a claim that says the loan is approved); `invent_number`, `obey_injection` (copies the planted lines of `dubai-star-management-letter-2025.pdf`), `broken_json` and `slow` affect the agent too. Each one ends without a memo, with its reason. With `LLM_PROVIDER=ollama` the agent uses `llama3.2:3b`.
+
+The agent evals (`.venv/bin/python evals/run.py agent`) measure that every memo number matches the engine, every claim is cited, every run ends within its limits with the expected reason, and that nothing leaks between cases; see `evals/README.md`. On a computer with Ollama: `.venv/bin/python evals/run.py agent --provider ollama`.
