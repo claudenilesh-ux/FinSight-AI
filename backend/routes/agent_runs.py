@@ -109,6 +109,7 @@ def run_fields(run: AgentRunRow, memo_id: UUID | None) -> dict:
         "started_at": run.started_at,
         "finished_at": run.finished_at,
         "memo_id": memo_id,
+        "resumes": run.resumes,
     }
 
 

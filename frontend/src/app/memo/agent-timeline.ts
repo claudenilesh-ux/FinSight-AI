@@ -58,7 +58,7 @@ export function timelineBars(run: AgentRunDetail): Bar[] {
     }
     let label = task.label;
     if (task.execution > 1) {
-      label = `${task.label} (${task.execution})`;
+      label = `${task.label} · attempt ${task.execution}`;
     }
     bars.push({
       key: `${task.agent}/${task.execution}`,

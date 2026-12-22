@@ -4,6 +4,9 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Take screenshots after the last change to the screen, in a separate step; a label change made in the same commit as the screenshots leaves them showing the old text.** The review screenshots showed "Cash flow analyst (2)" after the label became "attempt 2". Found by the judge (2026-12-22).
+- **Never put a secret in a queue job's id or arguments: the queue's own log lines print both.** arq logs every job id and its arguments, so a lease token there would reach every worker log; spec 08b uses a claim number instead. Found by the spec verifier (2026-12-22).
+- **To see a database check test fail, change the check through a migration (downgrade, then upgrade), never by dropping it outside Alembic.** A check dropped by hand broke the next downgrade. Found by a worker (2026-12-22).
 - **When loading data early or in parallel, keep the order that keeps it correct: read the list first, then the results that depend on it, and never keep an unused early answer.** Results asked for together with the document list could miss a document that had just finished, and stay wrong. Found by the GitHub review (2026-12-22).
 - **When a part of the screen is folded away or loaded later, check its error state too: a failed load must still show a message.** On a phone the "Cases could not be loaded" error was inside the closed list, and a failed code download left an empty tab. Found by the GitHub review (2026-12-22).
 - **Never put text that comes and goes inside a sticky bar that other sticky parts are placed under.** The "Case created" message made the bar higher and covered the tabs. Found by the GitHub review (2026-12-22).

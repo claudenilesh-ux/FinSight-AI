@@ -556,11 +556,12 @@ def run_agent_suite(provider: str = "mock") -> list[bool]:
     return results
 
 
-# The multi-agent suite (spec 08a). The review runs in the worker, as in the agent suite:
+# The multi-agent suite (specs 08a and 08b). The review runs in the worker, as in the agent suite:
 #   1. a worker in "normal" mode indexes cases A, B, C and E and runs the normal rows
 #      (including spec 07's single agent on A, for the comparison);
 #   2. that worker stops, so the API rules can leave a review "queued" (409);
 #   3. one worker per other mock mode, one at a time (the first takes the queued review);
+#      the last mode's row (spec 08b) kills its worker and starts a second one itself;
 #   4. the final rows: the log lines and the scores.
 # With provider "ollama" (Nilesh's computer) only A and E run, single and review.
 def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
@@ -571,7 +572,17 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
     with running_api(normal_env, timeout=60, api_log_path=api_log) as api:
         lab = api.lab
         state.read_api_log = api_log.read_text
-        state.read_worker_log = lab.workers[0].log
+        state.database_url = lab.database_url
+
+        # A row can start one more worker on the same database and Redis (spec 08b).
+        # It joins lab.workers, so it is always stopped at the end.
+        def make_worker(env: dict, log_name: str) -> Worker:
+            worker = Worker(lab.database_url, lab.redis_url, env, LOG_FOLDER / f"{log_name}.log")
+            lab.workers.append(worker)
+            return worker
+
+        state.make_worker = make_worker
+        state.use_worker(lab.workers[0])
         if provider == "ollama":
             results = run_rows(multi_agent.OLLAMA_ROWS, api, state)
         else:
@@ -581,14 +592,15 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
             for mode, extra_env, rows in multi_agent.MODE_ROWS:
                 print(f"  ({mode})")
                 env = {**multi_agent.worker_env(provider, mode), **extra_env}
-                log_path = LOG_FOLDER / f"multi-agent-worker-{mode}.log"
-                worker = Worker(lab.database_url, lab.redis_url, env, log_path)
-                lab.workers.append(worker)
-                state.read_worker_log = worker.log
+                workers_before = len(lab.workers)
+                worker = make_worker(env, f"multi-agent-worker-{mode}")
+                state.use_worker(worker)
                 try:
                     results = results + run_rows(rows, api, state)
                 finally:
-                    worker.stop()
+                    # This mode's worker and any worker its rows started.
+                    for started in lab.workers[workers_before:]:
+                        started.stop()
             results = results + run_rows(multi_agent.FINAL_ROWS, api, state)
 
     print("        Multi-agent scores:")

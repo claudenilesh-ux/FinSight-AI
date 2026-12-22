@@ -46,6 +46,7 @@ const RUN: AgentRun = {
   started_at: '2026-12-22T10:00:01Z',
   finished_at: null,
   memo_id: null,
+  resumes: 0,
 };
 
 function step(number: number, fields: Partial<AgentStep>): AgentStep {
@@ -817,19 +818,99 @@ describe('CaseMemo', () => {
     fixture.destroy();
   });
 
-  it('marks a second execution as round 2 and shows the critic message', async () => {
+  it('marks a second execution as attempt 2 and shows the critic message', async () => {
     vi.useFakeTimers();
     open();
     await reply(RUNS_A, [REVIEW_ROUND_TWO]);
     await reply(REVIEW_A, REVIEW_ROUND_TWO);
     const rows = agentRows();
     expect(cellsText(rows[0])).toBe('Writer Done 3 450 0.2 1.4 Done.');
-    expect(cellTexts(rows[1])).toEqual(['Writer round 2', 'Running', '1', '450', '2.1', '', '']);
+    expect(cellTexts(rows[1])).toEqual(['Writer attempt 2', 'Running', '1', '450', '2.1', '', '']);
     expect(cellsText(rows[2])).toBe(
       'Critic Stopped 1 0 1.5 1.6 The critic found problems and sent the draft back to the writer.',
     );
-    expect(stepAgents()).toEqual(['Writer · round 2']);
+    expect(stepAgents()).toEqual(['Writer · attempt 2']);
+    // The first execution has no label.
+    expect(cellTexts(rows[0])[0]).toBe('Writer');
     fixture.destroy();
+  });
+
+  // ---------- A resumed review (spec 08b, R19) ----------
+
+  // Opens the panel on one run and gives back its run line.
+  async function runLineOf(run: AgentRunDetail): Promise<string> {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, [run]);
+    await reply(`${RUNS_A}/${run.id}`, run);
+    // A finished run also loads its memo.
+    if (run.memo_id !== null) {
+      await reply(MEMO_A, MEMO);
+    }
+    const line = runLine();
+    fixture.destroy();
+    return line;
+  }
+
+  const REVIEW_QUEUED: AgentRunDetail = {
+    ...REVIEW_RUN,
+    status: 'queued',
+    steps_used: 0,
+    agents: [],
+    steps: [],
+  };
+
+  it('adds nothing to the run line of a review that was never resumed', async () => {
+    expect(await runLineOf({ ...REVIEW_QUEUED, resumes: 0 })).toBe('Queued');
+    expect(await runLineOf({ ...REVIEW_RUNNING, resumes: 0 })).toBe(
+      'Running: Profit and loss analyst, Cash flow analyst',
+    );
+    expect(await runLineOf({ ...REVIEW_COMPLETED, resumes: 0 })).toBe(
+      'Finished: the memo is drafted (14 steps, 5,678 tokens)',
+    );
+  });
+
+  it('adds "(resumed once)" to every run line of a review resumed once', async () => {
+    expect(await runLineOf({ ...REVIEW_QUEUED, resumes: 1 })).toBe('Queued (resumed once)');
+    expect(await runLineOf({ ...REVIEW_RUNNING, resumes: 1 })).toBe(
+      'Running: Profit and loss analyst, Cash flow analyst (resumed once)',
+    );
+    expect(await runLineOf({ ...REVIEW_COMPLETED, resumes: 1 })).toBe(
+      'Finished: the memo is drafted (14 steps, 5,678 tokens) (resumed once)',
+    );
+    expect(await runLineOf({ ...REVIEW_STOPPED, resumes: 1 })).toBe(
+      'Stopped: An agent of the review stopped before it finished. ' +
+        'Balance sheet analyst: The language model did not give a usable answer. (resumed once)',
+    );
+  });
+
+  it('adds "(resumed twice)" to every run line of a review resumed twice', async () => {
+    const interrupted: AgentRunDetail = {
+      ...REVIEW_RUN,
+      status: 'stopped',
+      stop_reason: 'interrupted',
+      stop_message: 'The run was interrupted (the worker stopped). Start a new run.',
+      resumes: 2,
+      agents: [],
+      steps: [],
+    };
+    expect(await runLineOf({ ...REVIEW_QUEUED, resumes: 2 })).toBe('Queued (resumed twice)');
+    expect(await runLineOf({ ...REVIEW_RUNNING, resumes: 2 })).toBe(
+      'Running: Profit and loss analyst, Cash flow analyst (resumed twice)',
+    );
+    expect(await runLineOf({ ...REVIEW_COMPLETED, resumes: 2 })).toBe(
+      'Finished: the memo is drafted (14 steps, 5,678 tokens) (resumed twice)',
+    );
+    expect(await runLineOf(interrupted)).toBe(
+      'Stopped: The run was interrupted (the worker stopped). Start a new run. (resumed twice)',
+    );
+  });
+
+  it('leaves the run line of a single run unchanged', async () => {
+    expect(await runLineOf({ ...RUNNING, resumes: 0 })).toBe('Running: step 3 of at most 9');
+    expect(await runLineOf({ ...STOPPED, resumes: 0 })).toBe(
+      'Stopped: The agent repeated the same tool call.',
+    );
   });
 
   it('shows skipped and stopped agents', async () => {

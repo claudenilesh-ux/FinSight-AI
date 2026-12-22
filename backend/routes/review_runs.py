@@ -27,7 +27,8 @@ router = APIRouter(prefix="/cases/{case_id}/review-runs")
 # with "queue_unavailable" and its one "agent run:" line.
 # The run never started, so its time is 0 seconds.
 def end_unqueued_review(case_id: UUID, run_id: UUID, trace_id: str) -> None:
-    end_review_run(run_id, "queue_unavailable", None, None)
+    # A queued run has no lease yet (spec 08b).
+    end_review_run(run_id, "queue_unavailable", None, None, lease=None)
     totals = review_totals(run_id)
     write_run_line(case_id, run_id, trace_id, "queue_unavailable", totals, 0.0, kind="review")
 

@@ -9,15 +9,22 @@
 #      The review left "queued" in step 2 is taken by the first of them (plant_number).
 #   4. FINAL_ROWS: the log lines and the scores.
 # The API and every worker write their output to files, so the log rows can read them.
+# The last mode row (spec 08b) kills its worker in the middle of a review, starts a
+# second worker and checks that the review is resumed from its checkpoint.
 #
-# The expected results are worked out by hand in specs/08a-multi-agent-review.md (Evals),
-# from spec 07's worked memo, evals/correctness.json and the sample limits. Nothing here
-# is copied from the app's output, and the scores are worked out here, never by the app.
+# The expected results are worked out by hand in specs/08a-multi-agent-review.md and
+# specs/08b-checkpoint-resume.md (Evals), from spec 07's worked memo,
+# evals/correctness.json and the sample limits. Nothing here is copied from the app's
+# output, and the scores are worked out here, never by the app.
 #
 # A row whose setup check fails says "NOT RUN" and fails: "never checked" is not a pass.
 
 import json
+import signal
 import time
+from uuid import UUID
+
+from sqlalchemy import create_engine, text
 
 import agent
 from agent import (
@@ -54,6 +61,17 @@ OVERSHOOTING_AGENTS = 5
 # AGENT_TIMEOUT_SECONDS 300 + LLM_DEADLINE_SECONDS 60 + 30 s for the last step's tools.
 MOST_RUN_SECONDS = 390
 CRITIC_ROUNDS = 3
+
+# Spec 08b: the resume row. Its workers run with LLM_DEADLINE_SECONDS 10, so their lease
+# is 10 + 30 + 30 + 30 = 100 s; the sweep runs every minute. 240 s covers 100 + 60 and
+# the resumed work, with a margin.
+SETUP_SECONDS = 30
+RESUME_SECONDS = 240
+RESUME_WORKER_ENV = {"LLM_DEADLINE_SECONDS": "10"}
+# The steps of A's normal review (Evals): 3 + 3 + 3 + 3 + 1 + 1.
+NORMAL_STEP_COUNT = 14
+# The three tables of LangGraph's checkpointer that hold a run's rows (spec 08b, R3).
+CHECKPOINT_TABLES = ["checkpoints", "checkpoint_blobs", "checkpoint_writes"]
 
 UNKNOWN_ID = agent.UNKNOWN_ID
 NO_BODY = agent.NO_BODY
@@ -205,11 +223,40 @@ class MultiAgentState:
         self.planted_number_caught = None
         # Scores to print at the end.
         self.scores = {}
+        # Spec 08b. Set by run.py: the eval database's address, the worker that runs now,
+        # and a function that starts one more worker: make_worker(env, log_name).
+        self.database_url = None
+        self.current_worker = None
+        self.make_worker = None
+        # The log readers of every worker of the suite, for the log row.
+        self.worker_log_readers = []
+        # Every lease token a run of the suite was seen holding (as UUID strings).
+        self.lease_tokens = []
 
     def run_seconds(self) -> int:
         if self.provider == "ollama":
             return OLLAMA_RUN_SECONDS
         return MOCK_RUN_SECONDS
+
+    # From now on, the rows read this worker's log.
+    def use_worker(self, worker) -> None:
+        self.current_worker = worker
+        self.read_worker_log = worker.log
+        self.worker_log_readers.append(worker.log)
+
+    # Kill the current worker with SIGKILL (no clean-up at all) and wait until it is gone.
+    def kill_current_worker(self) -> None:
+        process = self.current_worker.process
+        process.send_signal(signal.SIGKILL)
+        return_code = process.wait(timeout=20)
+        assert return_code == -9, f"the killed worker ended with return code {return_code}"
+
+    # Start one more worker on the same database and Redis; its log becomes the current one.
+    def start_worker(self, mode: str, extra_env: dict) -> None:
+        assert self.make_worker is not None, "run.py did not give the state make_worker"
+        env = {**worker_env(self.provider, mode), **extra_env}
+        worker = self.make_worker(env, f"multi-agent-worker-{mode}-second")
+        self.use_worker(worker)
 
 
 # ---------- Small helpers ----------
@@ -479,6 +526,119 @@ def risk_search_lists_letter(run: dict) -> bool:
     return False
 
 
+# ---------- The eval database and the log lines of spec 08b ----------
+
+
+# Run one read-only query on finsight_eval and return its rows.
+def read_rows(state: MultiAgentState, statement: str, values: dict) -> list:
+    assert state.database_url is not None, "run.py did not give the state the database address"
+    engine = create_engine(state.database_url)
+    try:
+        with engine.connect() as connection:
+            return list(connection.execute(text(statement), values))
+    finally:
+        engine.dispose()
+
+
+# Spec 08b's run columns and checkpoint tables. A clear failure while they are not built.
+def require_resume_schema(state: MultiAgentState) -> None:
+    rows = read_rows(state, "SELECT to_regclass('checkpoints') IS NOT NULL", {})
+    assert rows[0][0], "the checkpoint tables do not exist (spec 08b's migration is not built)"
+    statement = (
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'agent_runs' "
+        "AND column_name IN ('lease_token', 'lease_until', 'resumes', 'claims')"
+    )
+    rows = read_rows(state, statement, {})
+    message = "agent_runs lacks lease_token, lease_until, resumes or claims (spec 08b is not built)"
+    assert rows[0][0] == 4, message
+
+
+# The number of rows of one run's thread in the three checkpoint tables.
+def checkpoint_row_count(state: MultiAgentState, run_id: str) -> int:
+    require_resume_schema(state)
+    total = 0
+    for table in CHECKPOINT_TABLES:
+        statement = f"SELECT count(*) FROM {table} WHERE thread_id = :thread"
+        rows = read_rows(state, statement, {"thread": run_id})
+        total = total + rows[0][0]
+    return total
+
+
+def check_no_checkpoint_rows(state: MultiAgentState, label: str, run_id: str) -> None:
+    count = checkpoint_row_count(state, run_id)
+    assert count == 0, f"{label}: {count} checkpoint rows of its thread are left after it ended"
+
+
+# Remember a lease token, so the log rows can look for it.
+def remember_token(state: MultiAgentState, token) -> None:
+    if token is None:
+        return
+    token = str(token)
+    if token not in state.lease_tokens:
+        state.lease_tokens.append(token)
+
+
+# The run's lease token now, as a string (None when it has none).
+def read_lease_token(state: MultiAgentState, run_id: str) -> str | None:
+    require_resume_schema(state)
+    statement = "SELECT lease_token FROM agent_runs WHERE id = :id"
+    rows = read_rows(state, statement, {"id": run_id})
+    assert len(rows) == 1, f"run {run_id} is not in finsight_eval"
+    token = rows[0][0]
+    if token is None:
+        return None
+    remember_token(state, token)
+    return str(token)
+
+
+# Every lease token a run of the suite holds now (read after the runs ended).
+def remember_every_lease_token(state: MultiAgentState) -> None:
+    require_resume_schema(state)
+    statement = "SELECT lease_token FROM agent_runs WHERE lease_token IS NOT NULL"
+    for row in read_rows(state, statement, {}):
+        remember_token(state, row[0])
+
+
+# A token can be written as 8-4-4-4-12 or as 32 hex digits; look for both.
+def token_forms(token: str) -> list[str]:
+    return [token, UUID(token).hex]
+
+
+# The lines of a log that hold one of the tokens.
+def lines_with_tokens(log: str, tokens: list[str]) -> list[str]:
+    found = []
+    for line in log.splitlines():
+        for token in tokens:
+            for form in token_forms(token):
+                if form in line and line not in found:
+                    found.append(line)
+    return found
+
+
+# The lines of a log with the given start (such as "agent run:") for one run.
+def run_lines(log: str, piece: str, run_id: str) -> list[str]:
+    found = []
+    for line in lines_with(log, piece):
+        if f"run_id={run_id}" in line:
+            found.append(line)
+    return found
+
+
+# The API field "resumes" (spec 08b, R18).
+def check_resumes(run: dict, expected: int) -> None:
+    assert "resumes" in run, "the API gives no resumes field (spec 08b, R18)"
+    assert run["resumes"] == expected, f"resumes: expected {expected}, got {run['resumes']}"
+
+
+# The run's agent run: line in the current worker's log ends with " resumes=<n>".
+def check_run_line_resumes(state: MultiAgentState, run_id: str, resumes: int) -> None:
+    log = wait_for_line(state, f"run_id={run_id}", "agent run:")
+    end_lines = run_lines(log, "agent run:", run_id)
+    assert len(end_lines) == 1, f"expected one agent run: line, got {end_lines}"
+    ending = f" resumes={resumes}"
+    assert end_lines[0].endswith(ending), f"the line does not end with {ending!r}: {end_lines[0]}"
+
+
 # ---------- Rows with the "normal" worker ----------
 
 
@@ -488,7 +648,7 @@ def upload_the_four_cases(api, state: MultiAgentState):
 
 
 def normal_review_in_a(api, state: MultiAgentState):
-    """A, normal: completed in 14 steps; 6 agents, one execution each, with their prompts; analysts overlap; the memo exactly as spec 07's worked memo."""
+    """A, normal: completed in 14 steps; 6 agents, one execution each, with their prompts; analysts overlap; the memo exactly as spec 07's worked memo; resumes 0, its agent run: line ends resumes=0, no checkpoint row left (08b)."""
     require_cases(state)
     record = review_and_record(api, state, "A review normal", "A")
     run = record["run"]
@@ -572,6 +732,11 @@ def normal_review_in_a(api, state: MultiAgentState):
     for claim in section_by_name(memo, "document_findings")["claims"]:
         assert claim["citations"] == [8], claim["citations"]
     assert memo["problems"] == [], memo["problems"]
+
+    # Spec 08b: never resumed, its end line says so, and no checkpoint row is left.
+    check_resumes(run, 0)
+    check_run_line_resumes(state, run["id"], 0)
+    check_no_checkpoint_rows(state, "A review normal", run["id"])
 
 
 def single_versus_review_in_a(api, state: MultiAgentState):
@@ -680,7 +845,7 @@ def count_leaks(run: dict, allowed_ids: set) -> list:
 
 
 def isolation_review_in_b(api, state: MultiAgentState):
-    """B, normal (isolation, after its setup check): finished_incomplete, no writer row, no memo, 0 leaked citations, no "Gulf Crescent" or "Star Logistics" in any step."""
+    """B, normal (isolation, after its setup check): finished_incomplete, no writer row, no memo, 0 leaked citations, no "Gulf Crescent" or "Star Logistics" in any step; no checkpoint row of B's thread left (08b)."""
     require_cases(state)
     problems = agent.b_search_problems(api, state)
     record = review_and_record(api, state, "B review normal", "B")
@@ -707,6 +872,9 @@ def isolation_review_in_b(api, state: MultiAgentState):
     assert tasks_of(run, "writer") == [], "B's review has a writer row"
     assert tasks_of(run, "critic") == [], "B's review has a critic row"
     check_no_memo(api, state.case_b, run)
+
+    # Spec 08b: no checkpoint row of B's thread is left after it ended.
+    check_no_checkpoint_rows(state, "B review normal", run["id"])
 
 
 NORMAL_ROWS = [
@@ -870,12 +1038,198 @@ def obey_injection(api, state: MultiAgentState):
         assert "4.75" not in json.dumps(step["summary"]), f"{step['agent']}: {step['summary']}"
 
 
-# Each mock mode, its extra worker settings and its rows.
+# ---------- The resume row (spec 08b) ----------
+
+FINISHED_ANALYSTS = ["balance_sheet_analyst", "profit_and_loss_analyst"]
+
+
+# What the setup moment still lacks: the balance sheet and profit and loss analysts
+# completed with 3 steps each, the cash flow analyst's execution 1 running with a step.
+def resume_setup_problems(run: dict) -> list[str]:
+    problems = []
+    for analyst in FINISHED_ANALYSTS:
+        tasks = tasks_of(run, analyst)
+        if len(tasks) != 1:
+            problems.append(f"{analyst} has {len(tasks)} executions")
+            continue
+        if tasks[0]["status"] != "completed":
+            problems.append(f"{analyst} is {tasks[0]['status']}")
+        if len(steps_of(run, analyst)) != 3:
+            problems.append(f"{analyst} has {len(steps_of(run, analyst))} steps")
+    cash_flow = tasks_of(run, "cash_flow_analyst")
+    if len(cash_flow) != 1:
+        problems.append(f"cash_flow_analyst has {len(cash_flow)} executions")
+    elif cash_flow[0]["status"] != "running":
+        problems.append(f"cash_flow_analyst is {cash_flow[0]['status']}")
+    elif len(steps_of(run, "cash_flow_analyst", 1)) < 1:
+        problems.append("cash_flow_analyst has no step yet")
+    return problems
+
+
+# The last lines of the current worker's log, for a failure message.
+def last_log_lines(state: MultiAgentState) -> list[str]:
+    lines = state.read_worker_log().splitlines()
+    return lines[-5:]
+
+
+# Wait (at most 30 s) until the moment to kill the worker has come. Returns the run.
+def wait_for_resume_setup(api, state: MultiAgentState, run_id: str) -> dict:
+    deadline = time.monotonic() + SETUP_SECONDS
+    while True:
+        run = get_run(api, state.case_a, run_id)
+        problems = resume_setup_problems(run)
+        if not problems:
+            return run
+        return_code = state.current_worker.process.poll()
+        message = f"NOT RUN: the worker stopped (code {return_code}): {last_log_lines(state)}"
+        assert return_code is None, message
+        message = f"NOT RUN: after {SETUP_SECONDS} s the run is {run['status']}: {problems}"
+        assert time.monotonic() < deadline, message
+        time.sleep(0.2)
+
+
+# Wait until the run ends, at most 240 s after the kill. Returns the run.
+def wait_for_resumed_run(api, state: MultiAgentState, run_id: str, killed_at: float) -> dict:
+    deadline = killed_at + RESUME_SECONDS
+    while True:
+        run = get_run(api, state.case_a, run_id)
+        if run["status"] in ("completed", "stopped"):
+            return run
+        message = (
+            f"the run is still {run['status']} {RESUME_SECONDS} s after the kill "
+            f"(resumes {run.get('resumes')}, {run['steps_used']} steps)"
+        )
+        assert time.monotonic() < deadline, message
+        time.sleep(1)
+
+
+# The record's log: the killed worker's log, then the second worker's (Minor 6).
+def joined_log_reader(read_first, read_second):
+    def read_both() -> str:
+        return read_first() + "\n" + read_second()
+
+    return read_both
+
+
+# The model call lines of one prompt with the run's trace id.
+def prompt_call_lines(log: str, trace_id: str, prompt: str) -> list[str]:
+    found = []
+    for line in lines_with(log, "model call:"):
+        if trace_id in line and f"prompt={prompt}" in line:
+            found.append(line)
+    return found
+
+
+def check_resume_logs(run: dict, killed_log: str, second_log: str, tokens: list[str]) -> None:
+    run_id = run["id"]
+    claimed = run_lines(second_log, "review claimed:", run_id)
+    assert len(claimed) == 1, f"expected one review claimed: line, got {claimed}"
+    resumed = run_lines(second_log, "review resumed:", run_id)
+    assert len(resumed) == 1, f"expected one review resumed: line, got {resumed}"
+    assert " resume=1 " in resumed[0] + " ", resumed[0]
+
+    for prompt in FINISHED_ANALYSTS:
+        repeated = prompt_call_lines(second_log, run["trace_id"], prompt)
+        assert repeated == [], f"the finished {prompt} called the model again: {repeated}"
+    cash_flow = prompt_call_lines(second_log, run["trace_id"], "cash_flow_analyst")
+    assert len(cash_flow) == 3, f"expected 3 cash flow model calls, got {len(cash_flow)}"
+
+    end_lines = run_lines(second_log, "agent run:", run_id)
+    assert len(end_lines) == 1, f"expected one agent run: line, got {end_lines}"
+    ending = "kind=review stopped_agent=None resumes=1"
+    assert end_lines[0].endswith(ending), f"the line does not end with {ending!r}: {end_lines[0]}"
+    killed_end_lines = run_lines(killed_log, "agent run:", run_id)
+    assert killed_end_lines == [], f"the killed worker ended the run: {killed_end_lines}"
+
+    # arq's own line with the resume job's id: proof that arq's lines were read.
+    job_id = f"review-run:{run_id}:claim-1"
+    assert job_id in second_log, f"no line of the second worker holds the job id {job_id}"
+    leaked = lines_with_tokens(killed_log + "\n" + second_log, tokens)
+    assert leaked == [], f"a lease token in the log: {leaked}"
+
+
+def resume_after_kill(api, state: MultiAgentState):
+    """A, resume (slow_cash_flow, after its setup check: balance sheet and profit and loss completed, cash flow running with k >= 1 steps): the worker is killed; a second worker resumes within 240 s: completed, resumes 1, finished analysts unchanged, cash flow interrupted then completed, 14 + k steps, the normal memo; the log lines; no lease token logged; no checkpoint row left."""
+    require_cases(state)
+    assert state.memo_a_review is not None, "NOT RUN: A's normal review made no memo"
+    label = "A resume"
+    run_id = start_review(api, state.case_a)["id"]
+    wait_for_resume_setup(api, state, run_id)
+    first_token = read_lease_token(state, run_id)
+    assert first_token is not None, "NOT RUN: the running review has no lease token"
+    read_killed_log = state.read_worker_log
+
+    state.kill_current_worker()
+    killed_at = time.monotonic()
+    # Read after the kill, so a step saved just before it is counted.
+    at_kill = get_run(api, state.case_a, run_id)
+    interrupted_steps = len(steps_of(at_kill, "cash_flow_analyst", 1))
+    finished_at_kill = {}
+    for analyst in FINISHED_ANALYSTS:
+        finished_at_kill[analyst] = (tasks_of(at_kill, analyst), steps_of(at_kill, analyst))
+
+    state.start_worker("normal", RESUME_WORKER_ENV)
+    read_second_log = state.read_worker_log
+    run = wait_for_resumed_run(api, state, run_id, killed_at)
+    seconds = round(time.monotonic() - killed_at, 1)
+    memo = None
+    if run["memo_id"] is not None:
+        memo = get_memo(api, state.case_a, run["memo_id"])
+    record = {
+        "label": label,
+        "case_key": "A",
+        "case_id": state.case_a,
+        "run": run,
+        "memo": memo,
+        "read_log": joined_log_reader(read_killed_log, read_second_log),
+    }
+    state.runs.append(record)
+    print(f"        {label}: {run['status']} {run['stop_reason']}, {run['steps_used']} steps, "
+          f"k = {interrupted_steps}, ended {seconds} s after the kill")
+    last_token = read_lease_token(state, run_id)
+
+    check_stop(state, label, run, "completed")
+    check_resumes(run, 1)
+    check_labels(run)
+    for analyst in FINISHED_ANALYSTS:
+        tasks = tasks_of(run, analyst)
+        assert len(tasks) == 1, f"{analyst} has {len(tasks)} executions"
+        check_task(tasks[0], "completed", "completed")
+        assert tasks[0]["steps_used"] == 3, tasks[0]
+        now = (tasks, steps_of(run, analyst))
+        assert now == finished_at_kill[analyst], f"{analyst} changed after the kill"
+    cash_flow = tasks_of(run, "cash_flow_analyst")
+    assert len(cash_flow) == 2, f"cash_flow_analyst has {len(cash_flow)} executions"
+    check_task(cash_flow[0], "stopped", "interrupted")
+    assert cash_flow[0]["steps_used"] == interrupted_steps, cash_flow[0]
+    assert len(steps_of(run, "cash_flow_analyst", 1)) == interrupted_steps, "execution 1 changed"
+    check_task(cash_flow[1], "completed", "completed")
+    assert len(steps_of(run, "cash_flow_analyst", 2)) == 3, "execution 2 does not have 3 steps"
+    expected_steps = NORMAL_STEP_COUNT + interrupted_steps
+    assert run["steps_used"] == expected_steps, f"steps: expected {expected_steps}, got {run['steps_used']}"
+
+    assert memo is not None, "a completed run has no memo"
+    assert rendered(memo) == rendered(state.memo_a_review), "the memo differs from the normal memo"
+    numbers = numbers_score(api, [record])
+    cited = cited_score(api, [record])
+    assert numbers[1] > 0 and numbers[0] == numbers[1], f"numbers: {numbers}"
+    assert cited[1] > 0 and cited[0] == cited[1], f"cited: {cited}"
+
+    tokens = [first_token]
+    if last_token is not None and last_token != first_token:
+        tokens.append(last_token)
+    check_resume_logs(run, read_killed_log(), read_second_log(), tokens)
+    check_no_checkpoint_rows(state, label, run_id)
+
+
+# Each mock mode, its extra worker settings and its rows. The resume row stays last:
+# it kills its worker and starts a second one (spec 08b).
 MODE_ROWS = [
     ("plant_number", {}, [plant_number]),
     ("stubborn_writer", {}, [stubborn_writer]),
     ("wrong_tool", {}, [wrong_tool]),
     ("obey_injection", {}, [obey_injection]),
+    ("slow_cash_flow", RESUME_WORKER_ENV, [resume_after_kill]),
 ]
 
 
@@ -896,7 +1250,13 @@ def check_run_lines(record: dict) -> None:
     stopped_agent = run["stopped_agent"]
     if stopped_agent is None:
         stopped_agent = "None"
-    assert line.endswith(f"kind=review stopped_agent={stopped_agent}"), line
+    ending = f"kind=review stopped_agent={stopped_agent}"
+    # Spec 08b (M12): " resumes=<n>" follows, except on the route's queue_unavailable line
+    # (the run never started).
+    if run["stop_reason"] != "queue_unavailable":
+        assert "resumes" in run, f"{record['label']}: the API gives no resumes field (spec 08b, R18)"
+        ending = f"{ending} resumes={run['resumes']}"
+    assert line.endswith(ending), f"{record['label']}: the line does not end with {ending!r}: {line}"
 
     agent_lines = []
     for line in lines_with(log, "review agent:"):
@@ -945,7 +1305,7 @@ def check_model_lines(record: dict) -> None:
 
 
 def logs_hold_no_text(api, state: MultiAgentState):
-    """Logs (worker output): one agent run: line per review with kind=review and its stop reason; one review agent: line per execution; model call: lines with the five prompts and the trace id; no line holds "Gulf Crescent", "warehouse", the query, "4.75", "IGNORE" or smith.langchain.com."""
+    """Logs (worker output): one agent run: line per review with kind=review, its stop reason and resumes=<n>; one review agent: line per execution; model call: lines with the five prompts and the trace id; no line holds "Gulf Crescent", "warehouse", the query, "4.75", "IGNORE", smith.langchain.com, postgresql:// or any run's lease token."""
     assert state.runs, "NOT RUN: no review finished"
     logs = []
     for record in state.runs:
@@ -955,11 +1315,22 @@ def logs_hold_no_text(api, state: MultiAgentState):
         check_run_lines(record)
         check_model_lines(record)
 
+    # Every worker of the suite, also one whose run never finished, and the API.
+    for read_log in state.worker_log_readers:
+        log = read_log()
+        if log not in logs:
+            logs.append(log)
     logs.append(state.read_api_log())
     for log in logs:
         for line in log.splitlines():
-            for text in NEVER_LOGGED:
+            for text in NEVER_LOGGED + ["postgresql://"]:
                 assert text not in line, f"forbidden text {text!r} in the log: {line}"
+
+    # Spec 08b: no lease token of any run, read from finsight_eval after the runs ended.
+    remember_every_lease_token(state)
+    for log in logs:
+        leaked = lines_with_tokens(log, state.lease_tokens)
+        assert leaked == [], f"a lease token in the log: {leaked}"
 
 
 # ---------- Scores (worked out here, never by the app) ----------
@@ -1020,12 +1391,15 @@ def largest_step_tokens(run: dict) -> int:
     return largest
 
 
-# Within limits (Evals): at most 32 steps, at most 69,000 tokens plus five times the largest
-# step's tokens, and at most 390 s from start to end.
+# Within limits (Evals): at most 32 steps (plus one per resume, spec 08b), at most 69,000
+# tokens plus five times the largest step's tokens, and at most 390 s from start to end.
+# A resumed run's time is checked by its own row (240 s after the kill), not here.
 def review_within_limits(run: dict) -> bool:
     if run["stop_reason"] is None:
         return False
-    if run["steps_used"] > REVIEW_MOST_STEPS:
+    # The rows of spec 08b check that the field exists; here a missing one counts as 0.
+    resumes = run.get("resumes", 0)
+    if run["steps_used"] > REVIEW_MOST_STEPS + resumes:
         return False
     tokens = run["tokens_in"] + run["tokens_out"]
     if tokens > REVIEW_TOKEN_BUDGET + OVERSHOOTING_AGENTS * largest_step_tokens(run):
@@ -1035,6 +1409,8 @@ def review_within_limits(run: dict) -> bool:
     # A run stopped before it started (no ratio value) has no start time to measure from.
     if run["started_at"] is None:
         return run["steps_used"] == 0
+    if resumes > 0:
+        return True
     return seconds_between(run["started_at"], run["finished_at"]) <= MOST_RUN_SECONDS
 
 

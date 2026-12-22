@@ -7,8 +7,8 @@
 # (jobs/documents.py). Then it indexes each ready document for search
 # (jobs/indexing.py, spec 05). It also runs the memo agent (jobs/agent.py, spec 07) and
 # the multi-agent review (jobs/review.py, spec 08a).
-# Once a minute it re-queues documents whose job was lost and ends lost agent runs of
-# both kinds.
+# Once a minute it re-queues documents whose job was lost, ends lost single agent runs,
+# and resumes reviews whose worker died (the review sweep, spec 08b).
 
 import asyncio
 import logging
@@ -23,13 +23,14 @@ from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.indexing import INDEX_ARQ_MOST_TRIES, IndexingTurn, index_document, sweep_search_index
 from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT, RUN_AGENT, RUN_REVIEW
-from jobs.review import run_review_job
+from jobs.review import run_review_job, sweep_review_runs
 from jobs.settings import JobSettings, read_job_settings
 from jobs.time_limits import (
     JOBS_AT_ONCE,
     arq_agent_timeout,
     arq_index_timeout,
     arq_job_timeout,
+    arq_review_timeout,
     llm_deadline_seconds,
 )
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
@@ -38,8 +39,9 @@ logger = logging.getLogger("jobs")
 
 # The most runs arq allows for one job (see WorkerSettings.max_tries).
 ARQ_SAFETY_MOST_TRIES = 50
-# An agent run, single or review, is never run twice: a lost run is ended by the sweep
-# (spec 07 R17, spec 08a R13).
+# An agent run, single or review, is never run twice by arq: a lost single run is ended
+# by the agent sweep (spec 07 R17); a lost review is resumed by the review sweep, which
+# queues a NEW job with its own id (spec 08b).
 AGENT_ARQ_MOST_TRIES = 1
 
 # Check the settings when the worker starts: a wrong value stops it with a clear message.
@@ -124,6 +126,11 @@ async def startup(ctx: dict) -> None:
         await sweep_agent_runs(ctx)
     except Exception as error:
         logger.warning("The startup agent sweep failed: %s", type(error).__name__)
+    # Then reviews whose worker died: resumed from their last checkpoint (spec 08b).
+    try:
+        await sweep_review_runs(ctx)
+    except Exception as error:
+        logger.warning("The startup review sweep failed: %s", type(error).__name__)
 
 
 # Runs once when the worker stops.
@@ -134,7 +141,7 @@ async def shutdown(ctx: dict) -> None:
 
 # The worker's job functions, built from the given settings (spec 05, R15).
 # arq's lock on a running job is the longest of these timeouts plus 10 seconds
-# (jobs/time_limits.py, worker_lock_seconds); both sweeps rely on that.
+# (jobs/time_limits.py, worker_lock_seconds); the sweeps rely on that.
 def worker_functions(settings: JobSettings) -> list:
     reading = func(
         process_document,
@@ -155,12 +162,12 @@ def worker_functions(settings: JobSettings) -> list:
         timeout=arq_agent_timeout(settings.agent_timeout_seconds, llm_deadline_seconds()),
         max_tries=AGENT_ARQ_MOST_TRIES,
     )
-    # The multi-agent review (spec 08a, R13): the same time limit as the memo agent
-    # (AGENT_TIMEOUT_SECONDS), so arq's lock stays the same.
+    # The multi-agent review (spec 08b, S6): its own time limit plus one more step and
+    # the checkpoint saves after the deadline. 570 s at the defaults.
     review = func(
         run_review_job,
         name=RUN_REVIEW,
-        timeout=arq_agent_timeout(settings.agent_timeout_seconds, llm_deadline_seconds()),
+        timeout=arq_review_timeout(settings.agent_timeout_seconds, llm_deadline_seconds()),
         max_tries=AGENT_ARQ_MOST_TRIES,
     )
     return [reading, indexing, agent, review]
@@ -170,11 +177,13 @@ class WorkerSettings:
     """What the arq command reads to start the worker (spec 04 R8, spec 05 R15)."""
 
     functions = worker_functions(SETTINGS)
-    # The three sweeps every minute, at second 0 (the agent sweep covers both kinds of run).
+    # The four sweeps every minute, at second 0: documents, the search index, single
+    # agent runs and reviews (spec 08b).
     cron_jobs = [
         cron(sweep_documents, second=0),
         cron(sweep_search_index, second=0),
         cron(sweep_agent_runs, second=0),
+        cron(sweep_review_runs, second=0),
     ]
     on_startup = startup
     on_shutdown = shutdown

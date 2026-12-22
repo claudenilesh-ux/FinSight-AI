@@ -10,9 +10,15 @@
 # The supervisor, gather and the critic are plain Python. The analysts, the risk
 # analyst and the writer call a model (agents/review_loop.py).
 #
-# The state holds plain JSON values only. The run id and the case id are NOT in it:
-# they belong to ReviewNodes, built from the run row, so no node can take a case from
-# the state (hard rule 5). Every path to END sets "stop_reason".
+# The state holds plain JSON values only. The run id is NOT in it, and no node reads a
+# case from it: the run and its case belong to ReviewNodes, built from the run row
+# (hard rule 5). The state's one "case_id" key (spec 08b, S3) is written only by the job
+# in the initial state and read only by the job's resume check. Every path to END sets
+# "stop_reason".
+#
+# Checkpoints (spec 08b): the job compiles the graph with a GuardedSaver
+# (agents/review_checkpoints.py), so LangGraph saves the state after every superstep and
+# a review whose worker died goes on from its last checkpoint.
 #
 # LangSmith (a cloud service that LangGraph's libraries can send traces to) is never
 # used (hard rule 1): invoke_graph() is the only place that runs a graph, and it runs it
@@ -35,7 +41,7 @@ from agents.review_loop import (
     run_tool_agent,
     run_writer,
 )
-from agents.review_store import skip_task
+from agents.review_store import Lease, skip_task
 from ai.providers import Embedder, Provider
 from calculations.ratio_rules import RATIOS
 from database.connection import engine
@@ -61,6 +67,9 @@ def merge_by_agent(old: dict | None, new: dict | None) -> dict:
 
 
 class ReviewState(TypedDict, total=False):
+    # written only by the job, read only by the job's resume check (S3); nodes take the
+    # case from ReviewNodes
+    case_id: str
     plan: list[str]  # analysts that run, in ANALYSTS order
     needs_review: list[str]  # ratio names, RATIOS order
     # analyst -> list of claims (ClaimIn as JSON); templates written by a model, may hold
@@ -126,6 +135,8 @@ class ReviewNodes:
 
     #   deadline  when the whole run must end, on agents/review_loop.py's clock (now())
     #   trace_id  the run's trace id; read from the run row when not given
+    #   lease     the job's lease, passed to every write (required keyword, spec 08b S4;
+    #             None only in spec 08a's direct unit tests)
     def __init__(
         self,
         provider: Provider,
@@ -134,12 +145,15 @@ class ReviewNodes:
         case_id: UUID,
         deadline: float,
         trace_id: str | None = None,
+        *,
+        lease: Lease | None,
     ):
         self.provider = provider
         self.embedder = embedder
         self.run_id = run_id
         self.case_id = case_id
         self.deadline = deadline
+        self.lease = lease
         if trace_id is None:
             trace_id = trace_id_of(run_id)
         self.trace_id = trace_id
@@ -188,7 +202,7 @@ class ReviewNodes:
     # Writes only the analyst's own key of each channel.
     def analyst(self, agent: str, state: ReviewState) -> dict:
         if agent not in state.get("plan", []):
-            execution = skip_task(self.run_id, agent)
+            execution = skip_task(self.run_id, agent, lease=self.lease)
             log_skipped(self.run_id, self.trace_id, agent, execution)
             return {
                 "findings": {agent: []},
@@ -197,7 +211,13 @@ class ReviewNodes:
             }
         context = agent_context(agent, self.case_id, self.trace_id, self.embedder)
         end = run_tool_agent(
-            agent, context, self.provider, AGENT_LIMITS[agent], self.deadline, self.run_id
+            agent,
+            context,
+            self.provider,
+            AGENT_LIMITS[agent],
+            self.deadline,
+            self.run_id,
+            lease=self.lease,
         )
         return {
             "findings": {agent: end.claims},
@@ -231,6 +251,7 @@ class ReviewNodes:
             self.deadline,
             self.run_id,
             state.get("needs_review", []),
+            lease=self.lease,
         )
         update = {
             "risks": end.claims,
@@ -248,7 +269,9 @@ class ReviewNodes:
 
     def writer(self, state: ReviewState) -> dict:
         context = agent_context("writer", self.case_id, self.trace_id, self.embedder)
-        end = run_writer(state, self.provider, self.deadline, self.run_id, context)
+        end = run_writer(
+            state, self.provider, self.deadline, self.run_id, context, lease=self.lease
+        )
         update = {"agent_ends": {"writer": end.reason}}
         if end.reason != "completed":
             update.update(agent_stopped("writer"))
@@ -260,7 +283,7 @@ class ReviewNodes:
     # ----- the critic (R10) -----
 
     def critic(self, state: ReviewState) -> dict:
-        end = run_critic(state, self.run_id, self.case_id, self.trace_id)
+        end = run_critic(state, self.run_id, self.case_id, self.trace_id, lease=self.lease)
         update = {"agent_ends": {"critic": end.reason}, "critic_problems": end.problems}
         if end.reason == "completed":
             update["stop_reason"] = "completed"
@@ -292,8 +315,10 @@ def in_ratios_order(names: list[str]) -> list[str]:
 
 
 # Every conditional edge is added WITH the list of its targets, so get_graph() shows
-# each possible edge. No checkpointer (resume is spec 08b).
-def build_review_graph(nodes: ReviewNodes):
+# each possible edge.
+#   checkpointer  the job's GuardedSaver (spec 08b), or None for a graph without
+#                 checkpoints (spec 08a's tests)
+def build_review_graph(nodes: ReviewNodes, checkpointer=None):
     graph = StateGraph(ReviewState)
     graph.add_node("supervisor", nodes.supervisor)
     graph.add_node("balance_sheet_analyst", nodes.balance_sheet_analyst)
@@ -312,15 +337,29 @@ def build_review_graph(nodes: ReviewNodes):
     graph.add_conditional_edges("risk_analyst", after_risk, ["writer", END])
     graph.add_conditional_edges("writer", after_writer, ["critic", END])
     graph.add_conditional_edges("critic", after_critic, ["writer", END])
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
 # The ONLY place in the backend that runs a graph (R26): always with LangSmith tracing
 # switched off, whatever the environment says.
-#   config  {"recursion_limit": GRAPH_STEP_LIMIT, "max_concurrency": 3}
-def invoke_graph(graph, state: dict, config: dict) -> dict:
+#   state   the initial state, or None to go on from the last checkpoint (resume)
+#   config  {"recursion_limit": GRAPH_STEP_LIMIT, "max_concurrency": 3}, plus
+#           {"configurable": {"thread_id": <run id>}} for a graph with checkpoints
+# With a checkpointer, every save is finished before the graph goes on
+# (durability "sync"). Without one, durability is not passed: LangGraph fails with it.
+def invoke_graph(graph, state: dict | None, config: dict) -> dict:
+    options = {}
+    if graph.checkpointer is not None:
+        options["durability"] = "sync"
     with langsmith.tracing_context(enabled=False):
-        return graph.invoke(state, config)
+        return graph.invoke(state, config, **options)
+
+
+# The last saved state of the run's thread (spec 08b, R9 (7)): LangGraph's StateSnapshot
+# (values, next, metadata, created_at, ...). Read with tracing switched off, as above.
+def read_saved_state(graph, config: dict):
+    with langsmith.tracing_context(enabled=False):
+        return graph.get_state(config)
 
 
 # The memo's sections of a finished state, in the fixed order (overview, ratios,

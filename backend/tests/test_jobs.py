@@ -1078,12 +1078,13 @@ def test_the_sweep_requeues_stuck_processing_documents(monkeypatch):
     "agent_timeout, threshold",
     [
         # JOB_TIMEOUT_SECONDS=10, INDEX_TIMEOUT_SECONDS=60 and AGENT_TIMEOUT_SECONDS=30
-        # (the jobs eval's settings):
-        # 2 x (max(4 x 10 + 2 x 30 + 30, 60 + 90 + 30 + 30, 30 + 60 + 90) + 10)
-        # = 2 x 220 = 440 seconds.
-        (30, 440),
-        # The default agent timeout: its 300 + 60 + 90 = 450 s wins, 2 x 460 = 920 seconds.
-        (300, 920),
+        # (the jobs eval's settings): the review's timeout (spec 08b) wins,
+        # 2 x (max(4 x 10 + 2 x 30 + 30, 60 + 90 + 30 + 30, 30 + 60 + 90,
+        # 30 + 60 + 30 + 30 + 4 x 30 + 30) + 10) = 2 x 310 = 620 seconds.
+        (30, 620),
+        # The default agent timeout: the review's 300 + 60 + 30 + 30 + 120 + 30 = 570 s
+        # wins, 2 x 580 = 1160 seconds.
+        (300, 1160),
     ],
 )
 def test_the_threshold_follows_the_job_timeout(monkeypatch, agent_timeout, threshold):

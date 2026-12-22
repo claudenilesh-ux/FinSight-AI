@@ -8,8 +8,9 @@
 #   2. otherwise the agent loop (agents/loop.py) runs in a thread, because it is plain
 #      synchronous code and the Ollama client starts its own event loop
 #
-# Once a minute the sweep ends runs whose worker died, of either kind (a single run or
-# a multi-agent review, spec 08a R14). A run is never resumed.
+# Once a minute the sweep ends single runs whose worker died. A single run is never
+# resumed. Multi-agent reviews belong to the review sweep in jobs/review.py, which
+# resumes them (spec 08b): one owner per kind of run.
 
 import asyncio
 import logging
@@ -63,20 +64,25 @@ async def run_agent_job(ctx: dict, run_id: str) -> str:
     )
 
 
-# ---------- The sweep (R17 b; spec 08a R14) ----------
+# ---------- The sweep (R17 b; spec 08b R11) ----------
 
 
-# Ends every queued or running run, of either kind, whose status has not changed for
-# twice arq's lock: its worker died, or its job was lost. One UPDATE, so a run that
-# changes meanwhile is not touched. In the same transaction, the "running" agent_tasks
-# rows of those runs (a review's agents) are ended "stopped" / "interrupted".
+# Ends every queued or running SINGLE run whose status has not changed for twice arq's
+# lock: its worker died, or its job was lost. One UPDATE, so a run that changes
+# meanwhile is not touched. Review runs are left to the review sweep (spec 08b).
+# In the same transaction, any "running" agent_tasks rows of those runs are ended
+# "stopped" / "interrupted" (a single run has none; kept as a safe guard).
 # Returns the ended runs as rows with their id, case, trace id, kind and counts.
 def end_lost_runs(settings: JobSettings) -> list:
     lost_seconds = 2 * worker_lock_seconds(settings)
     cutoff = func.now() - timedelta(seconds=lost_seconds)
     statement = (
         update(AgentRunRow)
-        .where(AgentRunRow.status.in_(ACTIVE_STATUSES), AgentRunRow.status_changed_at < cutoff)
+        .where(
+            AgentRunRow.kind == "single",
+            AgentRunRow.status.in_(ACTIVE_STATUSES),
+            AgentRunRow.status_changed_at < cutoff,
+        )
         .values(
             status="stopped",
             stop_reason="interrupted",

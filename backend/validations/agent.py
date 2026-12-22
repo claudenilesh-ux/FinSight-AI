@@ -93,6 +93,9 @@ class AgentRun(BaseModel):
     finished_at: datetime | None
     # The memo of a completed run; empty for every other run.
     memo_id: UUID | None
+    # How many times a review was resumed after its worker died (0 to 2, spec 08b).
+    # Always 0 for a single run. The lease and the claim count are never shown.
+    resumes: int
 
 
 # One run with every step and, for a review, every agent execution, in order.

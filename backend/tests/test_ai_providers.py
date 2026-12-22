@@ -560,15 +560,15 @@ def test_no_time_left_sends_nothing(local_server, timeout):
 # ---------- Spec 06: the nine mock modes and the Ollama chat call (R16, R24) ----------
 
 
-# Spec 08a: seventeen modes, the old fourteen first (R17).
-def test_there_are_seventeen_mock_modes_the_old_fourteen_first():
+# Spec 08b: eighteen modes, the old seventeen first (R14).
+def test_there_are_eighteen_mock_modes_the_old_seventeen_first():
     from ai.settings import MOCK_MODES
 
     assert MOCK_MODES == [
         "normal", "broken_json", "invent_number", "slow", "wrong_citation",
         "unsupported_claim", "obey_injection", "break_limits", "always_abstain",
         "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim", "decision",
-        "plant_number", "stubborn_writer", "wrong_tool",
+        "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
     ]  # fmt: skip
 
 
@@ -577,7 +577,7 @@ def test_there_are_seventeen_mock_modes_the_old_fourteen_first():
     [
         "wrong_citation", "unsupported_claim", "obey_injection", "break_limits",
         "always_abstain", "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim",
-        "decision", "plant_number", "stubborn_writer", "wrong_tool",
+        "decision", "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
     ],
 )  # fmt: skip
 def test_each_new_mode_is_accepted(monkeypatch, mode):
@@ -707,7 +707,7 @@ def test_the_mock_accepts_and_ignores_context_tokens():
     assert wider.text == normal.text
 
 
-@pytest.mark.parametrize("mode", ["plant_number", "stubborn_writer", "wrong_tool"])
+@pytest.mark.parametrize("mode", ["plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow"])
 def test_review_only_modes_explain_as_normal(mode):
     normal = MockProvider("normal").complete(PROMPT, SCHEMA, timeout=30)
     other = MockProvider(mode).complete(PROMPT, SCHEMA, timeout=30)

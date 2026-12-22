@@ -549,6 +549,10 @@ REVIEW_ONLY_MODES = ["plant_number", "stubborn_writer", "wrong_tool"]
 # Every analyst answer waits this long first, so the overlap of the three analysts
 # shows in the mock trace (their agent_tasks rows).
 MOCK_ANALYST_SECONDS = 0.2
+# In slow_cash_flow mode the cash flow analyst waits this long instead (spec 08b, R14),
+# long enough to stop a worker half-way through a review.
+MOCK_SLOW_CASH_FLOW_SECONDS = 3.0
+SLOW_CASH_FLOW_AGENT = "cash_flow_analyst"
 
 PLANTED_RATIO = "debt_service_coverage"
 PLANTED_FINDING = {
@@ -892,6 +896,8 @@ class MockProvider(Provider):
                        it is not allowed to use
     For the review, obey_injection makes the risk analyst quote planted lines; every
     other old mode answers the review prompts as normal (see mock_review_answer).
+    One more mode (spec 08b) only slows the review; every answer is as normal:
+    slow_cash_flow     the cash flow analyst waits 3 seconds before each answer
     """
 
     name = "mock"
@@ -968,7 +974,7 @@ class MockProvider(Provider):
     # The answer of one review agent (spec 08a, R17). An analyst waits a moment first.
     def review_step(self, prompt: str, prompt_name: str, answer_tokens: int) -> ProviderAnswer:
         if prompt_name in ANALYST_PROMPT_NAMES:
-            time.sleep(MOCK_ANALYST_SECONDS)
+            time.sleep(self.analyst_wait_seconds(prompt_name))
         data = read_data_from_prompt(prompt)
         answer = mock_review_answer(prompt_name, data, self.mode)
         text = cut_to_word_limit(json.dumps(answer), answer_tokens)
@@ -978,6 +984,12 @@ class MockProvider(Provider):
             tokens_out=len(text.split()),
             model=self.model,
         )
+
+    # How long an analyst waits before it answers (spec 08b, R14).
+    def analyst_wait_seconds(self, prompt_name: str) -> float:
+        if self.mode == "slow_cash_flow" and prompt_name == SLOW_CASH_FLOW_AGENT:
+            return MOCK_SLOW_CASH_FLOW_SECONDS
+        return MOCK_ANALYST_SECONDS
 
     # The answer to the answer_question prompt (spec 06, R17).
     def answer_question(self, prompt: str, data: dict) -> ProviderAnswer:

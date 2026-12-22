@@ -13,8 +13,9 @@ load_dotenv()
 
 PROVIDERS = ["mock", "ollama"]
 # The first four are spec 03's; the next five break one rule of an answer (spec 06, R17);
-# the next five break one rule of the memo agent (spec 07, R19); the last three break
-# one rule of the multi-agent review (spec 08a, R17). Seventeen in all.
+# the next five break one rule of the memo agent (spec 07, R19); the next three break
+# one rule of the multi-agent review (spec 08a, R17); the last one slows the cash flow
+# analyst so a review can be stopped half-way (spec 08b, R14). Eighteen in all.
 MOCK_MODES = [
     "normal",
     "broken_json",
@@ -33,6 +34,7 @@ MOCK_MODES = [
     "plant_number",
     "stubborn_writer",
     "wrong_tool",
+    "slow_cash_flow",
 ]
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The longest embedding model name: the length of case_documents.search_model (spec 05).

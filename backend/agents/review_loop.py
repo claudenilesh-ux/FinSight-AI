@@ -13,6 +13,15 @@
 # This is a smaller copy of spec 07's loop (agents/loop.py), which stays unchanged
 # (known gap: some step logic is written twice). No database connection is held while
 # a model works: every save opens its own short session.
+#
+# The lease (spec 08b): every function takes the job's lease as a REQUIRED keyword and
+# passes it to every write. A lost lease (LeaseLost: another job owns the run now) is
+# never turned into the agent's "error": it leaves the agent at once, without ending
+# its task row, and then leaves the graph.
+#
+# Budgets on resume (spec 08b, S5, M2): a tool agent's token budget and step limit are
+# what its earlier executions in this run left. For a first execution they equal
+# spec 08a's numbers.
 
 import logging
 import time
@@ -38,7 +47,15 @@ from agents.review_agents import (
     AgentLimits,
 )
 from agents.review_prompts import build_analyst_data, build_risk_data, build_writer_data
-from agents.review_store import end_task, save_review_step, start_task, tokens_spent
+from agents.review_store import (
+    Lease,
+    LeaseLost,
+    end_task,
+    save_review_step,
+    start_task,
+    steps_spent,
+    tokens_spent,
+)
 from agents.safeguards import REPEATS_BEFORE_STOP, RunLimits, repeated_call_result
 from agents.store import StepRecord
 from agents.tools import (
@@ -111,6 +128,7 @@ class Execution:
     trace_id: str
     limits: RunLimits
     started_real: float  # time.monotonic() at the start, for the log line's seconds
+    lease: Lease | None  # the job's lease (None only in spec 08a's direct unit tests)
     history: list = field(default_factory=list)
     last_result: dict | None = None
     tokens_in: int = 0
@@ -150,17 +168,48 @@ def agent_context(agent: str, case_id: UUID, trace_id: str, embedder: Embedder) 
 # The agent's time is the smaller of its own seconds and the time left until the run's
 # deadline (R7).
 #   deadline       the time on this module's clock (now()) when the whole run must end
-#   token_budget   the tokens this execution may use (the writer's are what is left)
-def limits_for(limits: AgentLimits, deadline: float, token_budget: int) -> RunLimits:
+#   token_budget   the tokens this execution may use (what earlier executions left)
+#   most_steps     the steps this execution may use at most (what earlier executions
+#                  left); None means the agent's own most_steps
+def limits_for(
+    limits: AgentLimits, deadline: float, token_budget: int, most_steps: int | None = None
+) -> RunLimits:
+    if most_steps is None:
+        most_steps = limits.most_steps
+    # The budget starts at the agent's start value, but never above the steps left.
+    step_budget_start = min(limits.step_budget_start, most_steps)
     started = now()
     seconds = min(limits.seconds, deadline - started)
     return RunLimits(
         started_seconds=started,
         timeout_seconds=seconds,
-        step_budget_start=limits.step_budget_start,
-        most_steps=limits.most_steps,
+        step_budget_start=step_budget_start,
+        most_steps=most_steps,
         token_budget=token_budget,
     )
+
+
+# What the agent's earlier executions in this run left of its limits (spec 08b, S5,
+# M2): (token_budget, most_steps). The tokens and steps of an interrupted execution were
+# really spent, so they count. Never below 0.
+def budgets_left(limits: AgentLimits, run_id: UUID, agent: str) -> tuple[int, int]:
+    token_budget = limits.token_budget - tokens_spent(run_id, agent)
+    most_steps = limits.most_steps - steps_spent(run_id, agent)
+    if token_budget < 0:
+        token_budget = 0
+    if most_steps < 0:
+        most_steps = 0
+    return token_budget, most_steps
+
+
+# The stop of an execution that has nothing left to spend, before any model call:
+# no step left first, then no token left (M5). None means "go on".
+def nothing_left_stop(run_limits: RunLimits) -> str | None:
+    if run_limits.most_steps <= 0:
+        return "step_budget"
+    if run_limits.token_budget <= 0:
+        return "token_budget"
+    return None
 
 
 # The pages the agent read in this execution, as plain JSON pairs for the state.
@@ -185,7 +234,14 @@ def record_step(
 ) -> None:
     ex.limits.record_step(step.progress)
     save_review_step(
-        ex.run_id, ex.agent, ex.execution, step, ex.limits.step_budget, model, prompt_version
+        ex.run_id,
+        ex.agent,
+        ex.execution,
+        step,
+        ex.limits.step_budget,
+        model,
+        prompt_version,
+        lease=ex.lease,
     )
     ex.history.append(
         {
@@ -216,7 +272,7 @@ def record_step(
 
 # Ends the execution's task row and writes its one "review agent:" line (R19).
 def end_execution(ex: Execution, reason: str) -> None:
-    end_task(ex.run_id, ex.agent, ex.execution, reason)
+    end_task(ex.run_id, ex.agent, ex.execution, reason, lease=ex.lease)
     status = "stopped"
     if reason == "completed":
         status = "completed"
@@ -411,6 +467,7 @@ def tool_steps_until_stop(ex: Execution, context: RunContext, provider, needs_re
 #   deadline      the run's deadline on this module's clock (now())
 #   run_id        the run the steps belong to
 #   needs_review  the ratios that need review (only the risk analyst's data shows them)
+#   lease         the job's lease, passed to every write (required keyword, S4)
 def run_tool_agent(
     agent: str,
     context: RunContext,
@@ -419,11 +476,14 @@ def run_tool_agent(
     deadline: float,
     run_id: UUID,
     needs_review: list | None = None,
+    *,
+    lease: Lease | None,
 ) -> AgentEnd:
     if needs_review is None:
         needs_review = []
-    run_limits = limits_for(limits, deadline, limits.token_budget)
-    execution = start_task(run_id, agent, run_limits.step_budget)
+    token_budget, most_steps = budgets_left(limits, run_id, agent)
+    run_limits = limits_for(limits, deadline, token_budget, most_steps)
+    execution = start_task(run_id, agent, run_limits.step_budget, lease=lease)
     ex = Execution(
         run_id=run_id,
         agent=agent,
@@ -431,9 +491,15 @@ def run_tool_agent(
         trace_id=context.trace_id,
         limits=run_limits,
         started_real=time.monotonic(),
+        lease=lease,
     )
     try:
-        reason = tool_steps_until_stop(ex, context, provider, needs_review)
+        reason = nothing_left_stop(run_limits)
+        if reason is None:
+            reason = tool_steps_until_stop(ex, context, provider, needs_review)
+    except LeaseLost:
+        # Another job owns the run: leave at once, write nothing more (S4).
+        raise
     except ToolNotAllowed as error:
         log_agent_error(ex, error)
         reason = "error"
@@ -528,13 +594,22 @@ def writer_case(context: RunContext) -> dict:
 # its earlier executions left of AGENT_LIMITS["writer"] (R7).
 #   state    the review's state (findings, risks, needs_review, critic_problems, rounds)
 #   context  from agent_context("writer", ...): the run's case
+#   lease    the job's lease, passed to every write (required keyword, S4)
+# The writer's limit is counted in drafts (state["rounds"]), not in executions, so an
+# interrupted execution uses up no round (M3).
 def run_writer(
-    state: dict, provider: Provider, deadline: float, run_id: UUID, context: RunContext
+    state: dict,
+    provider: Provider,
+    deadline: float,
+    run_id: UUID,
+    context: RunContext,
+    *,
+    lease: Lease | None,
 ) -> AgentEnd:
     limits = AGENT_LIMITS["writer"]
     tokens_left = limits.token_budget - tokens_spent(run_id, "writer")
     run_limits = limits_for(limits, deadline, tokens_left)
-    execution = start_task(run_id, "writer", run_limits.step_budget)
+    execution = start_task(run_id, "writer", run_limits.step_budget, lease=lease)
     ex = Execution(
         run_id=run_id,
         agent="writer",
@@ -542,6 +617,7 @@ def run_writer(
         trace_id=context.trace_id,
         limits=run_limits,
         started_real=time.monotonic(),
+        lease=lease,
     )
     draft = None
     try:
@@ -554,6 +630,8 @@ def run_writer(
             else:
                 draft = answer
                 reason = "completed"
+    except LeaseLost:
+        raise
     except Exception as error:
         log_agent_error(ex, error)
         reason = "error"
@@ -611,7 +689,10 @@ def critic_reason(problems: list, round_number: int) -> str:
 
 # One execution of the critic: checks the writer's latest draft (state["draft"]).
 # Its one step: tool "check_memo", 0 tokens, the round, passed and the first problems.
-def run_critic(state: dict, run_id: UUID, case_id: UUID, trace_id: str) -> AgentEnd:
+#   lease  the job's lease, passed to every write (required keyword, S4)
+def run_critic(
+    state: dict, run_id: UUID, case_id: UUID, trace_id: str, *, lease: Lease | None
+) -> AgentEnd:
     limits = AGENT_LIMITS["critic"]
     run_limits = RunLimits(
         started_seconds=now(),
@@ -620,7 +701,7 @@ def run_critic(state: dict, run_id: UUID, case_id: UUID, trace_id: str) -> Agent
         most_steps=limits.most_steps,
         token_budget=limits.token_budget,
     )
-    execution = start_task(run_id, "critic", run_limits.step_budget)
+    execution = start_task(run_id, "critic", run_limits.step_budget, lease=lease)
     ex = Execution(
         run_id=run_id,
         agent="critic",
@@ -628,6 +709,7 @@ def run_critic(state: dict, run_id: UUID, case_id: UUID, trace_id: str) -> Agent
         trace_id=trace_id,
         limits=run_limits,
         started_real=time.monotonic(),
+        lease=lease,
     )
     round_number = state.get("rounds", 0)
     problems = []
@@ -653,6 +735,8 @@ def run_critic(state: dict, run_id: UUID, case_id: UUID, trace_id: str) -> Agent
         )
         record_step(ex, step)
         reason = critic_reason(problems, round_number)
+    except LeaseLost:
+        raise
     except Exception as error:
         log_agent_error(ex, error)
         reason = "error"

@@ -6,21 +6,40 @@ The review runs through the graph; the final state is the one the graph returns.
 Every check first asserts that its setup worked (mistakes.md).
 
 R20 (e), the runs routes with B's run id under A's case, needs task 5's routes: it is
-tested in test_review_api.py."""
+tested in test_review_api.py.
+
+Spec 08b, R16: the same with checkpoints. A run's checkpointer reads and writes only its
+own thread, B's checkpoint rows never hold a Dubai Star name, and A's resume reads only
+A's thread and leaves B's rows alone."""
 
 import json
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+import agents.review_loop
+from agents.review_agents import GRAPH_STEP_LIMIT
+from agents.review_checkpoints import WrongThread, open_checkpointer
+from agents.review_graph import (
+    ReviewNodes,
+    build_review_graph,
+    invoke_graph,
+    memo_sections_of,
+    read_saved_state,
+)
+from agents.review_store import Lease, end_review_run
+from database.connection import engine
 from main import app
 from test_agent_loop import NOTES_FILE, add_sample, case_a  # noqa: F401 (fixtures)
 from test_documents import new_case
-from test_review_graph import review
-from test_review_loop import clock, steps_of, tasks_of  # noqa: F401 (fixtures)
+from test_review_graph import CountingProvider, review
+from test_review_lease import LEASE_SECONDS, leased_run
+from test_review_loop import clock, steps_of, task_of, tasks_of  # noqa: F401 (fixtures)
 
-from ai.providers import MockProvider
+from ai.providers import MockEmbedder, MockProvider
 
 client = TestClient(app)
 
@@ -127,3 +146,207 @@ def test_as_review_reads_and_cites_only_as_pages(clock, case_a, case_b):  # noqa
     assert str(run_id) not in final
     for document_id in case_b["documents"].values():
         assert document_id not in final
+
+
+# ---------- Checkpoints (spec 08b, R16) ----------
+
+
+class Killed(BaseException):
+    """Stands for a killed worker: not caught by "except Exception"."""
+
+
+# A running review run of the case with a lease, as the job leaves it after
+# mark_review_running.
+def leased_review(case_id) -> Lease:
+    run_id, token = leased_run(case_id, seconds_left=LEASE_SECONDS)
+    return Lease(run_id=run_id, token=token, seconds=LEASE_SECONDS)
+
+
+# The job's config (jobs/review.py's graph_config, task 5): the thread is the run id.
+def thread_config(run_id) -> dict:
+    return {
+        "configurable": {"thread_id": str(run_id)},
+        "recursion_limit": GRAPH_STEP_LIMIT,
+        "max_concurrency": 3,
+    }
+
+
+# Runs the review graph of the run with the guarded checkpointer, as the job does.
+#   state  the initial state, or None to go on from the last checkpoint
+def run_with_checkpoints(lease: Lease, case_id, provider, state):
+    with open_checkpointer(lease) as saver:
+        deadline = agents.review_loop.now() + 300
+        nodes = ReviewNodes(
+            provider, MockEmbedder(), lease.run_id, case_id, deadline, lease=lease
+        )
+        graph = build_review_graph(nodes, saver)
+        return invoke_graph(graph, state, thread_config(lease.run_id))
+
+
+def first_state(case_id) -> dict:
+    return {"case_id": str(case_id)}
+
+
+# Every checkpoint row of the run's thread, as bytes: JSONB as text, blobs as bytes.
+# Returns the rows and the number of blob rows (checkpoint_blobs).
+def checkpoint_rows(run_id) -> tuple[list[bytes], int]:
+    thread = {"thread": str(run_id)}
+    rows = []
+    blob_rows = 0
+    with Session(engine) as session:
+        statement = text(
+            "SELECT checkpoint::text AS c, metadata::text AS m FROM checkpoints "
+            "WHERE thread_id = :thread ORDER BY checkpoint_id"
+        )
+        for row in session.execute(statement, thread):
+            rows.append(row.c.encode())
+            rows.append(row.m.encode())
+        statement = text(
+            "SELECT blob FROM checkpoint_blobs WHERE thread_id = :thread "
+            "ORDER BY channel, version"
+        )
+        for row in session.execute(statement, thread):
+            blob_rows = blob_rows + 1
+            if row.blob is not None:
+                rows.append(bytes(row.blob))
+        statement = text(
+            "SELECT blob FROM checkpoint_writes WHERE thread_id = :thread "
+            "ORDER BY checkpoint_id, task_id, idx"
+        )
+        for row in session.execute(statement, thread):
+            if row.blob is not None:
+                rows.append(bytes(row.blob))
+    return rows, blob_rows
+
+
+class CheckpointReadingProvider(MockProvider):
+    """The mock; before each model call it reads every checkpoint row of the run and
+    records whether a Dubai Star name occurs in any of them."""
+
+    def __init__(self):
+        super().__init__("normal")
+        self.run_id = None
+        self.reads = []  # (blob rows, names found)
+
+    def complete(
+        self, prompt, schema, timeout, attempt=1, answer_tokens=300, context_tokens=None
+    ):
+        rows, blob_rows = checkpoint_rows(self.run_id)
+        found = []
+        for row in rows:
+            for word in DUBAI_STAR_WORDS:
+                if word.encode() in row and word not in found:
+                    found.append(word)
+        self.reads.append((blob_rows, found))
+        return super().complete(prompt, schema, timeout, attempt, answer_tokens, context_tokens)
+
+
+# R16 (c): while B's review runs, no checkpoint row of B's thread holds a Dubai Star name.
+def test_bs_checkpoints_never_hold_the_other_companys_names(clock, case_b):  # noqa: F811
+    lease = leased_review(case_b["case_id"])
+    provider = CheckpointReadingProvider()
+    provider.run_id = lease.run_id
+    state = run_with_checkpoints(lease, case_b["case_id"], provider, first_state(case_b["case_id"]))
+    assert state["stop_reason"] == "finished_incomplete"
+
+    # Setup check: at least 3 reads saw at least one blob row.
+    reads_with_blobs = 0
+    for blob_rows, found in provider.reads:
+        if blob_rows >= 1:
+            reads_with_blobs = reads_with_blobs + 1
+    assert reads_with_blobs >= 3, provider.reads
+
+    for blob_rows, found in provider.reads:
+        assert found == [], provider.reads
+    rows, blob_rows = checkpoint_rows(lease.run_id)
+    for row in rows:
+        for word in DUBAI_STAR_WORDS:
+            assert word.encode() not in row
+
+    # R16 (e): ending the run removes its checkpoints.
+    assert end_review_run(lease.run_id, state["stop_reason"], None, None, lease=lease)
+    assert checkpoint_rows(lease.run_id) == ([], 0)
+
+
+# R16 (a): a run's checkpointer refuses another run's thread before any node runs.
+def test_a_runs_checkpointer_refuses_another_runs_thread(clock, case_a, case_b):  # noqa: F811
+    lease_a = leased_review(case_a["case_id"])
+    lease_b = leased_review(case_b["case_id"])
+    provider = CountingProvider()
+    with open_checkpointer(lease_a) as saver:
+        nodes = ReviewNodes(
+            provider, MockEmbedder(), lease_a.run_id, case_a["case_id"], 1300.0, lease=lease_a
+        )
+        graph = build_review_graph(nodes, saver)
+        with pytest.raises(WrongThread):
+            invoke_graph(graph, first_state(case_a["case_id"]), thread_config(lease_b.run_id))
+    assert provider.calls == 0
+    assert tasks_of(lease_a.run_id) == []
+    assert tasks_of(lease_b.run_id) == []
+    assert checkpoint_rows(lease_a.run_id) == ([], 0)
+    assert checkpoint_rows(lease_b.run_id) == ([], 0)
+
+
+class KillingProvider(MockProvider):
+    """The mock, but the worker "dies" at the risk analyst's first model call."""
+
+    def complete(
+        self, prompt, schema, timeout, attempt=1, answer_tokens=300, context_tokens=None
+    ):
+        if prompt.startswith("# risk_analyst v"):
+            raise Killed()
+        return super().complete(prompt, schema, timeout, attempt, answer_tokens, context_tokens)
+
+
+# Every checkpoint row of the thread with its content, to compare before and after.
+def thread_contents(run_id) -> list:
+    rows, blob_rows = checkpoint_rows(run_id)
+    return sorted(rows)
+
+
+# R16 (d): with checkpoints of A and of B in the tables, A's resume reads only A's
+# thread and leaves B's rows unchanged in number and content.
+def test_as_resume_reads_only_as_thread(clock, case_a, case_b):  # noqa: F811
+    lease_b = leased_review(case_b["case_id"])
+    state_b = run_with_checkpoints(
+        lease_b, case_b["case_id"], MockProvider(), first_state(case_b["case_id"])
+    )
+    assert state_b["stop_reason"] == "finished_incomplete"
+    b_before = thread_contents(lease_b.run_id)
+    # Setup check: B has checkpoint rows (its run is not ended, so they stay).
+    assert len(b_before) >= 3
+
+    lease_a = leased_review(case_a["case_id"])
+    with pytest.raises(Killed):
+        run_with_checkpoints(
+            lease_a, case_a["case_id"], KillingProvider(), first_state(case_a["case_id"])
+        )
+    # Setup check: A was killed during the risk analyst, after the analysts were saved.
+    assert task_of(lease_a.run_id, "risk_analyst")["status"] == "running"
+    assert len(thread_contents(lease_a.run_id)) >= 3
+
+    # The resume, as a new job: a new connection, the run's lease.
+    provider = CountingProvider()
+    with open_checkpointer(lease_a) as saver:
+        nodes = ReviewNodes(
+            provider, MockEmbedder(), lease_a.run_id, case_a["case_id"], 1300.0, lease=lease_a
+        )
+        graph = build_review_graph(nodes, saver)
+        config = thread_config(lease_a.run_id)
+        saved = read_saved_state(graph, config)
+        assert saved.values["case_id"] == str(case_a["case_id"])
+        assert saved.next == ("risk_analyst",)
+        state_a = invoke_graph(graph, None, config)
+
+    assert state_a["stop_reason"] == "completed"
+    assert state_a["case_id"] == str(case_a["case_id"])
+    # Only the risk analyst (3), the writer (1) ran again: no analyst was repeated.
+    assert provider.calls == 4
+    assert task_of(lease_a.run_id, "risk_analyst", 2)["status"] == "completed"
+    assert thread_contents(lease_b.run_id) == b_before
+
+    sections = memo_sections_of(state_a)
+    assert end_review_run(lease_a.run_id, "completed", None, sections, lease=lease_a)
+    assert checkpoint_rows(lease_a.run_id) == ([], 0)
+    assert thread_contents(lease_b.run_id) == b_before
+    assert end_review_run(lease_b.run_id, "finished_incomplete", None, None, lease=lease_b)

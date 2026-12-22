@@ -1,5 +1,6 @@
 """The agent job, its time limits and the sweep of lost runs (spec 07, R13 and R17;
-spec 08a, R13 and R14: the review job in the worker and the sweep of lost reviews)."""
+spec 08a, R13: the review job in the worker; spec 08b, R11: spec 07's sweep is back to
+single runs only, the review's own arq timeout and the review sweep in the worker)."""
 
 import asyncio
 import logging
@@ -20,9 +21,15 @@ from database.connection import engine
 from database.tables import AgentRunRow, AgentTaskRow, MemoRow
 from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.queue import RUN_AGENT, RUN_REVIEW
-from jobs.review import run_review_job
+from jobs.review import run_review_job, sweep_review_runs
 from jobs.settings import JobSettings, SettingsError, read_job_settings
-from jobs.time_limits import arq_agent_timeout, worker_lock_seconds
+from jobs.time_limits import (
+    arq_agent_timeout,
+    arq_review_timeout,
+    review_claim_seconds,
+    review_lease_seconds,
+    worker_lock_seconds,
+)
 from test_agent_loop import case_a, clock, new_run  # noqa: F401 (fixtures)
 from test_documents import new_case
 from test_review_loop import new_review_run
@@ -193,7 +200,8 @@ def test_a_run_that_is_gone_is_skipped():
 
 def test_the_sweep_ends_old_queued_and_running_runs(monkeypatch):
     monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
-    # The jobs eval's settings: 2 x (max(130, 210, 180) + 10) = 440 seconds.
+    # The jobs eval's settings: 2 x (max(130, 210, 180, 300) + 10) = 620 seconds. The
+    # review's arq timeout (30 + 60 + 30 + 30 + 4 x 30 + 30 = 300 s, spec 08b) wins.
     settings = JobSettings(
         redis_url="redis://unused",
         job_timeout_seconds=10,
@@ -201,14 +209,14 @@ def test_the_sweep_ends_old_queued_and_running_runs(monkeypatch):
         index_timeout_seconds=60,
         agent_timeout_seconds=30,
     )
-    assert 2 * worker_lock_seconds(settings) == 440
+    assert 2 * worker_lock_seconds(settings) == 620
     old_queued = new_run(new_case())
     old_running = new_run(new_case())
     fresh = new_run(new_case())
     set_run(old_running, status="running")
-    make_run_old(old_queued, 441)
-    make_run_old(old_running, 441)
-    make_run_old(fresh, 439)
+    make_run_old(old_queued, 621)
+    make_run_old(old_running, 621)
+    make_run_old(fresh, 619)
 
     assert asyncio.run(sweep_agent_runs({"settings": settings})) == 2
 
@@ -259,8 +267,8 @@ def test_the_lock_at_the_defaults(monkeypatch):
 
 def test_the_lock_follows_a_long_agent(monkeypatch):
     monkeypatch.setenv("LLM_DEADLINE_SECONDS", "200")
-    # 600 + 200 + 30 + 30 + 30 = 890 is longer than the index job's 750.
-    assert worker_lock_seconds(job_settings(agent_timeout=600)) == 900
+    # The review's 600 + 200 + 30 + 30 + 120 + 30 = 1,010 s is the longest timeout.
+    assert worker_lock_seconds(job_settings(agent_timeout=600)) == 1020
 
 
 def test_the_worker_has_four_functions_with_their_timeouts():
@@ -273,25 +281,44 @@ def test_the_worker_has_four_functions_with_their_timeouts():
     assert by_name[RUN_AGENT].timeout_s == arq_agent_timeout(300, deadline)
     # A lost run is not run again: the sweep ends it (R17).
     assert by_name[RUN_AGENT].max_tries == 1
-    # The review (spec 08a, R13): the agent's own time limit, never run twice.
-    assert by_name[RUN_REVIEW].timeout_s == arq_agent_timeout(300, deadline)
+    # The review (spec 08b, S6): its own arq timeout, never run twice by arq.
+    assert by_name[RUN_REVIEW].timeout_s == arq_review_timeout(300, deadline)
     assert by_name[RUN_REVIEW].max_tries == 1
     assert by_name[RUN_REVIEW].coroutine is run_review_job
     assert by_name["process_document"].timeout_s == 570
     assert by_name["index_document"].timeout_s == 750
 
 
-def test_the_review_leaves_the_worker_lock_unchanged(monkeypatch):
+# Spec 08b, S6: 300 + 60 + 30 + 30 + 4 x 30 + 30 = 570 s at the defaults; 300 s at the
+# jobs eval's AGENT_TIMEOUT_SECONDS=30.
+def test_arq_review_timeout():
+    assert arq_review_timeout(300, 60) == 570
+    assert arq_review_timeout(30, 60) == 300
+
+
+def test_the_review_leaves_the_worker_lock_unchanged_at_the_defaults(monkeypatch):
     monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    # The index job's 750 s still wins over the review's 570 s.
     assert worker_lock_seconds(job_settings()) == 760
     assert arq_agent_timeout(300, 60) == 450
 
 
-def test_the_worker_sweeps_agent_runs_every_minute():
-    names = []
+# Spec 08b: the lease is one model call, one tool call, one save and a margin; the
+# claimed lease is one worker lock.
+def test_the_review_lease_and_claim_at_the_defaults(monkeypatch):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    assert review_lease_seconds() == 150
+    assert review_claim_seconds(job_settings()) == 760
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "10")
+    assert review_lease_seconds() == 100
+
+
+def test_the_worker_sweeps_agent_runs_and_reviews_every_minute():
+    coroutines = []
     for cron_job in worker.WorkerSettings.cron_jobs:
-        names.append(cron_job.coroutine.__name__)
-    assert "sweep_agent_runs" in names
+        coroutines.append(cron_job.coroutine)
+    assert sweep_agent_runs in coroutines
+    assert sweep_review_runs in coroutines
 
 
 @pytest.mark.parametrize("value", ["30", "600", "300", "45.5"])
@@ -331,12 +358,21 @@ def comment_above(lines: list[str], line: str) -> str:
 def test_env_example_documents_the_agent_timeout_and_every_mock_mode():
     lines = ENV_EXAMPLE.read_text().splitlines()
     assert "AGENT_TIMEOUT_SECONDS=300" in lines
-    # The comment block right above LLM_MOCK_MODE lists the seventeen modes.
+    # The comment block right above LLM_MOCK_MODE lists the eighteen modes.
     comment_text = comment_above(lines, "LLM_MOCK_MODE=normal")
-    assert len(MOCK_MODES) == 17
-    assert "seventeen modes" in comment_text
+    assert len(MOCK_MODES) == 18
+    assert "eighteen modes" in comment_text
     for mode in MOCK_MODES:
         assert mode in comment_text, mode
+
+
+# Spec 08b: the comment above AGENT_TIMEOUT_SECONDS says that a review whose worker
+# died is resumed by the review sweep.
+def test_env_example_says_a_lost_review_is_resumed():
+    lines = ENV_EXAMPLE.read_text().splitlines()
+    comment_text = comment_above(lines, "AGENT_TIMEOUT_SECONDS=300")
+    assert "A review whose worker died is resumed" in comment_text
+    assert "review sweep" in comment_text
 
 
 def test_env_example_says_langsmith_tracing_is_always_off():
@@ -350,7 +386,7 @@ def test_env_example_says_langsmith_tracing_is_always_off():
             assert "LANGCHAIN" not in line, line
 
 
-# ---------- The sweep of lost reviews (spec 08a, R14) ----------
+# ---------- Spec 07's sweep leaves reviews alone (spec 08b, R11) ----------
 
 
 def new_queued_review(case_id) -> UUID:
@@ -383,36 +419,23 @@ def task_row(run_id, agent: str) -> AgentTaskRow:
         return query.one()
 
 
-def test_the_sweep_ends_an_old_review_and_its_running_tasks(monkeypatch, caplog):
+# A review whose worker died belongs to the review sweep (jobs/review.py), which
+# resumes it: spec 07's sweep never touches it, however old.
+def test_spec_07s_sweep_leaves_an_old_running_review_and_its_tasks_alone(monkeypatch, caplog):
     monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     old_review = new_review_run(new_case())
     add_task(old_review, "balance_sheet_analyst", "running")
-    add_task(old_review, "cash_flow_analyst", "completed", "completed")
-    set_run(old_review, steps_used=4, tokens_in=120, tokens_out=30)
-    make_run_old(old_review, 1521)
+    make_run_old(old_review, 100000)
     caplog.set_level(logging.INFO, logger="ai.agent")
 
-    assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 1
+    assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 0
 
     run = run_row(old_review)
-    assert run.status == "stopped"
-    assert run.stop_reason == "interrupted"
-    assert run.finished_at is not None
-    running = task_row(old_review, "balance_sheet_analyst")
-    assert running.status == "stopped"
-    assert running.stop_reason == "interrupted"
-    assert running.finished_at is not None
-    # A task that had ended keeps its end.
-    done = task_row(old_review, "cash_flow_analyst")
-    assert (done.status, done.stop_reason) == ("completed", "completed")
-
-    lines = run_end_lines(caplog)
-    assert len(lines) == 1
-    assert f"run_id={old_review}" in lines[0]
-    assert "stop_reason=interrupted" in lines[0]
-    assert "steps=4 " in lines[0]
-    assert "tokens_in=120 tokens_out=30" in lines[0]
-    assert lines[0].endswith("kind=review stopped_agent=None")
+    assert run.status == "running"
+    assert run.stop_reason is None
+    task = task_row(old_review, "balance_sheet_analyst")
+    assert (task.status, task.stop_reason) == ("running", None)
+    assert run_end_lines(caplog) == []
 
 
 def test_the_sweep_leaves_a_fresh_review_and_its_tasks_alone(monkeypatch):
@@ -430,16 +453,22 @@ def test_the_sweep_leaves_a_fresh_review_and_its_tasks_alone(monkeypatch):
     assert task.finished_at is None
 
 
-def test_the_sweep_ends_an_old_queued_review(monkeypatch, caplog):
+def test_spec_07s_sweep_leaves_an_old_queued_review_alone(monkeypatch, caplog):
     monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     queued = new_queued_review(new_case())
-    make_run_old(queued, 1521)
+    make_run_old(queued, 100000)
+    single = new_run(new_case())
+    make_run_old(single, 1521)
     caplog.set_level(logging.INFO, logger="ai.agent")
+
+    # Only the old single run is ended.
     assert asyncio.run(sweep_agent_runs({"settings": job_settings()})) == 1
-    assert run_row(queued).stop_reason == "interrupted"
+
+    assert run_row(queued).status == "queued"
+    assert run_row(single).stop_reason == "interrupted"
     lines = run_end_lines(caplog)
     assert len(lines) == 1
-    assert lines[0].endswith("kind=review stopped_agent=None")
+    assert f"run_id={single} " in lines[0]
 
 
 def test_the_sweep_line_of_a_single_run_says_kind_single(monkeypatch, caplog):
