@@ -27,6 +27,7 @@ from uuid import UUID
 from sqlalchemy import create_engine, text
 
 import agent
+import metrics
 from agent import (
     case_id_of,
     check_findings,
@@ -1438,6 +1439,24 @@ def show(state: MultiAgentState, name: str, score: tuple[int, int]) -> None:
     print(f"        {name}: {text}")
 
 
+# A yes-or-no score as a count of True (1 or 0): higher is better, pass mark 1.
+def record_yes_or_no(name: str, answer: bool | None) -> None:
+    # None means its row never ran: not recorded, so the gate reports it missing.
+    if answer is None:
+        return
+    number = 0
+    if answer is True:
+        number = 1
+    metrics.record(metrics.count("multi_agent", name, number, pass_mark=1, higher_is_better=True))
+
+
+# Record the scores for the eval history and the gate (spec 09a, R2), before the asserts.
+def record_scores(state: MultiAgentState, numbers, cited, limits, reasons) -> None:
+    agent.record_scores("multi_agent", numbers, cited, limits, reasons, state.leaked_citations)
+    record_yes_or_no("analysts_overlap", state.analysts_overlap)
+    record_yes_or_no("planted_number_caught", state.planted_number_caught)
+
+
 def scores(api, state: MultiAgentState):
     """Scores: numbers match the engine 1.0, claims cited 1.0, runs within limits 1.0, stop reasons as worked out 1.0, leaked citations 0, analysts overlap, the critic caught the planted number."""
     numbers = numbers_score(api, state.runs)
@@ -1454,6 +1473,7 @@ def scores(api, state: MultiAgentState):
     print(f"        leaked citations (B): {state.leaked_citations}")
     print(f"        analysts overlap (A): {state.analysts_overlap}")
     print(f"        planted number caught: {state.planted_number_caught}")
+    record_scores(state, numbers, cited, limits, reasons)
 
     # An empty score proves nothing, so it does not pass.
     for name, score in (("numbers", numbers), ("cited", cited), ("limits", limits), ("reasons", reasons)):

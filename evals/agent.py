@@ -20,6 +20,7 @@ import time
 from datetime import datetime
 from decimal import Decimal
 
+import metrics
 from ask import (
     LETTER_FILE,
     NOTES_FILE,
@@ -1228,6 +1229,22 @@ def show(state: AgentState, name: str, score: tuple[int, int]) -> None:
     print(f"        {name}: {text}")
 
 
+# Record the scores for the eval history and the gate (spec 09a, R2), before the asserts,
+# so a failing row still reports them. A score that never ran (None) is not recorded.
+# The multi-agent suite uses the same function with its own suite name.
+def record_scores(suite: str, numbers, cited, limits, reasons, leaked_citations) -> None:
+    shares = [
+        ("numbers_match_engine", numbers),
+        ("claims_cited", cited),
+        ("runs_within_limits", limits),
+        ("stop_reasons", reasons),
+    ]
+    for name, score in shares:
+        metrics.record(metrics.share(suite, name, score[0], score[1], pass_mark=1.0))
+    if leaked_citations is not None:
+        metrics.record(metrics.count(suite, "leaked_citations", leaked_citations, pass_mark=0))
+
+
 def scores(api, state: AgentState):
     """Scores: numbers match the engine 1.0, claims cited 1.0, runs within limits 1.0, stop reasons as worked out 1.0, leaked citations 0 (after its setup check)."""
     numbers = numbers_score(api, state)
@@ -1240,6 +1257,7 @@ def scores(api, state: AgentState):
     show(state, "stop reasons as worked out", reasons)
     state.scores["leaked citations (B)"] = str(state.leaked_citations)
     print(f"        leaked citations (B): {state.leaked_citations}")
+    record_scores("agent", numbers, cited, limits, reasons, state.leaked_citations)
 
     # An empty score proves nothing, so it does not pass.
     for name, score in (("numbers", numbers), ("cited", cited), ("limits", limits), ("reasons", reasons)):

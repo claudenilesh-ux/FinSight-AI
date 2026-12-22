@@ -8,6 +8,11 @@ evals/run.py agent --provider ollama (the credit memo agent, spec 07)
 and evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
+
+Every run writes a results file and is recorded in the app database (spec 09a).
+Options: --gate [--baseline PATH] compares the scores with evals/baseline.json,
+--results PATH (where the results file goes), --no-record (no record in the database)
+and --prompts-folder PATH (load the prompts from another folder; for the gate's proof).
 See evals/README.md.
 """
 
@@ -20,6 +25,7 @@ See evals/README.md.
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -27,6 +33,7 @@ import sys
 import time
 import traceback
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -40,9 +47,17 @@ import agent
 import ask
 import end_to_end
 import explanations
+import gate
 import job_stories
+import metrics
 import multi_agent
 import retrieval
+
+# The backend's own code, for the prompt versions and the eval history (spec 09a).
+# Added at the end, so the eval modules of this folder always come first.
+sys.path.append(str(Path(__file__).resolve().parent.parent / "backend"))
+from ai.prompts import PROMPTS_FOLDER, all_prompt_versions  # noqa: E402
+from database.eval_history import is_at_head, record_eval_run  # noqa: E402
 
 EVALS = Path(__file__).parent
 BACKEND = EVALS.parent / "backend"
@@ -54,9 +69,25 @@ LOG_FOLDER = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-eval-workers"
 MOCK_EMBEDDING_MODEL = "mock-hash-v1"
 DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
+ALL_SUITES = [
+    "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
+    "agent", "multi_agent",
+]  # fmt: skip
+DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
+RESULTS_FORMAT = 1
+GATE_MOCK_ONLY = "The gate compares mock runs only."
+NOT_AT_HEAD = (
+    "The app database is not at the newest migration. "
+    "Run `alembic upgrade head` in backend/ first, or add --no-record."
+)
+
 # The embedding model of every API and worker the evals start: "mock" unless
 # main() finds "--embedding ollama" (spec 05). It works like LLM_PROVIDER below.
 embedding_choice = "mock"
+
+# The prompts folder of every API and worker the evals start (spec 09a, R12): "" means
+# the default folder; main() sets an absolute path when it finds "--prompts-folder".
+prompts_folder_choice = ""
 
 
 # ---------- The database and the server ----------
@@ -130,6 +161,14 @@ def set_embedding_env(env: dict) -> None:
         env.pop("OLLAMA_EMBED_MODEL", None)
 
 
+# Set everything the evals choose in a server's or worker's environment (spec 09a, R12).
+# LLM_PROMPTS_FOLDER is set, never removed: the backend's load_dotenv() would refill a
+# missing variable from .env, but it never changes one that is set, even to "".
+def set_server_env(env: dict) -> None:
+    set_embedding_env(env)
+    env["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
+
+
 # The model name the search answers must show: mock-hash-v1, or the Ollama model.
 def expected_embedding_model() -> str:
     if embedding_choice == "ollama":
@@ -158,7 +197,7 @@ def start_server(
 ) -> subprocess.Popen:
     env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal"}
     env["REDIS_URL"] = redis_url(EVAL_REDIS_DB)
-    set_embedding_env(env)
+    set_server_env(env)
     env.update(extra_env)
     env["DATABASE_URL"] = database_url
     if log_path is None:
@@ -188,7 +227,7 @@ def stop_server(server: subprocess.Popen) -> None:
 class Worker:
     def __init__(self, database_url: str, redis_address: str, extra_env: dict, log_path: Path):
         env = {**os.environ, "DATABASE_URL": database_url, "REDIS_URL": redis_address}
-        set_embedding_env(env)
+        set_server_env(env)
         env.update(extra_env)
         self.log_path = log_path
         # "w" starts an empty log, so old runs never mix in.
@@ -621,48 +660,138 @@ def run_ollama() -> bool:
     return everything_passed
 
 
-def run_suites(names: list[str]) -> bool:
-    scores = {}
+# ---------- One eval run: the suites, then the results file, the gate and the record ----------
+
+
+# What the suites of one run found (spec 09a, R3): the rows of each suite, the seconds
+# each took, and the suites that raised an error outside their rows.
+class RunOutcome:
+    def __init__(self):
+        self.rows = {}
+        self.seconds = {}
+        self.errored = []
+
+    def add(self, suite: str, rows: list[bool], seconds: float) -> None:
+        self.rows[suite] = rows
+        self.seconds[suite] = round(seconds, 1)
+
+    def add_error(self, suite: str, error: Exception, seconds: float) -> None:
+        print(f"  ERROR  {suite} stopped outside its rows: {type(error).__name__}: {error}")
+        self.errored.append(suite)
+        self.add(suite, [], seconds)
+
+    def rows_passed(self) -> int:
+        total = 0
+        for rows in self.rows.values():
+            total = total + sum(rows)
+        return total
+
+    def rows_total(self) -> int:
+        total = 0
+        for rows in self.rows.values():
+            total = total + len(rows)
+        return total
+
+    # Every row of every suite passed, and no suite errored. An empty suite proves
+    # nothing, so it does not pass.
+    def passed(self) -> bool:
+        if self.errored or not self.rows:
+            return False
+        for rows in self.rows.values():
+            if not rows or not all(rows):
+                return False
+        return True
+
+
+# Run one suite function and keep its rows. An Exception outside the rows (for example
+# an API that does not start) is reported, and the next suite still runs (R3).
+# SystemExit is not an Exception: "finsight_eval is in use" stops the whole run.
+def run_one_suite(outcome: RunOutcome, suite: str, function, *inputs) -> None:
+    started = time.monotonic()
+    try:
+        rows = function(*inputs)
+    except Exception as error:
+        outcome.add_error(suite, error, time.monotonic() - started)
+        return
+    outcome.add(suite, rows, time.monotonic() - started)
+
+
+# correctness, edge_cases and end_to_end share one API.
+def run_api_suites(outcome: RunOutcome, api_suites: list[str]) -> None:
+    try:
+        with running_api() as api:
+            for suite in api_suites:
+                print(f"\n{suite}")
+                if suite == "end_to_end":
+                    run_one_suite(outcome, suite, run_stories, api)
+                else:
+                    run_one_suite(outcome, suite, run_json_suite, api, suite)
+    except Exception as error:
+        # The shared API did not start (or did not stop): the suites not run yet fail.
+        print(f"  ERROR  the API of {', '.join(api_suites)}: {type(error).__name__}: {error}")
+        for suite in api_suites:
+            if suite not in outcome.rows:
+                print(f"\n{suite}")
+                outcome.add_error(suite, error, 0.0)
+
+
+def print_scores(outcome: RunOutcome) -> None:
+    print("\nScores")
+    for suite, rows in outcome.rows.items():
+        line = f"  {suite}: {sum(rows)} of {len(rows)}"
+        if suite in outcome.errored:
+            line = line + " (stopped with an error)"
+        print(line)
+    print("PASS" if outcome.passed() else "FAIL")
+
+
+# The suites with the mock language model (or Ollama embeddings with --embedding ollama).
+def run_suites(names: list[str]) -> RunOutcome:
+    outcome = RunOutcome()
     api_suites = []
     for suite in names:
         if suite not in ("explanations", "jobs", "retrieval", "ask", "agent", "multi_agent"):
             api_suites.append(suite)
     if api_suites:
-        with running_api() as api:
-            for suite in api_suites:
-                print(f"\n{suite}")
-                if suite == "end_to_end":
-                    scores[suite] = run_stories(api)
-                else:
-                    scores[suite] = run_json_suite(api, suite)
-    if "jobs" in names:
-        print("\njobs")
-        scores["jobs"] = run_job_stories()
-    if "explanations" in names:
-        print("\nexplanations")
-        scores["explanations"] = run_explanations()
-    if "retrieval" in names:
-        print("\nretrieval")
-        scores["retrieval"] = run_retrieval()
-    if "ask" in names:
-        print("\nask")
-        scores["ask"] = run_ask()
-    if "agent" in names:
-        print("\nagent")
-        scores["agent"] = run_agent_suite()
-    if "multi_agent" in names:
-        print("\nmulti_agent")
-        scores["multi_agent"] = run_multi_agent_suite()
+        run_api_suites(outcome, api_suites)
 
-    print("\nScores")
-    everything_passed = True
-    for suite, results in scores.items():
-        print(f"  {suite}: {sum(results)} of {len(results)}")
-        # An empty suite proves nothing, so it does not pass.
-        if not results or not all(results):
-            everything_passed = False
-    print("PASS" if everything_passed else "FAIL")
-    return everything_passed
+    later_suites = [
+        ("jobs", run_job_stories),
+        ("explanations", run_explanations),
+        ("retrieval", run_retrieval),
+        ("ask", run_ask),
+        ("agent", run_agent_suite),
+        ("multi_agent", run_multi_agent_suite),
+    ]
+    for suite, function in later_suites:
+        if suite in names:
+            print(f"\n{suite}")
+            run_one_suite(outcome, suite, function)
+
+    print_scores(outcome)
+    return outcome
+
+
+# ask, agent or multi_agent with the real local model (Nilesh's computer).
+def run_suite_with_ollama(suite: str) -> RunOutcome:
+    functions = {"ask": run_ask, "agent": run_agent_suite, "multi_agent": run_multi_agent_suite}
+    outcome = RunOutcome()
+    run_one_suite(outcome, suite, functions[suite], "ollama")
+    rows = outcome.rows[suite]
+    print(f"\n{suite} with Ollama: {sum(rows)} of {len(rows)}")
+    print("PASS" if outcome.passed() else "FAIL")
+    return outcome
+
+
+# The explanations with the real local model: one row, 10 of 12 "ok" (run_ollama).
+def ollama_explanation_rows() -> list[bool]:
+    return [run_ollama()]
+
+
+def run_explanations_with_ollama() -> RunOutcome:
+    outcome = RunOutcome()
+    run_one_suite(outcome, "explanations", ollama_explanation_rows)
+    return outcome
 
 
 # "kill" sends SIGTERM. Turn it into the same stop as Ctrl+C, so "finally" still runs.
@@ -679,7 +808,7 @@ def serve() -> None:
     # Browser checks use the mock language model, whatever .env says.
     env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal"}
     env["REDIS_URL"] = serve_redis
-    set_embedding_env(env)
+    set_server_env(env)
     env["DATABASE_URL"] = database_url
     server = subprocess.Popen(server_command(SERVE_PORT), cwd=BACKEND, env=env)
     log_path = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-serve-worker.log"
@@ -701,6 +830,7 @@ def serve() -> None:
 # Take "--embedding mock" or "--embedding ollama" out of the arguments and remember it.
 def read_embedding_choice(arguments: list[str]) -> list[str]:
     global embedding_choice
+    embedding_choice = "mock"
     if "--embedding" not in arguments:
         return arguments
     position = arguments.index("--embedding")
@@ -710,48 +840,309 @@ def read_embedding_choice(arguments: list[str]) -> list[str]:
     return arguments[:position] + arguments[position + 2:]
 
 
+# ---------- The options of spec 09a ----------
+# --gate, --baseline, --results, --no-record and --prompts-folder.
+
+
+class RunOptions:
+    def __init__(self):
+        self.gate = False
+        self.record = True
+        self.results_path = DEFAULT_RESULTS
+        self.baseline_path = gate.DEFAULT_BASELINE
+        # An absolute folder, or None for the default prompts folder.
+        self.prompts_folder = None
+
+
+# Print a message and stop with an exit code (2 means "wrong use", as in gate.py).
+def stop_with(code: int, message: str) -> None:
+    print(message)
+    raise SystemExit(code)
+
+
+def set_path_option(options: RunOptions, name: str, value: str) -> None:
+    path = Path(value).resolve()
+    if name == "--results":
+        options.results_path = path
+    elif name == "--baseline":
+        options.baseline_path = path
+    else:
+        # --prompts-folder: an existing folder, passed on as an absolute path.
+        if not path.is_dir():
+            stop_with(2, f"--prompts-folder must name an existing folder: {value}")
+        options.prompts_folder = path
+
+
+# Take the options of spec 09a out of the arguments. Returns the options and the rest.
+def read_run_options(arguments: list[str]) -> tuple[RunOptions, list[str]]:
+    options = RunOptions()
+    rest = []
+    position = 0
+    while position < len(arguments):
+        argument = arguments[position]
+        if argument == "--gate":
+            options.gate = True
+        elif argument == "--no-record":
+            options.record = False
+        elif argument in ("--results", "--baseline", "--prompts-folder"):
+            if position + 1 >= len(arguments):
+                stop_with(2, f"{argument} needs a path after it.")
+            set_path_option(options, argument, arguments[position + 1])
+            # Skip the path too.
+            position = position + 1
+        else:
+            rest.append(argument)
+        position = position + 1
+    return options, rest
+
+
+def asks_for_ollama(chosen: list[str]) -> bool:
+    if "--provider" not in chosen:
+        return False
+    position = chosen.index("--provider")
+    return position + 1 < len(chosen) and chosen[position + 1] == "ollama"
+
+
+# Which model and which suites a command runs. Returns (provider, suites).
+def choose_suites(chosen: list[str]) -> tuple[str, list[str]]:
+    for suite in ("ask", "agent", "multi_agent"):
+        if chosen == [suite, "--provider", "ollama"]:
+            return "ollama", [suite]
+    if chosen == ["--provider", "ollama"]:
+        return "ollama", ["explanations"]
+    for name in chosen:
+        if name not in ALL_SUITES:
+            raise SystemExit(f"Unknown suite '{name}'. Choose from: {', '.join(ALL_SUITES)}, serve")
+    if not chosen:
+        return "mock", list(ALL_SUITES)
+    # A suite named twice runs once.
+    suites = []
+    for name in chosen:
+        if name not in suites:
+            suites.append(name)
+    return "mock", suites
+
+
+def run_chosen(provider: str, suites: list[str]) -> RunOutcome:
+    if provider == "mock":
+        return run_suites(suites)
+    if suites == ["explanations"]:
+        return run_explanations_with_ollama()
+    return run_suite_with_ollama(suites[0])
+
+
+# ---------- The record in the app database (R6) ----------
+
+
+# The app database: DATABASE_URL, from the environment or else from .env. It holds a
+# password, so it is never printed.
+def app_database_url() -> str | None:
+    load_dotenv(EVALS.parent / ".env")
+    return os.environ.get("DATABASE_URL")
+
+
+# Before the first suite: stop at once when the run could not be recorded at the end,
+# so a long run is never lost to a missing migration.
+def check_app_database() -> None:
+    database_url = app_database_url()
+    if not database_url:
+        stop_with(1, "DATABASE_URL is not set, so the run cannot be recorded. Add --no-record.")
+    try:
+        at_head = is_at_head(database_url)
+    except Exception as error:
+        # Only the error's type: its message can hold the address and its password.
+        stop_with(1, f"The app database could not be checked ({type(error).__name__}). "
+                     "Start it, or add --no-record.")
+    if not at_head:
+        stop_with(1, NOT_AT_HEAD)
+
+
+# Save the run and its metrics. Returns False when the write failed.
+def record_run(results: dict, gate_result: str | None) -> bool:
+    try:
+        run_id = record_eval_run(app_database_url(), results, gate_result)
+    except Exception as error:
+        # Only the error's type: its message can hold the address and its password.
+        print(f"NOT RECORDED: {type(error).__name__}")
+        return False
+    print(f"Recorded as eval run {run_id}.")
+    return True
+
+
+# ---------- The results file (R4, R5) ----------
+
+
+# The output of a git command in the project folder, or None when git fails.
+def git_output(arguments: list[str]) -> str | None:
+    try:
+        finished = subprocess.run(
+            ["git", *arguments], cwd=EVALS.parent, capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if finished.returncode != 0:
+        return None
+    return finished.stdout
+
+
+def git_commit() -> str | None:
+    output = git_output(["rev-parse", "HEAD"])
+    if output is None:
+        return None
+    commit = output.strip()
+    if re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        return None
+    return commit
+
+
+# True when the working tree has changes, None when git fails.
+def git_dirty() -> bool | None:
+    output = git_output(["status", "--porcelain"])
+    if output is None:
+        return None
+    return output.strip() != ""
+
+
+def llm_model(provider: str) -> str:
+    if provider == "ollama":
+        load_dotenv(EVALS.parent / ".env")
+        return os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+    return "mock"
+
+
+# rows_passed and rows_total of every suite that was chosen (R2, R3).
+def record_row_metrics(outcome: RunOutcome) -> None:
+    for suite, rows in outcome.rows.items():
+        metrics.record(metrics.share(suite, "rows_passed", sum(rows), len(rows), pass_mark=1.0))
+        metrics.record(metrics.count(suite, "rows_total", len(rows), higher_is_better=True))
+
+
+def metric_as_dict(metric: metrics.Metric) -> dict:
+    return {
+        "suite": metric.suite,
+        "metric": metric.metric,
+        "value": metric.value,
+        "detail": metric.detail,
+        "pass_mark": metric.pass_mark,
+        "higher_is_better": metric.higher_is_better,
+    }
+
+
+# The prompts the APIs and workers of this run loaded: the --prompts-folder, else the
+# default folder; never a .env value in run.py's own environment (R5).
+def prompts_folder_in_effect(options: RunOptions) -> Path:
+    if options.prompts_folder is None:
+        return PROMPTS_FOLDER
+    return options.prompts_folder
+
+
+# The results file of a run, in the format of spec 09a ("Shared contract").
+# It holds no database address, no other environment value and no document text.
+def build_results(run: dict, outcome: RunOutcome, options: RunOptions) -> dict:
+    record_row_metrics(outcome)
+    metric_list = []
+    for metric in metrics.recorded():
+        metric_list.append(metric_as_dict(metric))
+    folder = prompts_folder_in_effect(options)
+    return {
+        "format": RESULTS_FORMAT,
+        "started_at": run["started_at"],
+        "finished_at": run["finished_at"],
+        "duration_seconds": run["duration_seconds"],
+        "git_commit": git_commit(),
+        "git_dirty": git_dirty(),
+        "provider": run["provider"],
+        "llm_model": llm_model(run["provider"]),
+        "embedding_model": expected_embedding_model(),
+        "prompt_versions": all_prompt_versions(folder),
+        "prompts_folder_default": folder.resolve() == PROMPTS_FOLDER.resolve(),
+        "suites": run["suites"],
+        "full_run": sorted(run["suites"]) == sorted(ALL_SUITES),
+        "suite_seconds": outcome.seconds,
+        "rows_passed": outcome.rows_passed(),
+        "rows_total": outcome.rows_total(),
+        "passed": outcome.passed(),
+        "metrics": metric_list,
+    }
+
+
+def write_results(results: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(results, indent=2) + "\n")
+    print(f"\nResults file: {path}")
+
+
+# ---------- The end of a run (R11) ----------
+
+GATE_RESULTS = {0: "pass", 1: "fail", 2: "error"}
+
+
+# Write the results file, run the gate on it (no database), record once with the gate's
+# result, then print the gate's report and verdict. Returns the exit code.
+def finish_run(run: dict, outcome: RunOutcome, options: RunOptions) -> int:
+    results = build_results(run, outcome, options)
+    write_results(results, options.results_path)
+
+    gate_code = None
+    gate_lines = []
+    gate_result = None
+    if options.gate:
+        gate_code, gate_lines = gate.run_gate(options.results_path, options.baseline_path)
+        gate_result = GATE_RESULTS[gate_code]
+
+    record_failed = False
+    if options.record:
+        if not record_run(results, gate_result):
+            record_failed = True
+    else:
+        print("Not recorded (--no-record).")
+
+    for line in gate_lines:
+        print(line)
+
+    if gate_code == 2:
+        return 2
+    if not results["passed"] or gate_code == 1 or record_failed:
+        return 1
+    return 0
+
+
+def now_text() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def main() -> None:
-    all_suites = [
-        "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-        "agent", "multi_agent",
-    ]  # fmt: skip
+    global prompts_folder_choice
     chosen = read_embedding_choice(sys.argv[1:])
+    options, chosen = read_run_options(chosen)
+    prompts_folder_choice = ""
+    if options.prompts_folder is not None:
+        prompts_folder_choice = str(options.prompts_folder)
+
     if chosen == ["serve"]:
         serve()
         return
-    if chosen == ["ask", "--provider", "ollama"]:
-        results = run_ask("ollama")
-        print(f"\nask with Ollama: {sum(results)} of {len(results)}")
-        if not results or not all(results):
-            print("FAIL")
-            raise SystemExit(1)
-        print("PASS")
-        return
-    if chosen == ["agent", "--provider", "ollama"]:
-        results = run_agent_suite("ollama")
-        print(f"\nagent with Ollama: {sum(results)} of {len(results)}")
-        if not results or not all(results):
-            print("FAIL")
-            raise SystemExit(1)
-        print("PASS")
-        return
-    if chosen == ["multi_agent", "--provider", "ollama"]:
-        results = run_multi_agent_suite("ollama")
-        print(f"\nmulti_agent with Ollama: {sum(results)} of {len(results)}")
-        if not results or not all(results):
-            print("FAIL")
-            raise SystemExit(1)
-        print("PASS")
-        return
-    if chosen == ["--provider", "ollama"]:
-        if not run_ollama():
-            raise SystemExit(1)
-        return
-    for name in chosen:
-        if name not in all_suites:
-            raise SystemExit(f"Unknown suite '{name}'. Choose from: {', '.join(all_suites)}, serve")
-    if not run_suites(chosen or all_suites):
-        raise SystemExit(1)
+    if options.gate and (asks_for_ollama(chosen) or embedding_choice == "ollama"):
+        stop_with(2, GATE_MOCK_ONLY)
+    provider, suites = choose_suites(chosen)
+    if options.record:
+        check_app_database()
+
+    # A fresh list of metrics for this run.
+    metrics.clear()
+    started_at = now_text()
+    started = time.monotonic()
+    outcome = run_chosen(provider, suites)
+    run = {
+        "started_at": started_at,
+        "finished_at": now_text(),
+        "duration_seconds": round(time.monotonic() - started, 1),
+        "provider": provider,
+        "suites": suites,
+    }
+    exit_code = finish_run(run, outcome, options)
+    if exit_code != 0:
+        raise SystemExit(exit_code)
 
 
 if __name__ == "__main__":
