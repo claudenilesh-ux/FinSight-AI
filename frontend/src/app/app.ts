@@ -1,7 +1,7 @@
 // The main screen: the list of cases on the left and the open case on the right.
 // The HTML for it is in app.html. The "New case" window is in cases/new-case.ts.
 
-import { DatePipe, DecimalPipe, TitleCasePipe } from '@angular/common';
+import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
 import { Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CaseAsk } from './ask/case-ask';
@@ -25,6 +25,7 @@ type TabId = 'analysis' | 'ask' | 'memo';
     DatePipe,
     DecimalPipe,
     NewCase,
+    NgTemplateOutlet,
     ThemeSwitch,
     TitleCasePipe,
   ],
@@ -94,12 +95,16 @@ export class App {
         // Open the newest case, so the first screen shows results and not an empty page.
         if (this.selected() === undefined) {
           this.selected.set(cases[0]);
+          // After "Try again" on a phone: fold the list away, so the case can be seen.
+          this.listOpen.set(false);
         }
       },
       error: () => {
         // We do not know what comes next, so "Older" must not skip ahead.
         this.hasOlder.set(false);
         this.listState.set('failed');
+        // The error and "Try again" are in the list, which is folded away on a phone.
+        this.listOpen.set(true);
       },
     });
   }
@@ -125,6 +130,7 @@ export class App {
   // cases is easy to compare.
   protected openCase(chosen: CreditCase) {
     this.selected.set(chosen);
+    this.savedMessage.set('');
     this.listOpen.set(false);
   }
 
@@ -145,6 +151,11 @@ export class App {
     // row here, so the list always matches the database.
     this.offset.set(0);
     this.loadCases();
+  }
+
+  // "Reload the page", when the code of a part could not be downloaded.
+  protected reloadPage() {
+    location.reload();
   }
 
   // The left and right arrow keys move between the tabs, as in other programs.

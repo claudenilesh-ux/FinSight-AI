@@ -165,6 +165,8 @@ describe('CaseDocuments', () => {
 
     page.querySelector<HTMLButtonElement>('app-case-analysis button')!.click();
     fixture.detectChanges();
+    // While the pages load, the focus is already in the panel, so Escape closes it.
+    expect(document.activeElement!.id).toBe('source');
     await reply(`${LIST}/doc-2/pages`, [
       { page_number: 1, text: 'Cover' },
       { page_number: 2, text: 'Interest paid 90,000' },

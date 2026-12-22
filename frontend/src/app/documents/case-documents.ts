@@ -251,19 +251,7 @@ export class CaseDocuments {
       this.picker().nativeElement.value = '';
     });
 
-    // Runs after the screen is drawn: jump to the page the user asked for.
-    afterRenderEffect(() => {
-      const pageId = `page-${this.pageToShow()}`;
-      const article = this.articles().find((item) => item.nativeElement.id === pageId);
-      if (article === undefined) {
-        return;
-      }
-      // Focus also scrolls the page into view, and works for keyboard and screen reader users.
-      article.nativeElement.focus();
-      this.pageToShow.set(null);
-    });
-
-    // Runs after the screen is drawn: move the focus after a delete question or answer.
+    // Runs after the screen is drawn: move the focus, for example after a delete question.
     afterRenderEffect(() => {
       const id = this.focusAfterRender();
       if (id === null) {
@@ -275,6 +263,19 @@ export class CaseDocuments {
       }
       element.focus();
       this.focusAfterRender.set(null);
+    });
+
+    // Runs after the screen is drawn: jump to the page the user asked for.
+    // This comes after the effect above, so the page wins over the heading of the panel.
+    afterRenderEffect(() => {
+      const pageId = `page-${this.pageToShow()}`;
+      const article = this.articles().find((item) => item.nativeElement.id === pageId);
+      if (article === undefined) {
+        return;
+      }
+      // Focus also scrolls the page into view, and works for keyboard and screen reader users.
+      article.nativeElement.focus();
+      this.pageToShow.set(null);
     });
 
     // Runs whenever the list answers (also with an error) or the case changes: if a document
@@ -400,6 +401,8 @@ export class CaseDocuments {
     this.rememberOpener();
     this.openedDocument.set(opened);
     this.pageToShow.set(figure.page_number);
+    // Until the page is there, the focus waits in the panel, so Escape works at once.
+    this.focusAfterRender.set('source');
   }
 
   // The user clicked a PDF in the list: show its text in the side panel. A second click

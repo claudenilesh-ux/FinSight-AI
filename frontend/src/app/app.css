@@ -41,8 +41,8 @@
   rotate: 180deg;
 }
 
-.saved {
-  margin-top: 0.75rem;
+.saved:not(:empty) {
+  margin-bottom: 0.75rem;
 }
 
 .rail-list {

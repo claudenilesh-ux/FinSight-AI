@@ -23,7 +23,6 @@
       New case
     </button>
   </div>
-  <p role="status" class="saved success">{{ savedMessage() }}</p>
 
   <div id="case-list" class="rail-list" [class.open]="listOpen()">
     @if (listState() === 'failed') {
@@ -91,6 +90,9 @@
 
 <!-- The right side: the open case, or a short help text if there are no cases. -->
 <main>
+  <!-- Not in the bar at the top: a message there would make the bar higher and cover the tabs. -->
+  <p role="status" class="saved success">{{ savedMessage() }}</p>
+
   @if (selected(); as case) {
     <header class="case-header">
       <h1>{{ case.company_name }}</h1>
@@ -165,6 +167,8 @@
       <!-- Questions about the documents, with citations: ask/case-ask.ts. -->
       @defer (on idle; when tab() === 'ask') {
         <app-case-ask [case]="case" />
+      } @error {
+        <ng-container [ngTemplateOutlet]="loadFailed" />
       }
     </div>
     <div
@@ -177,8 +181,13 @@
       <!-- The AI-drafted credit memo that a person approves: memo/case-memo.ts. -->
       @defer (on idle; when tab() === 'memo') {
         <app-case-memo #memoPanel [case]="case" />
+      } @error {
+        <ng-container [ngTemplateOutlet]="loadFailed" />
       }
     </div>
+  } @else if (listState() === 'loading') {
+    <!-- On a phone the case list is folded away, so the page itself shows that it is loading. -->
+    <div class="skeleton case-skeleton"></div>
   } @else if (listState() === 'ready') {
     <div class="empty rise">
       <h1>No cases yet</h1>
@@ -196,4 +205,19 @@
     (closed)="newCaseOpen.set(false)"
     (created)="showCreated($event)"
   />
+} @error {
+  <!-- The code can fail to load long before "New case" is pressed, so wait for the press. -->
+  @if (newCaseOpen()) {
+    <div class="load-failed-window">
+      <ng-container [ngTemplateOutlet]="loadFailed" />
+    </div>
+  }
 }
+
+<!-- Shown in place of a part whose code could not be downloaded. -->
+<ng-template #loadFailed>
+  <div class="load-failed">
+    <p role="alert" class="error">This part could not be loaded. Check the connection.</p>
+    <button type="button" (click)="reloadPage()">Reload the page</button>
+  </div>
+</ng-template>

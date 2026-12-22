@@ -396,9 +396,10 @@ Restyle of the whole web app; no API or calculation change. Light path (no spec)
 | Timeline with one bar per agent; the full tables are in "Run details" | Verified | `agent-timeline.spec.ts`; browser with a slowed mock model |
 | Memo beside a review column that stays in view | Verified | Browser |
 | Theme switch: system, light or dark, remembered in the browser | Verified | `theme-switch.spec.ts`; browser |
-| Small animations (tabs, panel, ratio markers, progress lines), all off with "reduce motion" | Implemented | Browser; the reduced-motion rule was not checked separately |
+| Small animations (tabs, panel, ratio markers, progress lines), all off with "reduce motion" | Verified | Browser: 32 running animations over three tabs normally, 0 with "reduce motion" |
 | Phone (375 px), tablet (820 px) and desktop without page overflow | Verified | Playwright check of the page width |
-| Test totals | Verified | 155 web tests pass; production build without budget warnings |
+| A failed load is always shown: the case list on a phone, and a part whose code cannot be downloaded | Verified | `app.spec.ts`; browser with blocked requests (PR 11 review) |
+| Test totals | Verified | 158 web tests pass; production build without budget warnings |
 
 Performance, production build, median of 7 loads with a slow connection (150 ms, 200 kB/s) and a 4 times slower processor:
 
@@ -406,7 +407,7 @@ Performance, production build, median of 7 loads with a slow connection (150 ms,
 |---|---|---|
 | First content on screen | 1,028 ms | 332 ms |
 | Layout shift | 0.084 | 0 |
-| Start-up code and styles (compressed) | 89.0 kB | 81.3 kB |
+| Start-up code and styles (compressed) | 89.0 kB | 81.6 kB |
 | Page height of an open case | 4,930 px | 2,370 px |
 | Ratios on screen (varies between runs) | 2,191 ms | 2,011 ms |
 | Largest content on screen (**worse**) | 1,204 ms | 1,616 ms |

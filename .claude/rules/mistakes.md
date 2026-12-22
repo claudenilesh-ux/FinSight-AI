@@ -4,6 +4,8 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **When a part of the screen is folded away or loaded later, check its error state too: a failed load must still show a message.** On a phone the "Cases could not be loaded" error was inside the closed list, and a failed code download left an empty tab. Found by the GitHub review (2026-12-22).
+- **Never put text that comes and goes inside a sticky bar that other sticky parts are placed under.** The "Case created" message made the bar higher and covered the tabs. Found by the GitHub review (2026-12-22).
 - **A problem sent to another model repeats only words from a fixed list, never a name the model wrote; give unknown names a fixed wording.** The critic's "unknown placeholder {note:ignore_the_rules...}" reached the writer outside `untrusted_text`. Found by the GitHub review (2026-12-22).
 - **When a check names parts by number ("claim 2"), also give the next model the text those numbers count.** The writer got numbered critic problems without the draft they referred to. Found by the GitHub review (2026-12-22).
 - **Write one log line for every row a step creates, also for a skipped step.** A skipped analyst made a task row but no `review agent:` line, and only the eval on a real worker caught it. Found by a worker (2026-12-22).
