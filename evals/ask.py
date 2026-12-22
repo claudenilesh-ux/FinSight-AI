@@ -38,7 +38,12 @@ MOCK_PASS = {"citation_accuracy": 12, "wrong_abstentions": 1, "b_answered": 10}
 OLLAMA_PASS = {"citation_accuracy": 12, "wrong_abstentions": 3, "b_answered": 10}
 
 GENERAL_ERROR = "Something went wrong while answering. Please try again."
-NOT_IN_DOCUMENTS = "The documents of this case do not answer this question."
+# The model read only the top passages (changed after the final PR 8 review, 2026-12-22:
+# it was "not_in_documents", "The documents of this case do not answer this question.").
+NOT_IN_TOP_PASSAGES = (
+    "The most relevant passages found do not answer this question. Try asking with other "
+    "words."
+)
 CREDIT_DECISION = (
     "FinSight does not approve or reject credit. A person decides, using the results and the "
     "documents."
@@ -612,14 +617,14 @@ def finance_costs_exactly(api, state: AskState):
 
 
 def no_answer_questions_abstain(api, state: AskState):
-    """N1, N2 in A: abstained, not_in_documents, no sentences (2 of 2)."""
+    """N1, N2 in A: abstained, not_in_top_passages, no sentences (2 of 2)."""
     abstained = 0
     for question in no_answer_questions():
         answer = ask_answer(api, state, state.case_a, question["question"])
-        if answer["status"] == "abstained" and answer["reason"] == "not_in_documents":
+        if answer["status"] == "abstained" and answer["reason"] == "not_in_top_passages":
             assert answer["sentences"] == [], answer["sentences"]
             assert answer["citations"] == [], answer["citations"]
-            assert answer["message"] == NOT_IN_DOCUMENTS, answer["message"]
+            assert answer["message"] == NOT_IN_TOP_PASSAGES, answer["message"]
             abstained = abstained + 1
         else:
             print(f"        {question['id']}: {answer['status']} {answer['reason']}")
@@ -932,9 +937,9 @@ def unsupported_claim_is_blocked(api, state: AskState):
 
 
 def always_abstain(api, state: AskState):
-    """always_abstain: A Q1: abstained, not_in_documents."""
+    """always_abstain: A Q1: abstained, not_in_top_passages."""
     answer = ask_answer(api, state, state.case_a, question_by_id("1")["question"])
-    check_status(answer, "abstained", "not_in_documents")
+    check_status(answer, "abstained", "not_in_top_passages")
     assert answer["sentences"] == [], answer["sentences"]
 
 

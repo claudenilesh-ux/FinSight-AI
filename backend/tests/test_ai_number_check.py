@@ -12,6 +12,7 @@ from ai.number_check import (
     find_numbers,
     find_plain_numbers,
     find_scaled_numbers,
+    has_unclear_unit_header,
     has_unit_header,
     units_of,
 )
@@ -225,3 +226,22 @@ def test_has_unit_header():
     assert has_unit_header("Cash is 310 (AED '000).", "thousand")
     assert not has_unit_header("Cash is 310.", "thousand")
     assert not has_unit_header("Cash is 310 (AED '000).", "million")
+
+
+# Final PR 8 review (2026-12-22): short unit headers, one test each, reuse the PDF
+# reader's SHORT_SCALE pattern.
+@pytest.mark.parametrize(
+    "header",
+    ["AED mn", "AED m", "AED k", "AED th", "AED mio", "AED mm", "AED mln", "AED bn", "USD bn",
+     "USD b", "(AED mn)", "AED(k)", "aed MN"],
+)
+def test_each_short_unit_header_is_unclear(header):
+    assert has_unclear_unit_header(f"Statement ({header})\nRevenue 4.8")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Statement (AED '000)", "AED 500,000", "AED million", "Revenue 4.8", "AED bank balances"],
+)
+def test_other_texts_have_no_unclear_unit_header(text):
+    assert not has_unclear_unit_header(text)

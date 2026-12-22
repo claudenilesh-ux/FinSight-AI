@@ -47,6 +47,12 @@ NO_SEARCHABLE_DOCUMENTS = (
     "are indexed."
 )
 NOT_IN_DOCUMENTS = "The documents of this case do not answer this question."
+# The model read only the top passages of the search (ASK_SOURCES), so it cannot say the
+# whole case has no answer (final PR 8 review, 2026-12-22).
+NOT_IN_TOP_PASSAGES = (
+    "The most relevant passages found do not answer this question. Try asking with other "
+    "words."
+)
 NOT_SUPPORTED = (
     "An answer was drafted but it could not be matched to the documents, so it is not shown."
 )
@@ -69,6 +75,7 @@ CASE_NOT_FOUND = (
 MESSAGES = {
     "no_searchable_documents": NO_SEARCHABLE_DOCUMENTS,
     "not_in_documents": NOT_IN_DOCUMENTS,
+    "not_in_top_passages": NOT_IN_TOP_PASSAGES,
     "not_supported": NOT_SUPPORTED,
     "credit_decision": CREDIT_DECISION,
     "no_ratio_value": NO_RATIO_VALUE,
@@ -121,13 +128,19 @@ def no_ratio_value_message(documents_processing: int, documents_failed: int) -> 
 
 
 # The reason when the searched documents do not answer: "not_found_by_keyword_search"
-# when only keyword search ran, "not_in_documents" only when every document of the case
-# was searched, else "not_in_searched_documents".
-def not_answered_reason(documents_not_searchable: int, retrieval_mode: str) -> str:
+# when only keyword search ran, "not_in_searched_documents" when some documents of the
+# case were not searched. Else, when every document was searched: "not_in_documents" when
+# the search found nothing, and "not_in_top_passages" when the model read the top
+# passages and found no answer there (final PR 8 review, 2026-12-22).
+def not_answered_reason(
+    documents_not_searchable: int, retrieval_mode: str, model_read_passages: bool
+) -> str:
     if retrieval_mode == "keyword":
         return "not_found_by_keyword_search"
     if documents_not_searchable > 0:
         return "not_in_searched_documents"
+    if model_read_passages:
+        return "not_in_top_passages"
     return "not_in_documents"
 
 
@@ -259,7 +272,7 @@ def answer_without_model(
     if found.documents_searched == 0:
         reason = "no_searchable_documents"
     elif len(found.results) == 0:
-        reason = not_answered_reason(found.documents_not_searchable, retrieval_mode)
+        reason = not_answered_reason(found.documents_not_searchable, retrieval_mode, False)
     if reason is None:
         return None
     return make_answer(
@@ -323,7 +336,7 @@ def model_outcome(
         "attempts": result.attempts,
     }
     if result.output.answer_status == "not_in_sources":
-        reason = not_answered_reason(found.documents_not_searchable, retrieval_mode)
+        reason = not_answered_reason(found.documents_not_searchable, retrieval_mode, True)
         answer = make_answer(
             question, "documents", trace_id, "abstained", reason=reason, **model_fields
         )

@@ -34,10 +34,12 @@ from rag.ask import (
     KEYWORD_ONLY,
     MESSAGES,
     NO_RATIO_VALUE,
+    answer_without_model,
     keyword_only_message,
     not_searched_message,
 )
 from test_documents import client, make_pdf, new_case, set_status, upload
+from validations.search import SearchAnswer
 
 SAMPLES = Path(__file__).parents[2] / "samples"
 NOTES = (SAMPLES / "dubai-star-notes-2025.pdf").read_bytes()
@@ -499,12 +501,18 @@ def test_a_closing_data_tag_in_a_chunk_stays_inside_the_data(
 # ---------- Statuses (R18): one test per row ----------
 
 
+# Final PR 8 review (2026-12-22): the model read only the top passages, so the answer
+# names the passages, never "The documents of this case do not answer".
 def test_not_in_sources_abstains(indexed_case, use_provider):
     use_provider(RecordingProvider("always_abstain"))
     answer = ask(indexed_case["case_id"], BANK_QUESTION)
     assert answer["status"] == "abstained"
-    assert answer["reason"] == "not_in_documents"
-    assert answer["message"] == MESSAGES["not_in_documents"]
+    assert answer["reason"] == "not_in_top_passages"
+    assert answer["message"] == (
+        "The most relevant passages found do not answer this question. Try asking with "
+        "other words."
+    )
+    assert answer["message"] == MESSAGES["not_in_top_passages"]
     assert answer["sentences"] == [] and answer["citations"] == []
     assert answer["attempts"] == 1
     assert answer["model"] == "recording-model"
@@ -513,7 +521,19 @@ def test_not_in_sources_abstains(indexed_case, use_provider):
 def test_the_no_answer_question_abstains(indexed_case):
     answer = ask(indexed_case["case_id"], "Who is the external auditor?")
     assert answer["status"] == "abstained"
-    assert answer["reason"] == "not_in_documents"
+    assert answer["reason"] == "not_in_top_passages"
+
+
+# The old sentence stays only when the search itself found nothing and every document
+# of the case was searched.
+def test_a_search_with_no_result_keeps_not_in_documents():
+    found = SearchAnswer(
+        question="Who is the external auditor?", mode="hybrid", k=5, embedding_model="mock",
+        documents_searched=2, documents_not_searchable=0, not_searchable=[], results=[],
+    )  # fmt: skip
+    answer = answer_without_model("Who is the external auditor?", found, "hybrid", "t" * 32)
+    assert answer.reason == "not_in_documents"
+    assert answer.message == "The documents of this case do not answer this question."
 
 
 @pytest.mark.parametrize(
@@ -559,8 +579,9 @@ def test_broken_json_is_unusable_output(indexed_case, use_provider, clock):
 
 def test_every_reason_has_its_fixed_message():
     assert set(MESSAGES) == {
-        "no_searchable_documents", "not_in_documents", "not_supported", "credit_decision",
-        "no_ratio_value", "model_unavailable", "model_output_unusable", "case_not_found",
+        "no_searchable_documents", "not_in_documents", "not_in_top_passages", "not_supported",
+        "credit_decision", "no_ratio_value", "model_unavailable", "model_output_unusable",
+        "case_not_found",
     }  # fmt: skip
     assert MESSAGES["not_in_documents"] == "The documents of this case do not answer this question."
 

@@ -15,12 +15,16 @@
 #     scale word is in a cited source (allowed_scaled; changed after the second PR 8
 #     review, 2026-12-22). The answer checks also give find_plain_numbers and units_of:
 #     a number a source writes with a scale word, or under a unit header such as
-#     "AED '000", is not allowed bare (third PR 8 review, 2026-12-22).
+#     "AED '000", is not allowed bare (third PR 8 review, 2026-12-22); under a short
+#     header such as "AED mn" no bare number is allowed (has_unclear_unit_header, final
+#     PR 8 review, 2026-12-22).
 #
 # The same function, find_numbers, reads both the data and the model's text.
 
 import re
 from decimal import Decimal
+
+from pdf.amounts import SHORT_SCALE
 
 # One number. Read it as:
 #   \d{1,3}(?:,\d{3})+    1 to 3 digits, then groups of ",ddd" ...
@@ -110,6 +114,15 @@ def find_plain_numbers(text: str) -> list[Decimal]:
 # True when the text has a header of this unit ("thousand" or "million").
 def has_unit_header(text: str, unit: str) -> bool:
     return UNIT_HEADERS[unit].search(text) is not None
+
+
+# True when the text has a short scale beside the currency, such as "AED mn", "AED k",
+# "AED th", "AED mio" or "USD bn" (final PR 8 review, 2026-12-22). It reuses the PDF
+# reader's SHORT_SCALE pattern, so the figures and the answer checks agree on what is
+# unclear. We do not guess what such a header means, so the answer checks allow no bare
+# number of that text.
+def has_unclear_unit_header(text: str) -> bool:
+    return SHORT_SCALE.search(text) is not None
 
 
 # The units whose header is in the text: [], ["thousand"], ["million"] or both.

@@ -24,11 +24,12 @@ from ai.number_check import (
     find_numbers,
     find_plain_numbers,
     find_scaled_numbers,
+    has_unclear_unit_header,
     has_unit_header,
     units_of,
 )
 from ai.words import answer_decision_words, content_words, has_instruction, has_same_word
-from rag.routing import aliases_found, has_alias, normalise
+from rag.routing import aliases_found, normalise
 
 MOST_SENTENCES = 3
 MOST_SENTENCE_CHARACTERS = 250
@@ -41,6 +42,8 @@ MIN_SUPPORT_SHARE = 0.5
 # a sentence must come right after one of these phrases: within the next
 # MOST_WORDS_AFTER_REQUIREMENT words (third PR 8 review, 2026-12-22). So "Debt service
 # cover is 4.75 times, well above the minimum of 1.25 times." is refused because of 4.75.
+# A phrase covers only the first number after it (final PR 8 review, 2026-12-22), so
+# "The covenant requires DSCR of at least 1.25, actual 4.75." is refused too.
 REQUIREMENT_PHRASES = [
     "at least",
     "at most",
@@ -57,9 +60,35 @@ REQUIREMENT_PHRASES = [
 ]
 MOST_WORDS_AFTER_REQUIREMENT = 4
 
-# More names of engine ratios, used only by this check (not by the router):
-# "debt/equity" and "debt-equity" read "debt equity" after normalise().
-CHECK_ONLY_ALIASES = ["debt equity"]
+# More ways to name an engine ratio, used only by this check, never by the router
+# (final PR 8 review, 2026-12-22). This list is wider than the router's aliases on
+# purpose: it only refuses a sentence, and a refused sentence only ends the answer as
+# "not supported". Each entry is (the name in the problem, a pattern of the normalised
+# sentence). normalise() has already turned "-", "_" and "/" into spaces, so
+# "debt-to-equity" and "debt/equity" read "debt to equity" and "debt equity".
+#   debt service cover\w*   cover, covers, coverage, covered ("Debt service covers 4.75
+#                            times the instalments")
+#   current ratios           the plural (the router knows "current ratio")
+#   overdue ...              overdue receivables, share, percentage, percent, portion,
+#                            proportion, "share of overdue", "overdue %"
+#   debt (to )?equity        debt to equity, debt equity
+#   gear(ing|ed)             gearing, geared
+#   leverag(e|ed|ing)        leverage, leveraged, leveraging
+CHECK_ONLY_RATIO_WORDS = [
+    ("debt service cover", r"\bdebt service cover\w*"),
+    ("current ratio", r"\bcurrent ratios\b"),
+    (
+        "overdue share",
+        (
+            r"\boverdue (receivables?|shares?|percentage|percent|portion|proportion)\b"
+            r"|\b(share|percentage|percent|portion|proportion) of overdue\b"
+            r"|\boverdue ?%"
+        ),
+    ),
+    ("debt to equity", r"\bdebt (to )?equity\b"),
+    ("gearing", r"\bgear(ing|ed)\b"),
+    ("leverage", r"\bleverag(e|ed|ing)\b"),
+]
 
 # The words of a normalised sentence for the requirement rule: runs of letters, or a
 # number that starts with a digit ("1.25", "500,000").
@@ -145,7 +174,9 @@ def names_every_unit(text: str, units: list[str]) -> bool:
 #   - a number a source writes with a scale word ("AED 2 million") may only be used with
 #     that scale word, never bare ("AED 2");
 #   - a page with a unit header ("AED '000") gives its bare numbers with that unit
-#     ("310 thousand"), and bare only when the sentence names the unit too ("(AED '000)").
+#     ("310 thousand"), and bare only when the sentence names the unit too ("(AED '000)");
+#   - a page with a short unit header ("AED mn", "AED k") gives no bare number at all,
+#     because we do not guess what it means (final PR 8 review, 2026-12-22).
 def allowed_for_sentence(
     text: str, source_texts: list[str]
 ) -> tuple[list[Decimal], list[tuple[Decimal, str]]]:
@@ -154,6 +185,9 @@ def allowed_for_sentence(
     unit_scaled = []
     for source_text in source_texts:
         written_scaled = written_scaled + find_scaled_numbers(source_text)
+        # A short header ("AED mn") is unclear: no bare number of this text is allowed.
+        if has_unclear_unit_header(source_text):
+            continue
         bare = find_plain_numbers(source_text)
         units = units_of(source_text)
         for unit in units:
@@ -187,12 +221,15 @@ def number_problems(index: int, text: str, source_texts: list[str]) -> list[str]
     ]
 
 
-# The ratio aliases of a normalised sentence: the router's, then CHECK_ONLY_ALIASES.
+# The ratio names of a normalised sentence: the router's aliases, then the names of
+# CHECK_ONLY_RATIO_WORDS, each once.
 def ratio_aliases_in(normalised: str) -> list[str]:
     found = aliases_found(normalised)
-    for alias in CHECK_ONLY_ALIASES:
-        if has_alias(normalised, alias):
-            found.append(alias)
+    for name, pattern in CHECK_ONLY_RATIO_WORDS:
+        if name in found:
+            continue
+        if re.search(pattern, normalised) is not None:
+            found.append(name)
     return found
 
 
@@ -209,12 +246,19 @@ def phrase_ends_at(words: list[str], end: int) -> bool:
 
 
 # True when a requirement phrase ends within the MOST_WORDS_AFTER_REQUIREMENT words
-# before word number `position`.
+# before word number `position`, with no other number between them. A phrase covers
+# only the first number after it (final PR 8 review, 2026-12-22): in "at least 1.25,
+# actual 4.75" the phrase covers 1.25, not 4.75. So walk back from the number: a number
+# found before a phrase means the phrase belongs to that number.
 def follows_requirement(words: list[str], position: int) -> bool:
     first = max(0, position - MOST_WORDS_AFTER_REQUIREMENT)
-    for end in range(first, position):
+    end = position - 1
+    while end >= first:
+        if words[end][0].isdigit():
+            return False
         if phrase_ends_at(words, end):
             return True
+        end = end - 1
     return False
 
 

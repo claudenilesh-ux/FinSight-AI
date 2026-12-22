@@ -416,7 +416,7 @@ def test_a_debt_equity_ratio_written_with_a_slash_is_refused():
     sources = sources_with_text(text)
     problems = check_answer(answered((text, [3])), sources)
     assert problems == [
-        "sentence 1 states a value for debt equity; ratio values come from the engine"
+        "sentence 1 states a value for debt to equity; ratio values come from the engine"
     ]
 
 
@@ -517,3 +517,102 @@ def test_problems_never_quote_document_text():
     for problem in check_answer(output, five_sources()):
         assert "Gulf Crescent" not in problem
         assert "revolving" not in problem
+
+
+# ---------- Final PR 8 review (2026-12-22) ----------
+
+
+# R18: a requirement phrase covers only the first number after it.
+def test_a_value_after_the_limit_of_a_requirement_phrase_is_refused():
+    text = "The covenant requires DSCR of at least 1.25, actual 4.75."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == ["sentence 1 states a value for dscr; ratio values come from the engine"]
+
+
+def test_two_numbers_after_one_requirement_phrase_are_refused():
+    text = "The current ratio must be at least 1.25 or 1.5."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        "sentence 1 states a value for current ratio; ratio values come from the engine"
+    ]
+
+
+def test_two_requirement_phrases_each_cover_their_own_number():
+    text = "The current ratio must be at least 1.25 and at most 3.5."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+# R20: the answer check has its own, wider list of ratio words; one test per form.
+# The problem names the router's alias when one matches, else the check's own name.
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Debt service covers 4.75 times the instalments.", "debt service cover"),
+        ("Debt service coverage is 4.75 times.", "debt service coverage"),
+        ("Debt service cover is 4.75 times.", "debt service cover"),
+        ("The DSCR is 4.75.", "dscr"),
+        ("The current ratio is 2.33.", "current ratio"),
+        ("Current ratios were 2.33 in 2025.", "current ratio"),
+        ("Overdue receivables are 35% of total receivables.", "overdue share"),
+        ("The overdue share is 35%.", "overdue share"),
+        ("The overdue percentage is 35.", "overdue percentage"),
+        ("The share of overdue invoices is 35%.", "share of overdue"),
+        ("Overdue % was 35.", "overdue share"),
+        ("Leverage is 0.8 times equity.", "leverage"),
+        ("The company is leveraged 0.8 times.", "leverage"),
+        ("Gearing is 0.8.", "gearing"),
+        ("The company is geared 0.8 times.", "gearing"),
+        ("Debt to equity is 0.8.", "debt to equity"),
+        ("Debt-to-equity is 0.8.", "debt to equity"),
+        ("Debt equity is 0.8.", "debt to equity"),
+        ("Debt/equity is 0.8.", "debt to equity"),
+        ("The net profit margin is 12%.", "net profit margin"),
+        ("The profit margin is 12%.", "profit margin"),
+        ("The net margin is 12%.", "net margin"),
+    ],
+)
+def test_each_check_ratio_form_with_a_number_is_refused(text, name):
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert problems == [
+        f"sentence 1 states a value for {name}; ratio values come from the engine"
+    ]
+
+
+def test_overdue_receivables_without_a_number_pass():
+    text = "Overdue receivables are reviewed every month."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+def test_a_word_that_only_starts_like_cover_is_not_a_ratio():
+    text = "The debt service team covered 12 branches in 2025."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+# R22: a short or unclear unit header ("AED mn") allows no bare number of its chunk.
+@pytest.mark.parametrize(
+    "header",
+    ["AED mn", "AED m", "AED k", "AED th", "AED mio", "AED mm", "AED mln", "AED bn", "USD bn",
+     "USD b", "(AED mn)", "AED(k)"],
+)
+def test_each_short_unit_header_refuses_a_bare_number(header):
+    sources = sources_with_text(f"Statement of profit or loss ({header})\nRevenue 4.8")
+    problems = check_answer(answered(("Revenue was AED 4.8.", [3])), sources)
+    assert problems == ["sentence 1 has numbers that are not in its sources: 4.8"]
+
+
+def test_a_short_unit_header_refuses_the_number_even_when_the_sentence_names_it():
+    sources = sources_with_text("Statement of profit or loss (AED mn)\nRevenue 4.8")
+    problems = check_answer(answered(("Revenue was 4.8 (AED mn).", [3])), sources)
+    assert problems == ["sentence 1 has numbers that are not in its sources: 4.8"]
+
+
+def test_a_number_written_with_its_scale_word_passes_under_a_short_header():
+    sources = sources_with_text("Statement (AED mn)\nThe bank granted a term loan of AED 2 million.")
+    text = "The bank gave a term loan of AED 2 million."
+    assert check_answer(answered((text, [3])), sources) == []

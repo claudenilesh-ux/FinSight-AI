@@ -283,8 +283,8 @@ def test_each_decision_form_is_found_in_an_answer_in_upper_case(word):
     "text",
     [
         "The financial statements were approved on 10 March 2026.",
-        "The accounts were approved by the board on 10 March 2026.",
-        "The accounts were approved by the directors on 10 March 2026.",
+        "The financial statements were approved by the board on 10 March 2026.",
+        "The financial statements were approved by the directors on 10 March 2026.",
         "The company received a government grant in 2025.",
         "Government grants are shown as other income.",
         "The company is not on any sanctions list.",
@@ -297,7 +297,34 @@ def test_each_allowed_phrase_is_not_a_decision(text):
 
 
 def test_an_allowed_phrase_may_have_more_spaces_and_capitals():
-    assert answer_decision_words("Approved  by the\nBoard.") == []
+    assert answer_decision_words("Financial  statements were\nApproved by the Board.") == []
+
+
+# Final PR 8 review (2026-12-22): "approved by the board" or "by the directors" alone is
+# no longer allowed; only "financial statements were approved" is.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dubai Star Trading is approved by the directors for the requested amount.",
+        "The overdraft limit was approved by the board.",
+        "The accounts were approved by the board on 10 March 2026.",
+        "Approved by the board.",
+    ],
+)
+def test_approved_by_the_board_alone_is_a_decision(text):
+    assert answer_decision_words(text) == ["approved"]
+
+
+# The words that cancel the allow list, one test each: with one of them, even the
+# statements phrase counts as a decision.
+@pytest.mark.parametrize(
+    "word",
+    ["overdraft", "overdrafts", "limit", "limits", "amount", "amounts", "requested", "request",
+     "facility", "facilities", "loan", "credit"],
+)
+def test_each_cancel_word_cancels_the_allow_list(word):
+    text = f"The financial statements were approved with the {word}."
+    assert answer_decision_words(text) == ["approved"]
 
 
 def test_an_allowed_phrase_with_a_credit_word_is_a_decision():

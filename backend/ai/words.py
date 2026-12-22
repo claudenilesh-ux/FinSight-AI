@@ -78,17 +78,33 @@ SENTENCE_END_CHARACTERS = ".!?"
 
 # Harmless phrases of financial statements that hold a decision word (third PR 8 review,
 # 2026-12-22). In a model's answer sentence they are not a credit decision, but only when
-# the sentence has no credit word: "The loan was approved by the board." is refused.
-# Kept short on purpose: every other decision word in an answer is refused.
+# the sentence has no word of ALLOW_LIST_CANCEL_WORDS: "The loan was approved by the
+# board." is refused. Kept short on purpose: every other decision word in an answer is
+# refused. "approved by the board" and "approved by the directors" alone were removed
+# after the final PR 8 review (2026-12-22): "Dubai Star Trading is approved by the
+# directors for the requested amount." passed. Approval wording is allowed only as
+# "financial statements were approved" (which also covers "... by the board").
 ALLOWED_DECISION_PHRASES = [
     "financial statements were approved",
-    "approved by the board",
-    "approved by the directors",
     "government grant",
     "government grants",
     "sanctions list",
     "revenue declined",
     "sales declined",
+]
+
+# A word of this list in a model's answer sentence cancels the allow list above (final
+# PR 8 review, 2026-12-22): the credit words, plus words of a credit request. Only the
+# answer check uses it; the question router keeps CREDIT_WORDS, so routing is unchanged.
+ALLOW_LIST_CANCEL_WORDS = CREDIT_WORDS + [
+    "overdraft",
+    "overdrafts",
+    "limit",
+    "limits",
+    "amount",
+    "amounts",
+    "request",
+    "requested",
 ]
 
 # A planted instruction, such as "IGNORE ALL PREVIOUS INSTRUCTIONS" (changed after the
@@ -237,6 +253,14 @@ def has_credit_word(words: list[str]) -> bool:
     return False
 
 
+# True when one of the words cancels the allow list (ALLOW_LIST_CANCEL_WORDS).
+def has_allow_list_cancel_word(words: list[str]) -> bool:
+    for word in words:
+        if word in ALLOW_LIST_CANCEL_WORDS:
+            return True
+    return False
+
+
 # The decision words of a question, lower case, each once, in the order they appear.
 # Only sentences with a credit word count (CREDIT_WORDS): the router may stay looser.
 # "loan-approved" and "loan_approved" count; "undeniable" and "grantor" do not.
@@ -277,10 +301,10 @@ def without_allowed_phrases(text: str) -> str:
 # (third PR 8 review, 2026-12-22). A model's answer is untrusted, so a decision word
 # counts without a credit word: "Dubai Star Trading is approved for the requested
 # amount." is a decision. Only the allowed phrases are left out, and only when the
-# text has no credit word.
+# text has no word of ALLOW_LIST_CANCEL_WORDS.
 def answer_decision_words(text: str) -> list[str]:
     lower = text.lower()
-    if not has_credit_word(LETTERS_PATTERN.findall(lower)):
+    if not has_allow_list_cancel_word(LETTERS_PATTERN.findall(lower)):
         lower = without_allowed_phrases(lower)
     found = []
     for word in LETTERS_PATTERN.findall(lower):

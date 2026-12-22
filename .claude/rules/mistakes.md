@@ -4,6 +4,10 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Allow a harmless phrase only when it also names what was decided ("financial statements were approved"), never one that only names who decided ("approved by the board").** "Dubai Star Trading is approved by the directors for the requested amount." passed. Found by the GitHub review (2026-12-22).
+- **Give an output check its own, wider word list instead of reusing the router's, and reuse the reader's own "unclear unit" patterns in every later check of the same text.** "Debt service covers 4.75 times" and "AED 4.8" under an "AED mn" header passed. Found by the GitHub review (2026-12-22).
+- **An abstention message describes only what was read.** A model that saw the top 5 passages said the whole case had no answer. Found by the GitHub review (2026-12-22).
+- **Word-list guards on model output never end: after three review rounds, fix what breaks a hard rule, record the rest as known gaps, and plan a stronger design (structured claims, engine-checked values).** PR 8 took four review rounds, each finding new wordings. Found while finishing spec 06 (2026-12-22).
 - **Make output checks stricter than routing: a model's sentence is untrusted, so its guard needs no second word (such as a credit word) to fire.** "Dubai Star Trading is approved for the requested amount." passed because the answer guard reused the router's rule. Found by the GitHub review (2026-12-22).
 - **Split sentences only at an end mark followed by a space, never at a decimal point or inside an abbreviation.** "AED 1.5 million approved" and "L.L.C. is approved" escaped the decision rule. Found by the GitHub review (2026-12-22).
 - **An exception word covers only the number next to it, not the whole sentence; and a number written with a scale word or under a unit header is not the bare number.** "4.75 times, above the minimum of 1.25" and "AED 2" (from "AED 2 million") passed. Found by the GitHub review (2026-12-22).
