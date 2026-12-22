@@ -9,6 +9,7 @@ Evals check the finished app from the outside, through the real API, with answer
 .venv/bin/python evals/run.py retrieval --embedding ollama   # search with the real embedding model
 .venv/bin/python evals/run.py ask --provider ollama          # answers with the real model (Mac)
 .venv/bin/python evals/run.py agent --provider ollama        # the memo agent with the real model (Mac)
+.venv/bin/python evals/run.py multi_agent --provider ollama  # the multi-agent review with the real model (Mac)
 ```
 
 The evals use the mock language model and the mock embedding model (`mock-hash-v1`), whatever `.env` says. `--embedding ollama` switches the embedding model to Ollama (`OLLAMA_EMBED_MODEL`, default `nomic-embed-text`); it needs `ollama pull nomic-embed-text` first.
@@ -25,6 +26,7 @@ Run them from the project folder with the database started. They use their own d
 | Retrieval | Does search find the right page, and only inside the case? | `retrieval.py`, `golden_questions.json` |
 | Ask | Are answers cited, checked and routed right, and do they abstain when they should? | `ask.py`, `golden_questions.json` |
 | Agent | Does the memo agent stop with one right reason, use only engine numbers and cite every claim, inside its own case? | `agent.py` |
+| Multi-agent | Does the team of agents run the analysts in parallel, catch a planted number in the critic, stop with one right reason and stay inside its case? | `multi_agent.py` |
 
 ## Retrieval suite (spec 05)
 
@@ -66,3 +68,14 @@ The agent runs in the worker, so the worker's mock mode decides what the "model"
 4. Isolation through the API (B's run and E's memo under case A answer 404), the log lines of every run, and the scores.
 
 The suite works out its own scores (pass marks of the mock in brackets): numbers in memo claims that match an engine value (1.0), claims with 1 to 3 valid citations (1.0), runs that end with a reason within their step, token and time limits (1.0), stop reasons as worked out (1.0) and leaked citations in case B (0). A row whose setup check fails (E's search must list the letter's page 1; B's run must search, read a page and draft two sections) counts as **not run** and fails. Every worker gets `AGENT_TIMEOUT_SECONDS=300` and `LLM_DEADLINE_SECONDS=60`, so `.env` cannot change the worked limits. With `--provider ollama` only A and E run, against the real model (spec 07, R26).
+
+## Multi-agent suite (spec 08a)
+
+The review runs in the worker, so the worker's mock mode decides what each agent's "model" answers. One API stays up for the whole suite (output in `finsight-eval-workers/multi-agent-api.log`):
+
+1. A worker in `normal` mode indexes cases A, B, C and E (as in the agent suite). It runs A's review (14 steps, six agents, the memo rendered exactly as spec 07's worked memo, the three analysts overlapping in time), spec 07's single agent on A for the comparison table, C (`no_ratio_value`, no model call, no agent rows), E (the planted letter, completed without its text) and B (isolation: `finished_incomplete`, no writer, 0 leaked citations).
+2. That worker stops, so the API rules can leave a review `queued`: 422 for a body, 404 for an unknown case, 409 for a second review and for a single run, and 404 for B's run under A's case.
+3. One worker per new mock mode, one at a time, each with its log in `finsight-eval-workers/multi-agent-worker-<mode>.log`: `plant_number` (takes the queued run; the critic sends the planted "4.75" back, round 2 passes, the memo equals the normal one), `stubborn_writer` (three refused drafts, `critic_rounds`), `wrong_tool` (the balance sheet analyst asks for a tool it may not use: `agent_stopped`) and `obey_injection` on E (`critic_rounds`, no memo).
+4. The log lines of every review (`agent run:` with `kind=review`, one `review agent:` line per execution, `model call:` lines with the five prompts; no document text, query, "4.75" or `smith.langchain.com`) and the scores.
+
+The suite works out its own scores (pass marks of the mock in brackets): numbers in memo claims that match an engine value (1.0), claims with 1 to 3 valid citations (1.0), reviews within their limits (at most 32 steps, 69,000 tokens plus five times the largest step, 390 s) (1.0), stop reasons as worked out (1.0), leaked citations in case B (0), the analysts overlap in A's run (latest start before the earliest end) and the critic catches the planted number. It also prints the single agent vs multi-agent table: rejections, model calls (`model call:` lines with the run's trace id), tokens, seconds and the parallel speed-up (recorded only). A row whose setup check fails (E's risk analyst must find the letter's page 1; B's risk analyst must search and read a page and an analyst must complete; the `plant_number` findings must hold "4.75") counts as **not run** and fails. With `--provider ollama` only A and E run, single and review, against the real model (spec 08a, R25).

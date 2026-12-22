@@ -1,9 +1,11 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Eight suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask and agent.
+Nine suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent
+and multi_agent.
 For the real local model: evals/run.py --provider ollama (explanations),
-evals/run.py ask --provider ollama (questions with citations, spec 06)
-and evals/run.py agent --provider ollama (the credit memo agent, spec 07)
+evals/run.py ask --provider ollama (questions with citations, spec 06),
+evals/run.py agent --provider ollama (the credit memo agent, spec 07)
+and evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 See evals/README.md.
@@ -39,6 +41,7 @@ import ask
 import end_to_end
 import explanations
 import job_stories
+import multi_agent
 import retrieval
 
 EVALS = Path(__file__).parent
@@ -553,6 +556,47 @@ def run_agent_suite(provider: str = "mock") -> list[bool]:
     return results
 
 
+# The multi-agent suite (spec 08a). The review runs in the worker, as in the agent suite:
+#   1. a worker in "normal" mode indexes cases A, B, C and E and runs the normal rows
+#      (including spec 07's single agent on A, for the comparison);
+#   2. that worker stops, so the API rules can leave a review "queued" (409);
+#   3. one worker per other mock mode, one at a time (the first takes the queued review);
+#   4. the final rows: the log lines and the scores.
+# With provider "ollama" (Nilesh's computer) only A and E run, single and review.
+def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    state = multi_agent.MultiAgentState(provider)
+    api_log = LOG_FOLDER / "multi-agent-api.log"
+    normal_env = multi_agent.worker_env(provider, "normal")
+    with running_api(normal_env, timeout=60, api_log_path=api_log) as api:
+        lab = api.lab
+        state.read_api_log = api_log.read_text
+        state.read_worker_log = lab.workers[0].log
+        if provider == "ollama":
+            results = run_rows(multi_agent.OLLAMA_ROWS, api, state)
+        else:
+            results = run_rows(multi_agent.NORMAL_ROWS, api, state)
+            lab.workers[0].stop()
+            results = results + run_rows(multi_agent.START_ROWS, api, state)
+            for mode, extra_env, rows in multi_agent.MODE_ROWS:
+                print(f"  ({mode})")
+                env = {**multi_agent.worker_env(provider, mode), **extra_env}
+                log_path = LOG_FOLDER / f"multi-agent-worker-{mode}.log"
+                worker = Worker(lab.database_url, lab.redis_url, env, log_path)
+                lab.workers.append(worker)
+                state.read_worker_log = worker.log
+                try:
+                    results = results + run_rows(rows, api, state)
+                finally:
+                    worker.stop()
+            results = results + run_rows(multi_agent.FINAL_ROWS, api, state)
+
+    print("        Multi-agent scores:")
+    for name, value in state.scores.items():
+        print(f"          {name}: {value}")
+    return results
+
+
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
 def run_ollama() -> bool:
     with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
@@ -569,7 +613,7 @@ def run_suites(names: list[str]) -> bool:
     scores = {}
     api_suites = []
     for suite in names:
-        if suite not in ("explanations", "jobs", "retrieval", "ask", "agent"):
+        if suite not in ("explanations", "jobs", "retrieval", "ask", "agent", "multi_agent"):
             api_suites.append(suite)
     if api_suites:
         with running_api() as api:
@@ -594,6 +638,9 @@ def run_suites(names: list[str]) -> bool:
     if "agent" in names:
         print("\nagent")
         scores["agent"] = run_agent_suite()
+    if "multi_agent" in names:
+        print("\nmulti_agent")
+        scores["multi_agent"] = run_multi_agent_suite()
 
     print("\nScores")
     everything_passed = True
@@ -654,7 +701,7 @@ def read_embedding_choice(arguments: list[str]) -> list[str]:
 def main() -> None:
     all_suites = [
         "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-        "agent",
+        "agent", "multi_agent",
     ]  # fmt: skip
     chosen = read_embedding_choice(sys.argv[1:])
     if chosen == ["serve"]:
@@ -671,6 +718,14 @@ def main() -> None:
     if chosen == ["agent", "--provider", "ollama"]:
         results = run_agent_suite("ollama")
         print(f"\nagent with Ollama: {sum(results)} of {len(results)}")
+        if not results or not all(results):
+            print("FAIL")
+            raise SystemExit(1)
+        print("PASS")
+        return
+    if chosen == ["multi_agent", "--provider", "ollama"]:
+        results = run_multi_agent_suite("ollama")
+        print(f"\nmulti_agent with Ollama: {sum(results)} of {len(results)}")
         if not results or not all(results):
             print("FAIL")
             raise SystemExit(1)
