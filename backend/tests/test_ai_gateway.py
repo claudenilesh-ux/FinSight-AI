@@ -411,3 +411,169 @@ def test_refused_request_is_logged_with_its_reason(clock, caplog):
     message = caplog.records[0].getMessage()
     assert "result=error" in message
     assert "not found" in message
+
+
+# ---------- Answer checks, attempts and the token budget (spec 06, R14) ----------
+
+from ai.gateway import ANSWER_CHECK_FAILED  # noqa: E402
+
+
+def five_problems_and_more(output):
+    return ["rule 1", "rule 2", "rule 3", "rule 4", "rule 5", "rule 6"]
+
+
+def two_problems(output):
+    return ["sentence 1 is empty", "more than 3 sentences"]
+
+
+def run_answer_check(provider, check, token_budget=None):
+    return generate(
+        "explain_ratio", DATA, ExplanationOutput, "case-1", "trace-1",
+        check=check, provider=provider, check_result=ANSWER_CHECK_FAILED,
+        token_budget=token_budget,
+    )  # fmt: skip
+
+
+def test_answer_check_failures_use_three_attempts_then_fail(clock):
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD), (1, GOOD)])
+    with pytest.raises(ModelOutputError) as error:
+        run_answer_check(provider, two_problems)
+    assert error.value.problem == "answer_check_failed"
+    assert error.value.attempts == 3
+    assert len(provider.prompts) == 3
+
+
+def test_the_answer_check_note_lists_the_problems(clock):
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD), (1, GOOD)])
+    with pytest.raises(ModelOutputError):
+        run_answer_check(provider, two_problems)
+    note = (
+        "Your last answer could not be used: it broke these rules: sentence 1 is empty; "
+        "more than 3 sentences. Answer again with only the JSON, and use only facts and "
+        "numbers from the sources."
+    )
+    assert provider.prompts[0].endswith("</data>\n")
+    assert provider.prompts[1].endswith("\n" + note + "\n")
+    # Notes do not pile up: the third prompt has the note once.
+    assert provider.prompts[2].count("it broke these rules") == 1
+
+
+def test_the_answer_check_note_names_at_most_five_problems(clock):
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD), (1, GOOD)])
+    with pytest.raises(ModelOutputError):
+        run_answer_check(provider, five_problems_and_more)
+    assert "rule 1; rule 2; rule 3; rule 4; rule 5." in provider.prompts[1]
+    assert "rule 6" not in provider.prompts[1]
+
+
+def test_the_answer_check_log_lists_the_problems(clock, caplog):
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD), (1, GOOD)])
+    with pytest.raises(ModelOutputError):
+        run_answer_check(provider, five_problems_and_more)
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("model call:"):
+            lines.append(record.getMessage())
+    assert len(lines) == 3
+    for line in lines:
+        assert "result=answer_check_failed" in line
+        assert line.endswith("detail=broke these rules: rule 1; rule 2; rule 3; rule 4; rule 5")
+
+
+def test_the_number_check_is_unchanged_by_default(clock):
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD), (1, GOOD)])
+    with pytest.raises(ModelOutputError) as error:
+        run(provider, check=always_a_problem)
+    assert error.value.problem == "number_check_failed"
+    assert error.value.attempts == 3
+    assert "it contained numbers that are not in the data: 9999" in provider.prompts[1]
+
+
+def test_a_good_result_counts_its_attempts(clock):
+    provider = ScriptedProvider(clock, [(1, "not json"), (1, GOOD)])
+    assert run(provider).attempts == 2
+
+
+def test_an_unavailable_model_counts_its_attempts(clock):
+    error = ProviderUnavailable("down")
+    provider = ScriptedProvider(clock, [(1, error), (1, error), (1, error)])
+    with pytest.raises(ModelUnavailableError) as raised:
+        run(provider)
+    assert raised.value.attempts == 3
+
+
+def test_a_refused_request_counts_its_attempt(clock):
+    provider = ScriptedProvider(clock, [(1, ProviderRefused("404"))])
+    with pytest.raises(ModelUnavailableError) as raised:
+        run(provider)
+    assert raised.value.attempts == 1
+
+
+def test_the_errors_have_zero_attempts_by_default():
+    assert ModelUnavailableError("x").attempts == 0
+    assert ModelOutputError("x").attempts == 0
+
+
+class TokenProvider(Provider):
+    """Always an answer that fails the check, reporting the given tokens per attempt."""
+
+    name = "tokens"
+    model = "tokens-model"
+
+    def __init__(self, tokens_in: int):
+        self.tokens_in = tokens_in
+        self.calls = 0
+
+    def complete(self, prompt, schema, timeout, attempt=1):
+        self.calls = self.calls + 1
+        return ProviderAnswer(text=GOOD, tokens_in=self.tokens_in, tokens_out=0, model=self.model)
+
+
+def test_the_token_budget_is_checked_after_each_attempt(clock):
+    # 5,000 + 5,000 = 10,000 >= 8,000 after attempt 2: the second attempt overshoots.
+    provider = TokenProvider(5000)
+    with pytest.raises(ModelOutputError) as error:
+        run_answer_check(provider, two_problems, token_budget=8000)
+    assert provider.calls == 2
+    assert error.value.attempts == 2
+    assert error.value.problem == "answer_check_failed"
+
+
+def test_one_attempt_over_the_budget_stops_at_once(clock):
+    provider = TokenProvider(9000)
+    with pytest.raises(ModelOutputError) as error:
+        run_answer_check(provider, two_problems, token_budget=8000)
+    assert provider.calls == 1
+    assert error.value.attempts == 1
+
+
+def test_without_a_budget_all_three_attempts_run(clock):
+    provider = TokenProvider(9000)
+    with pytest.raises(ModelOutputError):
+        run_answer_check(provider, two_problems)
+    assert provider.calls == 3
+
+
+def test_a_good_answer_over_the_budget_is_still_used(clock):
+    provider = ScriptedProvider(clock, [(1, GOOD)])
+    result = run_answer_check(provider, no_problems, token_budget=10)
+    assert result.attempts == 1
+
+
+@pytest.mark.parametrize("error", [KeyError("secret text"), RuntimeError("secret text")])
+def test_any_other_provider_error_is_retried_and_logged_by_type(clock, caplog, error):
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    provider = ScriptedProvider(clock, [(1, error), (1, error), (1, error)])
+    with pytest.raises(ModelUnavailableError) as raised:
+        run(provider)
+    assert raised.value.attempts == 3
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("model call:"):
+            lines.append(record.getMessage())
+    assert len(lines) == 3
+    for line in lines:
+        assert "result=error" in line
+        assert f"detail=unexpected error: {type(error).__name__}" in line
+        assert "secret text" not in line

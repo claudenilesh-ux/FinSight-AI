@@ -19,6 +19,26 @@ NotSearchableReason = Literal[
 ]
 
 
+# The rules for a question, shared by search and ask (spec 06, R1), so the two never disagree.
+# The question is stripped, must hold a letter or a digit, and is at most 500 long.
+# A NUL character is refused: PostgreSQL text cannot hold it, so the query would fail.
+# Returns the stripped question; raises ValueError with the message the client sees.
+def clean_question(question: str) -> str:
+    if "\x00" in question:
+        raise ValueError(HAS_NUL_CHARACTER)
+    question = question.strip()
+    if len(question) > MOST_QUESTION_CHARACTERS:
+        raise ValueError(QUESTION_TOO_LONG)
+    has_letter_or_digit = False
+    for character in question:
+        if character.isalnum():
+            has_letter_or_digit = True
+            break
+    if not has_letter_or_digit:
+        raise ValueError(NEEDS_LETTER_OR_DIGIT)
+    return question
+
+
 # The query parameters of GET /cases/{case_id}/search.
 # extra="forbid" answers 422 for an unknown parameter, for example ?top=3.
 class SearchQuery(BaseModel):
@@ -28,24 +48,10 @@ class SearchQuery(BaseModel):
     k: int = Field(default=5, ge=1, le=20)
     mode: SearchMode = "hybrid"
 
-    # The question is stripped, must hold a letter or a digit, and is at most 500 long.
-    # A NUL character is refused: PostgreSQL text cannot hold it, so the query would fail.
     @field_validator("q")
     @classmethod
     def check_question(cls, question: str) -> str:
-        if "\x00" in question:
-            raise ValueError(HAS_NUL_CHARACTER)
-        question = question.strip()
-        if len(question) > MOST_QUESTION_CHARACTERS:
-            raise ValueError(QUESTION_TOO_LONG)
-        has_letter_or_digit = False
-        for character in question:
-            if character.isalnum():
-                has_letter_or_digit = True
-                break
-        if not has_letter_or_digit:
-            raise ValueError(NEEDS_LETTER_OR_DIGIT)
-        return question
+        return clean_question(question)
 
 
 # A document of the case that was not searched, and why.

@@ -6,6 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Subscription } from 'rxjs';
+import { CaseAsk } from './ask/case-ask';
 import { CaseDocuments } from './documents/case-documents';
 import { CaseCreate, CasesApi, CreditCase } from './api/cases-api';
 
@@ -13,7 +14,7 @@ import { CaseCreate, CasesApi, CreditCase } from './api/cases-api';
 const PAGE_SIZE = 20;
 
 @Component({
-  imports: [CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule, TitleCasePipe],
+  imports: [CaseAsk, CaseDocuments, DatePipe, DecimalPipe, ReactiveFormsModule, TitleCasePipe],
   selector: 'app-root',
   styleUrl: './app.css',
   templateUrl: './app.html',

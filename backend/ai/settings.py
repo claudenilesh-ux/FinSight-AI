@@ -12,7 +12,18 @@ from dotenv import load_dotenv
 load_dotenv()
 
 PROVIDERS = ["mock", "ollama"]
-MOCK_MODES = ["normal", "broken_json", "invent_number", "slow"]
+# The first four are spec 03's; the other five break one rule of an answer (spec 06, R17).
+MOCK_MODES = [
+    "normal",
+    "broken_json",
+    "invent_number",
+    "slow",
+    "wrong_citation",
+    "unsupported_claim",
+    "obey_injection",
+    "break_limits",
+    "always_abstain",
+]
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The longest embedding model name: the length of case_documents.search_model (spec 05).
 MOST_MODEL_NAME_CHARACTERS = 100

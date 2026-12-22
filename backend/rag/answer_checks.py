@@ -1,0 +1,332 @@
+# The shape of the model's answer and the checks that decide if it may be shown (spec 06).
+#
+# The Pydantic models below check only the shape (keys and types). Every other rule is
+# a check in check_answer(), so each broken rule can be named in the repair note:
+#   R10  counts and lengths: 1 to 3 sentences, 1 to 250 characters, 1 to 3 sources,
+#        source numbers that exist
+#   R11  every number of a sentence is in its cited sources (with the same scale word,
+#        if it has one), and no sentence states a value for a ratio of the engine
+#   R12  at least half of a sentence's words are in its cited sources ("supported")
+#   R13  no decision word, no repeated instruction from a document
+# A model's answer is untrusted, so these checks are strict (third PR 8 review,
+# 2026-12-22): refusing a harmless sentence only ends the answer as "not supported".
+# A problem never quotes document text: only fixed words, sentence and source numbers,
+# numbers as the model wrote them, and a decision word from the fixed list.
+
+import re
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from ai.number_check import (
+    disallowed_numbers,
+    find_numbers,
+    find_plain_numbers,
+    find_scaled_numbers,
+    has_unclear_unit_header,
+    has_unit_header,
+    units_of,
+)
+from ai.words import answer_decision_words, content_words, has_instruction, has_same_word
+from rag.routing import aliases_found, normalise
+
+MOST_SENTENCES = 3
+MOST_SENTENCE_CHARACTERS = 250
+MOST_SOURCES_PER_SENTENCE = 3
+# A sentence is supported when at least this share of its words are in its sources.
+MIN_SUPPORT_SHARE = 0.5
+
+# In a sentence that names a ratio, a number may only quote a limit the document sets
+# ("The bank requires debt service cover of at least 1.25 times"). Every number of such
+# a sentence must come right after one of these phrases: within the next
+# MOST_WORDS_AFTER_REQUIREMENT words (third PR 8 review, 2026-12-22). So "Debt service
+# cover is 4.75 times, well above the minimum of 1.25 times." is refused because of 4.75.
+# A phrase covers only the first number after it (final PR 8 review, 2026-12-22), so
+# "The covenant requires DSCR of at least 1.25, actual 4.75." is refused too.
+REQUIREMENT_PHRASES = [
+    "at least",
+    "at most",
+    "minimum of",
+    "minimum",
+    "maximum of",
+    "maximum",
+    "not less than",
+    "not more than",
+    "no less than",
+    "no more than",
+    "not below",
+    "not above",
+]
+MOST_WORDS_AFTER_REQUIREMENT = 4
+
+# More ways to name an engine ratio, used only by this check, never by the router
+# (final PR 8 review, 2026-12-22). This list is wider than the router's aliases on
+# purpose: it only refuses a sentence, and a refused sentence only ends the answer as
+# "not supported". Each entry is (the name in the problem, a pattern of the normalised
+# sentence). normalise() has already turned "-", "_" and "/" into spaces, so
+# "debt-to-equity" and "debt/equity" read "debt to equity" and "debt equity".
+#   debt service cover\w*   cover, covers, coverage, covered ("Debt service covers 4.75
+#                            times the instalments")
+#   current ratios           the plural (the router knows "current ratio")
+#   overdue ...              overdue receivables, share, percentage, percent, portion,
+#                            proportion, "share of overdue", "overdue %"
+#   debt (to )?equity        debt to equity, debt equity
+#   gear(ing|ed)             gearing, geared
+#   leverag(e|ed|ing)        leverage, leveraged, leveraging
+CHECK_ONLY_RATIO_WORDS = [
+    ("debt service cover", r"\bdebt service cover\w*"),
+    ("current ratio", r"\bcurrent ratios\b"),
+    (
+        "overdue share",
+        (
+            r"\boverdue (receivables?|shares?|percentage|percent|portion|proportion)\b"
+            r"|\b(share|percentage|percent|portion|proportion) of overdue\b"
+            r"|\boverdue ?%"
+        ),
+    ),
+    ("debt to equity", r"\bdebt (to )?equity\b"),
+    ("gearing", r"\bgear(ing|ed)\b"),
+    ("leverage", r"\bleverag(e|ed|ing)\b"),
+]
+
+# The words of a normalised sentence for the requirement rule: runs of letters, or a
+# number that starts with a digit ("1.25", "500,000").
+WORD_OR_NUMBER = re.compile(r"[a-z]+|[0-9][0-9.,]*")
+
+
+class AnswerSentence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    sources: list[int]
+
+
+class AnswerOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer_status: Literal["answered", "not_in_sources"]
+    sentences: list[AnswerSentence]
+
+
+# The source numbers of a sentence, each once, in the model's order.
+def distinct_sources(sentence: AnswerSentence) -> list[int]:
+    numbers = []
+    for number in sentence.sources:
+        if number not in numbers:
+            numbers.append(number)
+    return numbers
+
+
+# The texts of the sentence's sources that exist (numbers 1 to len(sources)).
+def cited_texts(numbers: list[int], sources: list[dict]) -> list[str]:
+    texts = []
+    for number in numbers:
+        if 1 <= number <= len(sources):
+            texts.append(sources[number - 1]["text"])
+    return texts
+
+
+# The problems with the whole answer: its status and its number of sentences.
+def answer_problems(output: AnswerOutput) -> list[str]:
+    problems = []
+    count = len(output.sentences)
+    if output.answer_status == "answered" and count == 0:
+        problems.append("an answered answer needs 1 to 3 sentences")
+    if output.answer_status == "not_in_sources" and count > 0:
+        problems.append("a not_in_sources answer must have no sentences")
+    if count > MOST_SENTENCES:
+        problems.append(f"more than {MOST_SENTENCES} sentences")
+    return problems
+
+
+# The problems with the limits of one sentence (R10).
+def limit_problems(index: int, sentence: AnswerSentence, source_count: int) -> list[str]:
+    problems = []
+    if sentence.text.strip() == "":
+        problems.append(f"sentence {index} is empty")
+    if len(sentence.text) > MOST_SENTENCE_CHARACTERS:
+        problems.append(f"sentence {index} is longer than {MOST_SENTENCE_CHARACTERS} characters")
+    numbers = distinct_sources(sentence)
+    if len(numbers) == 0:
+        problems.append(f"sentence {index} has no source")
+    if len(numbers) > MOST_SOURCES_PER_SENTENCE:
+        problems.append(f"sentence {index} has more than {MOST_SOURCES_PER_SENTENCE} sources")
+    for number in numbers:
+        if number < 1 or number > source_count:
+            problems.append(
+                f"sentence {index} cites source {number}, but only sources 1 to "
+                f"{source_count} exist"
+            )
+    return problems
+
+
+# True when the sentence names every unit of the list ("AED '000" for "thousand").
+def names_every_unit(text: str, units: list[str]) -> bool:
+    for unit in units:
+        if not has_unit_header(text, unit):
+            return False
+    return True
+
+
+# The numbers a sentence may use bare, and the (number, scale word) pairs it may use,
+# from its cited sources (third PR 8 review, 2026-12-22):
+#   - a number a source writes with a scale word ("AED 2 million") may only be used with
+#     that scale word, never bare ("AED 2");
+#   - a page with a unit header ("AED '000") gives its bare numbers with that unit
+#     ("310 thousand"), and bare only when the sentence names the unit too ("(AED '000)");
+#   - a page with a short unit header ("AED mn", "AED k") gives no bare number at all,
+#     because we do not guess what it means (final PR 8 review, 2026-12-22).
+def allowed_for_sentence(
+    text: str, source_texts: list[str]
+) -> tuple[list[Decimal], list[tuple[Decimal, str]]]:
+    plain = []
+    written_scaled = []
+    unit_scaled = []
+    for source_text in source_texts:
+        written_scaled = written_scaled + find_scaled_numbers(source_text)
+        # A short header ("AED mn") is unclear: no bare number of this text is allowed.
+        if has_unclear_unit_header(source_text):
+            continue
+        bare = find_plain_numbers(source_text)
+        units = units_of(source_text)
+        for unit in units:
+            for value in bare:
+                unit_scaled.append((abs(value), unit))
+                unit_scaled.append((abs(value), unit + "s"))
+        if names_every_unit(text, units):
+            plain = plain + bare
+
+    # A value that a source writes with a scale word is never allowed bare.
+    scaled_values = []
+    for pair in written_scaled:
+        scaled_values.append(pair[0])
+    plain_kept = []
+    for value in plain:
+        if abs(value) not in scaled_values:
+            plain_kept.append(value)
+    return plain_kept, written_scaled + unit_scaled
+
+
+# R11: the numbers of the sentence that are not in its cited sources. A number with a
+# scale word ("AED 2 million") passes only when a cited source has the same number with
+# the same scale word (see allowed_for_sentence).
+def number_problems(index: int, text: str, source_texts: list[str]) -> list[str]:
+    allowed, allowed_scaled = allowed_for_sentence(text, source_texts)
+    bad_numbers = disallowed_numbers(text, allowed, allowed_scaled)
+    if not bad_numbers:
+        return []
+    return [
+        f"sentence {index} has numbers that are not in its sources: " + ", ".join(bad_numbers)
+    ]
+
+
+# The ratio names of a normalised sentence: the router's aliases, then the names of
+# CHECK_ONLY_RATIO_WORDS, each once.
+def ratio_aliases_in(normalised: str) -> list[str]:
+    found = aliases_found(normalised)
+    for name, pattern in CHECK_ONLY_RATIO_WORDS:
+        if name in found:
+            continue
+        if re.search(pattern, normalised) is not None:
+            found.append(name)
+    return found
+
+
+# True when a requirement phrase ends at word number `end` of the list.
+def phrase_ends_at(words: list[str], end: int) -> bool:
+    for phrase in REQUIREMENT_PHRASES:
+        phrase_words = phrase.split(" ")
+        start = end - len(phrase_words) + 1
+        if start < 0:
+            continue
+        if words[start : end + 1] == phrase_words:
+            return True
+    return False
+
+
+# True when a requirement phrase ends within the MOST_WORDS_AFTER_REQUIREMENT words
+# before word number `position`, with no other number between them. A phrase covers
+# only the first number after it (final PR 8 review, 2026-12-22): in "at least 1.25,
+# actual 4.75" the phrase covers 1.25, not 4.75. So walk back from the number: a number
+# found before a phrase means the phrase belongs to that number.
+def follows_requirement(words: list[str], position: int) -> bool:
+    first = max(0, position - MOST_WORDS_AFTER_REQUIREMENT)
+    end = position - 1
+    while end >= first:
+        if words[end][0].isdigit():
+            return False
+        if phrase_ends_at(words, end):
+            return True
+        end = end - 1
+    return False
+
+
+# True when every number of the normalised sentence comes right after a requirement
+# phrase.
+def every_number_is_a_limit(normalised: str) -> bool:
+    words = WORD_OR_NUMBER.findall(normalised)
+    for position, word in enumerate(words):
+        if not word[0].isdigit():
+            continue
+        if not follows_requirement(words, position):
+            return False
+    return True
+
+
+# R11 (second PR 8 review, 2026-12-22): a sentence may not state a value for a ratio the
+# engine calculates, even when a document says it ("the debt service cover is 4.75
+# times" planted in a letter): ratio values come from the engine (hard rule 2).
+# A number right after a requirement phrase quotes the document's limit and is allowed;
+# any other number refuses the sentence (third PR 8 review, 2026-12-22).
+def ratio_value_problems(index: int, text: str) -> list[str]:
+    if not find_numbers(text):
+        return []
+    normalised = normalise(text)
+    aliases = ratio_aliases_in(normalised)
+    if not aliases:
+        return []
+    if every_number_is_a_limit(normalised):
+        return []
+    return [
+        f"sentence {index} states a value for {aliases[0]}; ratio values come from the engine"
+    ]
+
+
+# R12: is at least half of the sentence's content words in its cited sources?
+def support_problems(index: int, text: str, source_texts: list[str]) -> list[str]:
+    sentence_words = content_words(text)
+    source_words = content_words("\n".join(source_texts))
+    found = 0
+    for word in sentence_words:
+        if has_same_word(word, source_words):
+            found = found + 1
+    total = len(sentence_words)
+    if total > 0 and found / total >= MIN_SUPPORT_SHARE:
+        return []
+    return [f"sentence {index} is not supported by its sources ({found} of {total} words found)"]
+
+
+# R13: no decision word (any, with or without a credit word; third PR 8 review,
+# 2026-12-22) and no repeated instruction.
+def guard_problems(index: int, text: str) -> list[str]:
+    problems = []
+    for word in answer_decision_words(text):
+        problems.append(f"sentence {index} states a credit decision ({word})")
+    if has_instruction(text):
+        problems.append(f"sentence {index} repeats an instruction from a document")
+    return problems
+
+
+# Every problem of the answer; an empty list means it may be shown.
+# sources are the dictionaries the model was given ("number", "text", ...), in order.
+def check_answer(output: AnswerOutput, sources: list[dict]) -> list[str]:
+    problems = answer_problems(output)
+    for index, sentence in enumerate(output.sentences, start=1):
+        problems = problems + limit_problems(index, sentence, len(sources))
+        source_texts = cited_texts(distinct_sources(sentence), sources)
+        problems = problems + number_problems(index, sentence.text, source_texts)
+        problems = problems + ratio_value_problems(index, sentence.text)
+        problems = problems + support_problems(index, sentence.text, source_texts)
+        problems = problems + guard_problems(index, sentence.text)
+    return problems

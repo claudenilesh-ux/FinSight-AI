@@ -28,6 +28,8 @@ Nilesh is not asked to approve specs or merges (his rule, 2026-12-21): a spec is
 
 ## 3. Check
 
+From spec 07 on, follow "The faster process" in `docs/workflow.md`: one spec check (a second only for a serious finding), one verifier round, one judge for AI or size L features, one GitHub review; small findings go to Known gaps instead of new rounds. All tests, evals and green checks are still required before every merge. Risky parts (case isolation, untrusted document text, numbers, migrations) keep the full round budgets below.
+
 Small features (size S or M, no AI code, no new table) take the quick path in `docs/workflow.md`: one verifier that also runs the evals, no separate judge, then one GitHub review.
 
 1. Start a fresh `verifier` on the finished work. Log its result (see Rounds). Send each problem back to the worker who owns the file, then verify again.

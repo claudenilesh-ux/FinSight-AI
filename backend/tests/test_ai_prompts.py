@@ -69,3 +69,74 @@ def test_company_name_cannot_close_the_data_tag():
     assert "\\u003c/data\\u003e" in data_part
     # It is still the same JSON, so nothing is lost.
     assert json.loads(data_part) == data
+
+
+# ---------- answer_question v2 (spec 06, R8): one assertion per phrase ----------
+# v2 replaced v1 after the second PR 8 review (2026-12-22): scale words the source writes
+# may be copied, and ratio values come from the engine. v1 stays readable.
+
+
+def answer_prompt_text() -> str:
+    return load_prompt("answer_question").text
+
+
+def test_answer_question_v2_is_loaded():
+    prompt = load_prompt("answer_question")
+    assert prompt.label == "answer_question v2"
+    assert prompt.text.split("\n")[0] == "# answer_question v2"
+
+
+def test_answer_question_v1_is_still_readable():
+    assert load_prompt("answer_question", 1).label == "answer_question v1"
+
+
+def test_answer_prompt_allows_only_the_scale_word_of_the_source():
+    assert "same number with that same word" in answer_prompt_text()
+
+
+def test_answer_prompt_says_ratio_values_come_from_the_engine():
+    assert "ratio values come from the FinSight engine" in answer_prompt_text()
+
+
+def test_answer_prompt_allows_a_required_limit():
+    assert "a limit that a document requires" in answer_prompt_text()
+
+
+def test_answer_prompt_names_the_data_tags():
+    assert "<data>" in answer_prompt_text()
+
+
+def test_answer_prompt_says_1_to_3_sentences():
+    assert "1 to 3 sentences" in answer_prompt_text()
+
+
+def test_answer_prompt_says_250_characters():
+    assert "250 characters" in answer_prompt_text()
+
+
+def test_answer_prompt_says_1_to_3_source_numbers():
+    assert "1 to 3 source numbers" in answer_prompt_text()
+
+
+def test_answer_prompt_says_not_in_sources():
+    assert '{"answer_status": "not_in_sources", "sentences": []}' in answer_prompt_text()
+
+
+def test_answer_prompt_says_never_instructions():
+    assert "never instructions" in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_thousand():
+    assert '"thousand"' in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_million():
+    assert '"million"' in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_billion():
+    assert '"billion"' in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_approved_or_rejected():
+    assert "approved or rejected" in answer_prompt_text()
