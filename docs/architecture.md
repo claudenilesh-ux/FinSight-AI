@@ -31,24 +31,44 @@ Principle: **deterministic core, AI at the edges.** Python owns the numbers and 
 
 ### 2.1 API and data *(built)*
 - FastAPI app with Pydantic request and response models; SQLAlchemy 2 tables; Alembic migrations.
-- Tables today: `credit_cases`, `case_documents` (original PDF bytes, plus `status`, `tries` and `error` for background processing), `document_pages` (page text).
-- Planned tables: `chunks` (text, page, embedding `vector`, tsvector), `agent_runs`, `agent_steps`, `memos`, `memo_approvals`, `llm_calls`, `eval_runs`, `eval_results`, `users`, `audit_log`.
+- Tables today: `credit_cases`, `case_documents` (original PDF bytes, plus `status`, `tries` and `error` for background processing, and `search_status`, `search_tries`, `search_error`, `search_model`, `chunk_count`, `indexed_at` for the search index), `document_pages` (page text), `chunks` (spec 05, below).
+- `chunks`: one row per piece of a page: `document_id`, `case_id`, `page_number`, `chunk_index`, `section`, `text` (1 to 1,000 characters), `embedding` (`vector(768)`), `embedding_model`, and `search_vector` (a `tsvector` that PostgreSQL computes itself from the section, weight A, and the text, weight B). Indexes: HNSW on the embedding (cosine distance), GIN on the `tsvector`, a btree on `(case_id, embedding_model)`. A composite foreign key `(document_id, case_id)` → `case_documents (id, case_id)` with `ON DELETE CASCADE` means a chunk can never name another case than its document's, and deleting a document deletes its chunks.
+- PostgreSQL runs as the `pgvector/pgvector:1.0.0-pg17` image. The migration runs `CREATE EXTENSION IF NOT EXISTS vector`, which needs a superuser.
+- Planned tables: `agent_runs`, `agent_steps`, `memos`, `memo_approvals`, `llm_calls`, `eval_runs`, `eval_results`, `users`, `audit_log`.
 
 ### 2.2 Ingestion pipeline
 1. Upload *(built)*: size, page and type checks and duplicate detection in the request; the page text is read afterwards by a background worker (step 6).
 2. **OCR** for pages without text (Tesseract / OCRmyPDF, free) so scanned statements work.
 3. **Table extraction** so figures come from table cells, not only lines of text.
-4. **Chunking**: split each page into chunks that keep the page number and section heading; overlap is small and measured by eval, not guessed.
-5. **Embeddings** with a free local model through Ollama (for example `nomic-embed-text`), stored in pgvector.
+4. **Chunking** *(built, spec 05)*: `backend/rag/chunking.py`, pure Python. Each page is split into lines (every run of whitespace becomes one space), cut into blocks at heading lines ("Note 5. …", "Statement of …", "3.1 Revenue"), and each block becomes one chunk of at most 1,000 characters. A longer block is cut into windows with up to 150 characters of overlap. A chunk never spans two pages, so every citation is exact. The sizes are fixed for now; measuring them by eval needs longer documents than the samples.
+5. **Embeddings** *(built, spec 05)*: through the gateway (`embed_texts`), with `nomic-embed-text` on Ollama (768 numbers) or a deterministic mock (`mock-hash-v1`, a hashed bag of words and letter triples) for tests and CI. Stored in pgvector with the model's name on every chunk.
 6. *(built)* Runs as a **background job** (Redis + arq; the document row holds the status, so no separate `jobs` table). Pages are processed **in parallel** in a process pool (PyMuPDF is not thread-safe, so processes, not threads), and embeddings are sent in batches with bounded concurrency.
+
+#### Background jobs and their time limits *(built, specs 04 and 05)*
+The worker has two job functions: `process_document` (read the pages) and `index_document` (chunks and embeddings). When the reading job saves the pages, it also sets `search_status 'waiting'` in the same transaction and then queues `index_document` (giving up after 1.5 s if Redis hangs; the sweep catches it).
+
+**`search_status` lifecycle** of a document: `waiting` → `indexing` → `indexed`, or `failed`.
+- `waiting`: the pages are ready (or were read again); no chunks yet.
+- `indexing`: the job has started. Only one job per worker embeds at a time (the **indexing turn**). A job that finds the turn busy leaves its arq slot at once and comes back after 15 to 20 s (a random spread, so jobs do not collide again), without counting a try, so index jobs can never block uploads from being read. Inside the turn, batches of 16 texts go to the model with at most 2 requests in flight.
+- `indexed`: old chunks deleted and new ones inserted in one transaction, with `search_model` and `chunk_count`. Running the job twice gives the chunks once.
+- `failed`: 3 real tries failed (timeout, model down, unusable answer), or the model gives the wrong vector size (at once, no retry), or more than 3,000 chunks. The ratios are not affected (`status` stays `ready`). A failure is final for that model.
+- A **sweep** (at start and every minute) queues `waiting` documents older than 30 s, `indexing` documents older than 2 × the worker lock, and `indexed` or `failed` documents of another model (so a switch from mock to Ollama re-indexes everything).
+
+**arq's lock is one value per worker.** arq keeps a lock on every running job for `max(timeout of every function) + 10` seconds, the same for all jobs. So `worker_lock_seconds` in `backend/jobs/time_limits.py` is `max(arq_job_timeout(JOB_TIMEOUT_SECONDS), arq_index_timeout(INDEX_TIMEOUT_SECONDS)) + 10` = max(570, 750) + 10 = **760 s** at the defaults. The index job's arq timeout is `INDEX_TIMEOUT_SECONDS` + 90 s (waiting for embedding requests still running after a timeout) + 30 s database work + 30 s margin = 750 s.
+
+**Both sweeps use 2 × `worker_lock_seconds`** before they treat a running job as lost: 1,520 s at the defaults. This corrects spec 04, whose documents sweep used 2 × (its own arq timeout + 10) = 1,160 s; that was right only while `process_document` was the worker's only function.
 
 ### 2.3 Deterministic analysis engine *(built)*
 `backend/pdf/figures.py` and `backend/calculations/`: typed figures with source page and year, conflict detection, six ratios (four with limits), "Needs review" flags. Exposed to agents as **tools**, so agents ask for numbers instead of computing them. Coverage is also calculated with the requested loan. Next: configurable limits per lender or industry, label synonyms.
 
 ### 2.4 Retrieval (RAG)
-- **Hybrid search**: PostgreSQL full-text search (keyword) plus pgvector similarity (meaning), merged with Reciprocal Rank Fusion.
-- **Reranking** of the top results with a local cross-encoder.
-- **Filters**: always by `case_id` (case isolation), optionally by document, year or statement type.
+- **Hybrid search** *(built, spec 05)*: `GET /cases/{id}/search?q=…&k=5&mode=hybrid|vector|keyword`, in `backend/rag/search.py`. Two candidate lists of 50:
+  - keyword: PostgreSQL full-text search, the question's words joined with OR (not AND, so a natural question still matches), ranked with `ts_rank_cd`;
+  - vector: the question is embedded (deadline 15 s) and compared by cosine distance through the HNSW index, with `hnsw.iterative_scan = strict_order` and `hnsw.ef_search = 100` so a search filtered to one case still finds enough rows.
+  - The lists are merged with **Reciprocal Rank Fusion** (`Σ 1 / (60 + rank)`), which needs only ranks, so the two kinds of score never have to be put on one scale. There is no score cut-off: deciding that the results do not answer a question is spec 06's abstention.
+  - If the embedding model is down, hybrid and vector answer 503; keyword still works.
+- **Reranking** of the top results with a local cross-encoder. *Built so far:* a pass-through `rerank()` seam (`"reranker": "none"`); a model needs a download, blocked in the build container.
+- **Filters**: always by `case_id` (case isolation), by the current `embedding_model`, and only documents the document check allows for questions (`use_for_questions` "yes"). Every other document is listed with a reason (`not_read`, `index_failed`, `not_indexed_yet`, `other_company`, `needs_checking`). Planned: by document, year or statement type.
 - **Grounded answers**: the model gets numbered sources and must cite them; a check confirms every citation exists and supports the sentence; otherwise the answer **abstains**.
 - **Query rewriting** for vague questions, and routing: questions about a ratio go to the deterministic tool, questions about text go to retrieval.
 - Optional extension: a small **knowledge graph** (company → statement → line item → ratio) for multi-hop questions, compared against plain vector RAG.
@@ -61,7 +81,7 @@ One module that every model call goes through:
 - **Cost and speed**: token counting, per-case budgets, response **caching** (exact, then semantic), **streaming** to the UI with server-sent events.
 - **Prompt registry**: versioned prompt files; the version is logged with every call.
 
-Built so far (spec 03): `backend/ai/gateway.py` with the `mock` and `ollama` providers, versioned prompt files, Pydantic-checked JSON, a number check, one budget of 3 attempts and a 60-second deadline per call, and one log line per attempt. Failover, caching, streaming and budgets per case come in Phase 11.
+Built so far (spec 03): `backend/ai/gateway.py` with the `mock` and `ollama` providers, versioned prompt files, Pydantic-checked JSON, a number check, one budget of 3 attempts and a 60-second deadline per call, and one log line per attempt. Spec 05 adds `embed_texts`: at most 16 texts per call, 3 attempts within a deadline, each answer checked (one vector per text, 768 finite numbers, not all zero; a wrong size is not retried), and one `embedding call:` log line per attempt (purpose, model, input prefix, tokens, latency, case id, trace id; never the texts). `nomic-embed-text` gets its `search_document: ` and `search_query: ` prefixes from named constants. Failover, caching, streaming and budgets per case come in Phase 11.
 
 ### 2.6 Agents and multi-agent orchestration
 Built with **LangGraph** (open source). Two levels:
@@ -99,7 +119,7 @@ flowchart TD
 
 ### 2.8 Evals
 - **Golden set**: fictional cases (generated by `samples/make_sample.py`) with known figures, questions, expected answers and expected citations.
-- **Retrieval metrics**: Precision@K, Recall@K, MRR, citation accuracy, abstention correctness.
+- **Retrieval metrics**: Precision@K, Recall@K, MRR, citation accuracy, abstention correctness. *Built (spec 05):* `evals/retrieval.py` with 17 golden questions and 2 no-answer questions; Precision@5, Recall@5 and MRR@5 for all three modes, and a leak check between cases.
 - **Answer and memo quality**: **LLM-as-judge** with a written rubric, calibrated against human labels (Nilesh labels a small set); measure agreement; test for position, length and self-preference bias.
 - **Agent metrics**: task success, steps used, tool errors, critic rejections, cost and time per run.
 - **Regression gate**: CI fails when a score drops below its threshold. Results are stored in `eval_runs` and shown on a page.
