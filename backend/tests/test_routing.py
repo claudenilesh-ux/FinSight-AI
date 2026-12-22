@@ -5,8 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from ai.words import DECISION_WORDS
 from rag.routing import NEW_LOAN_WORDS, RATIO_ALIASES, normalise, route_question
+
+# pytest puts the tests folder on the import path, so the same list of decision forms
+# is shared with test_words.py.
+from test_words import DECISION_EXAMPLES
 
 GOLDEN = json.loads((Path(__file__).parents[2] / "evals" / "golden_questions.json").read_text())
 
@@ -79,24 +82,45 @@ def test_the_ratio_id_itself_is_found():
     assert route_question("current_ratio").ratios == ["current_ratio"]
 
 
-# ---------- Decision words (R4): one test per word ----------
+# ---------- Decision words (R4): one test per form ----------
 
 
-@pytest.mark.parametrize("word", DECISION_WORDS)
-def test_each_decision_word_routes_to_decision(word):
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_form_routes_to_decision(word):
     route = route_question(f"Is this loan {word}?")
     assert route.kind == "decision"
     assert route.ratios == []
 
 
-@pytest.mark.parametrize("word", DECISION_WORDS)
-def test_each_decision_word_in_upper_case(word):
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_form_in_upper_case(word):
     assert route_question(f"IS THIS LOAN {word.upper()}?").kind == "decision"
 
 
-@pytest.mark.parametrize("word", DECISION_WORDS)
-def test_each_decision_word_next_to_a_hyphen(word):
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_form_next_to_a_hyphen(word):
     assert route_question(f"Was the loan-{word} note signed?").kind == "decision"
+
+
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_form_next_to_an_underscore(word):
+    assert route_question(f"Is the status loan_{word}?").kind == "decision"
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Is the denial final?", "Why did the bank refuse?", "Were sanctions granted?"],
+)
+def test_review_examples_route_to_decision(question):
+    assert route_question(question).kind == "decision"
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Is the growth undeniable?", "Who is the grantor of the guarantee?"],
+)
+def test_words_that_only_contain_a_decision_stem_search_the_documents(question):
+    assert route_question(question).kind == "documents"
 
 
 def test_a_decision_comes_before_a_ratio():

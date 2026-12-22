@@ -13,6 +13,7 @@ AskStatus = Literal["answered", "abstained", "unavailable"]
 AskReason = Literal[
     "no_searchable_documents",
     "not_in_documents",
+    "not_in_searched_documents",
     "not_supported",
     "credit_decision",
     "no_ratio_value",

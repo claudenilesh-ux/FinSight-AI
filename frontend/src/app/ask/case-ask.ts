@@ -244,6 +244,20 @@ export class CaseAsk {
     return label;
   }
 
+  // A note under an answer when some documents of the case were not searched, so the
+  // answer may be incomplete (changed after the PR 8 review, 2026-12-22).
+  // Null when every document was searched, or when no search ran (ratio answers).
+  protected notSearchedNote(answer: AskAnswer): string | null {
+    const count = answer.documents_not_searchable;
+    if (count === null || count === 0) {
+      return null;
+    }
+    if (count === 1) {
+      return '1 document of this case was not searched; the documents panel shows why.';
+    }
+    return `${count} documents of this case were not searched; the documents panel shows why.`;
+  }
+
   // The line under an answer: who wrote it and how it was checked.
   protected footnote(answer: AskAnswer): string {
     if (answer.route === 'ratio') {

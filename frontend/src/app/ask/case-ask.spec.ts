@@ -221,6 +221,66 @@ it('says when the search used keywords only', () => {
   );
 });
 
+// Changed after the PR 8 review (2026-12-22): an answer from part of the documents says so.
+it('notes the documents that were not searched under an answer', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  push(fixture, api, { event: 'answer', data: { ...ANSWERED, documents_not_searchable: 1 } });
+  expect(panel.querySelector('.answer .not-searched')!.textContent).toBe(
+    '1 document of this case was not searched; the documents panel shows why.',
+  );
+});
+
+it('notes two documents that were not searched in the plural', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  push(fixture, api, { event: 'answer', data: { ...ANSWERED, documents_not_searchable: 2 } });
+  expect(panel.querySelector('.answer .not-searched')!.textContent).toBe(
+    '2 documents of this case were not searched; the documents panel shows why.',
+  );
+});
+
+it('has no not-searched note when every document was searched', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  push(fixture, api, { event: 'answer', data: ANSWERED });
+  expect(panel.querySelector('.answer')).not.toBeNull();
+  expect(panel.querySelector('.not-searched')).toBeNull();
+});
+
+it('has no not-searched note on a ratio answer, which searches nothing', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'What is the DSCR?');
+  push(fixture, api, {
+    event: 'answer',
+    data: { ...RATIO_ANSWER, documents_searched: null, documents_not_searchable: null },
+  });
+  expect(panel.querySelector('.answer')).not.toBeNull();
+  expect(panel.querySelector('.not-searched')).toBeNull();
+});
+
+it('shows the not_in_searched_documents message as it comes', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Who is the external auditor?');
+  const message =
+    'The searched documents do not answer this question. 1 document of this case was not ' +
+    'searched; the documents panel shows why.';
+  push(fixture, api, {
+    event: 'answer',
+    data: {
+      ...ANSWERED,
+      status: 'abstained',
+      reason: 'not_in_searched_documents',
+      message,
+      sentences: [],
+      citations: [],
+      documents_not_searchable: 1,
+    },
+  });
+  expect(panel.querySelector('.message')!.textContent).toBe(message);
+  expect(panel.querySelector('.not-searched')).toBeNull();
+});
+
 it('shows ratio and figure-page citations as plain text, with no button', () => {
   const { fixture, api, panel } = setUp();
   askQuestion(fixture, panel, 'What is the DSCR?');

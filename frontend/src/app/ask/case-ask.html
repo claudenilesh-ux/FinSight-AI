@@ -71,6 +71,9 @@
           }
         </ol>
         <p class="footnote">{{ footnote(answer) }}</p>
+        @if (notSearchedNote(answer); as note) {
+          <p class="not-searched">{{ note }}</p>
+        }
       </div>
     } @else {
       <p class="message">{{ answer.message }}</p>

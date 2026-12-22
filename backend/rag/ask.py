@@ -39,7 +39,8 @@ logger = logging.getLogger("ai.ask")
 # plus one generate() call (60 s) plus database time.
 ASK_MOST_SECONDS = 80
 
-# The fixed message of each reason (R18). Only "answered" has no message.
+# The fixed message of each reason (R18). Only "answered" has no message, and
+# "not_in_searched_documents" builds its message with a count (not_searched_message).
 NO_SEARCHABLE_DOCUMENTS = (
     "No document of this case can be searched yet. Upload statements and wait until they "
     "are indexed."
@@ -74,6 +75,29 @@ MESSAGES = {
     "model_output_unusable": MODEL_OUTPUT_UNUSABLE,
     "case_not_found": CASE_NOT_FOUND,
 }
+
+
+# The message of "not_in_searched_documents" (changed after the PR 8 review, 2026-12-22):
+# the searched documents do not answer, but some documents of the case were not searched
+# (still being read or indexed, failed, or need checking), so the answer may be there.
+def not_searched_message(count: int) -> str:
+    first = "The searched documents do not answer this question."
+    if count == 1:
+        return f"{first} 1 document of this case was not searched; the documents panel shows why."
+    return (
+        f"{first} {count} documents of this case were not searched; the documents panel "
+        "shows why."
+    )
+
+
+# The reason when the searched documents do not answer: "not_in_documents" only when
+# every document of the case was searched.
+def not_answered_reason(documents_not_searchable: int) -> str:
+    if documents_not_searchable > 0:
+        return "not_in_searched_documents"
+    return "not_in_documents"
+
+
 # The text of the "error" event after an unexpected failure.
 GENERAL_ERROR = "Something went wrong while answering. Please try again."
 
@@ -94,7 +118,9 @@ class Outcome:
 def make_answer(question: str, route: str, trace_id: str, answer_status: str, **fields) -> Answer:
     reason = fields.get("reason")
     message = None
-    if reason is not None:
+    if reason == "not_in_searched_documents":
+        message = not_searched_message(fields["documents_not_searchable"])
+    elif reason is not None:
         message = MESSAGES[reason]
     return Answer(
         question=question,
@@ -186,7 +212,7 @@ def answer_without_model(
     if found.documents_searched == 0:
         reason = "no_searchable_documents"
     elif len(found.results) == 0:
-        reason = "not_in_documents"
+        reason = not_answered_reason(found.documents_not_searchable)
     if reason is None:
         return None
     return make_answer(
@@ -250,10 +276,10 @@ def model_outcome(
         "attempts": result.attempts,
     }
     if result.output.answer_status == "not_in_sources":
+        reason = not_answered_reason(found.documents_not_searchable)
         answer = make_answer(
-            question, "documents", trace_id, "abstained", reason="not_in_documents",
-            **model_fields,
-        )  # fmt: skip
+            question, "documents", trace_id, "abstained", reason=reason, **model_fields
+        )
     else:
         sentences, citations = answer_parts(result.output, found.results)
         answer = make_answer(

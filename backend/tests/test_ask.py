@@ -29,7 +29,7 @@ from ai.providers import (
 )
 from main import app
 from rag.answers import ASK_SOURCES, ASK_TOKEN_BUDGET, build_data
-from rag.ask import ASK_MOST_SECONDS, MESSAGES
+from rag.ask import ASK_MOST_SECONDS, MESSAGES, not_searched_message
 from test_documents import client, make_pdf, new_case, upload
 
 SAMPLES = Path(__file__).parents[2] / "samples"
@@ -498,6 +498,76 @@ def test_every_reason_has_its_fixed_message():
         "no_ratio_value", "model_unavailable", "model_output_unusable", "case_not_found",
     }  # fmt: skip
     assert MESSAGES["not_in_documents"] == "The documents of this case do not answer this question."
+
+
+# ---------- Some documents were not searched (changed after the PR 8 review, 2026-12-22) ----------
+
+NOT_SEARCHED_ONE = (
+    "The searched documents do not answer this question. 1 document of this case was not "
+    "searched; the documents panel shows why."
+)
+NOT_SEARCHED_TWO = (
+    "The searched documents do not answer this question. 2 documents of this case were not "
+    "searched; the documents panel shows why."
+)
+
+
+# Uploads a small PDF that is never read, so the search counts it as not searchable.
+def add_unread_document(case_id, name: str) -> None:
+    pdf = make_pdf(f"Dubai Star Trading LLC\nNotes to the financial statements\n{name}")
+    response = upload(case_id, pdf, f"{name}.pdf")
+    assert response.status_code == 202, response.text
+
+
+def test_not_searched_message():
+    assert not_searched_message(1) == NOT_SEARCHED_ONE
+    assert not_searched_message(2) == NOT_SEARCHED_TWO
+
+
+def test_not_in_sources_with_an_unsearched_document_names_it(indexed_case, use_provider):
+    add_unread_document(indexed_case["case_id"], "waiting")
+    use_provider(RecordingProvider("always_abstain"))
+    answer = ask(indexed_case["case_id"], BANK_QUESTION)
+    # Setup check: the search really left one document out.
+    assert answer["documents_searched"] == 2
+    assert answer["documents_not_searchable"] == 1
+    assert answer["status"] == "abstained"
+    assert answer["reason"] == "not_in_searched_documents"
+    assert answer["message"] == NOT_SEARCHED_ONE
+    assert answer["sentences"] == [] and answer["citations"] == []
+
+
+def test_no_result_with_two_unsearched_documents_names_them(
+    indexed_case, use_provider, use_embedder, clock
+):
+    add_unread_document(indexed_case["case_id"], "waiting")
+    add_unread_document(indexed_case["case_id"], "also-waiting")
+    provider = use_provider(RecordingProvider())
+    use_embedder(CountingEmbedder(error=ProviderUnavailable("down")))
+    answer = ask(indexed_case["case_id"], "what is the")
+    assert answer["documents_not_searchable"] == 2
+    assert answer["sources_given"] == 0
+    assert answer["status"] == "abstained"
+    assert answer["reason"] == "not_in_searched_documents"
+    assert answer["message"] == NOT_SEARCHED_TWO
+    assert provider.calls == 0
+
+
+def test_an_answer_with_an_unsearched_document_still_counts_it(indexed_case):
+    add_unread_document(indexed_case["case_id"], "waiting")
+    answer = ask(indexed_case["case_id"], BANK_QUESTION)
+    assert answer["status"] == "answered"
+    assert answer["reason"] is None and answer["message"] is None
+    assert answer["documents_not_searchable"] == 1
+
+
+def test_only_unsearched_documents_is_still_no_searchable_documents(use_provider):
+    case_id = new_case()
+    add_unread_document(case_id, "waiting")
+    use_provider(RecordingProvider())
+    answer = ask(case_id, BANK_QUESTION)
+    assert answer["documents_searched"] == 0
+    assert answer["reason"] == "no_searchable_documents"
 
 
 # ---------- The checks name their problems in the log (R17, R22) ----------

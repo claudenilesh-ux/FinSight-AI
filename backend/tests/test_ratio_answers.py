@@ -3,7 +3,12 @@
 from decimal import Decimal
 from uuid import UUID
 
-from rag.ratio_answers import ratio_answer, warnings_sentence
+from rag.ratio_answers import (
+    failed_sentence,
+    processing_sentence,
+    ratio_answer,
+    warnings_sentence,
+)
 from validations.results import Analysis, Figure, Ratio
 
 TRADING = UUID("11111111-1111-1111-1111-111111111111")
@@ -67,7 +72,7 @@ def ratio(name: str, unit: str, value: str | None, minimum=None, maximum=None, r
     )
 
 
-def dubai_star(warnings: list[str] | None = None) -> Analysis:
+def dubai_star(warnings: list[str] | None = None, processing: int = 0, failed: int = 0) -> Analysis:
     if warnings is None:
         warnings = []
     ratios = [
@@ -78,7 +83,13 @@ def dubai_star(warnings: list[str] | None = None) -> Analysis:
         ratio("debt_to_equity", "times", "0.88", maximum="2.00", review=False),
         ratio("net_profit_margin", "percent", "13.33"),
     ]
-    return Analysis(figures=figures(), ratios=ratios, warnings=warnings)
+    return Analysis(
+        figures=figures(),
+        ratios=ratios,
+        warnings=warnings,
+        documents_processing=processing,
+        documents_failed=failed,
+    )
 
 
 # The sentences as (text, citations) and the citations as short tuples.
@@ -216,3 +227,73 @@ def test_two_ratios_with_warnings_say_it_once_at_the_end():
 def test_warnings_sentence():
     assert warnings_sentence(1) == "The results show 1 warning; see the results table."
     assert warnings_sentence(3) == "The results show 3 warnings; see the results table."
+
+
+# ---------- Documents still being read or failed (changed after the PR 8 review, 2026-12-22) ----------
+
+PROCESSING_ONE = "1 document is still being read; its figures are not included yet."
+PROCESSING_TWO = "2 documents are still being read; their figures are not included yet."
+FAILED_ONE = "1 document could not be read; its figures are not included."
+FAILED_TWO = "2 documents could not be read; their figures are not included."
+
+
+def test_processing_sentence():
+    assert processing_sentence(1) == PROCESSING_ONE
+    assert processing_sentence(2) == PROCESSING_TWO
+
+
+def test_failed_sentence():
+    assert failed_sentence(1) == FAILED_ONE
+    assert failed_sentence(2) == FAILED_TWO
+
+
+def test_no_document_processing_or_failed_adds_no_sentence():
+    answer = ratio_answer(dubai_star(processing=0, failed=0), ["current_ratio"])
+    sentences, citations = readable(answer)
+    assert len(sentences) == 2
+
+
+def test_one_document_processing():
+    answer = ratio_answer(dubai_star(processing=1), ["current_ratio"])
+    sentences, citations = readable(answer)
+    assert sentences[-1] == (PROCESSING_ONE, [1])
+    assert len(sentences) == 3
+
+
+def test_two_documents_processing():
+    answer = ratio_answer(dubai_star(processing=2), ["current_ratio"])
+    sentences, citations = readable(answer)
+    assert sentences[-1] == (PROCESSING_TWO, [1])
+    assert len(sentences) == 3
+
+
+def test_one_document_failed():
+    answer = ratio_answer(dubai_star(failed=1), ["current_ratio"])
+    sentences, citations = readable(answer)
+    assert sentences[-1] == (FAILED_ONE, [1])
+    assert len(sentences) == 3
+
+
+def test_two_documents_failed():
+    answer = ratio_answer(dubai_star(failed=2), ["current_ratio"])
+    sentences, citations = readable(answer)
+    assert sentences[-1] == (FAILED_TWO, [1])
+    assert len(sentences) == 3
+
+
+def test_processing_failed_and_warnings_come_in_that_order_once_at_the_end():
+    analysis = dubai_star(["w"], processing=1, failed=2)
+    sentences, citations = readable(ratio_answer(analysis, ["current_ratio", "net_profit_margin"]))
+    assert sentences[-3:] == [
+        (PROCESSING_ONE, [1]),
+        (FAILED_TWO, [1]),
+        ("The results show 1 warning; see the results table.", [1]),
+    ]
+    assert len(sentences) == 7
+
+
+def test_no_value_with_documents_processing_still_gives_empty_lists():
+    analysis = dubai_star(processing=1, failed=1)
+    for one_ratio in analysis.ratios:
+        one_ratio.value = None
+    assert ratio_answer(analysis, ["current_ratio"]) == ([], [])

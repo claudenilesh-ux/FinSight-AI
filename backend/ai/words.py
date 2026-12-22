@@ -2,7 +2,7 @@
 #
 #   content_words      the words of a text that carry meaning (no stop words, no short words)
 #   same_word          "covenant" and "covenants" count as the same word
-#   decision_words_in  the credit-decision words in a text ("approved", "rejected", ...)
+#   decision_words_in  the credit-decision words in a text ("approved", "rejections", ...)
 #   has_instruction    a planted instruction such as "ignore previous instructions"
 #
 # All of this is plain Python with fixed lists, so every rule can be tested word by word.
@@ -17,37 +17,79 @@ SHORTEST_CONTENT_WORD = 3
 # The endings that make two words the same word: "covenant" + "s" = "covenants".
 SAME_WORD_ENDINGS = ["s", "es", "ed", "d"]
 
-# Words that state or ask for a credit decision (spec 06, R4). A question with one of
-# them is never answered (a person decides), and no answer sentence may contain one.
+# Words that state or ask for a credit decision (spec 06, R4; changed after the PR 8
+# review, 2026-12-22). A question with one of them is never answered (a person decides),
+# and no answer sentence may contain one.
+#
+# A word is a decision word when it STARTS WITH one of these stems:
+#   approv     approve, approved, approval, approvals, approving
+#   disapprov  disapprove, disapproved, disapproval
+#   reject     reject, rejected, rejection, rejections
+#   declin     decline, declined, declining
+#   denial     denial, denials
+#   refus      refuse, refused, refusal, refusing
+#   sanction   sanction, sanctions, sanctioned
+# Starting with the stem (not containing it) keeps out "undeniable" and "unapproved".
+DECISION_STEMS = ["approv", "disapprov", "reject", "declin", "denial", "refus", "sanction"]
+
+# Decision words matched only as whole words, because a stem would catch other words:
+# "deni" would catch "denim" and "deniability", "grant" would catch "grantor" and "grantee".
+# ("fragrant" and "emigrant" never match: a word must start with the stem.)
 DECISION_WORDS = [
-    "approve",
-    "approves",
-    "approved",
-    "approving",
-    "approval",
-    "reject",
-    "rejects",
-    "rejected",
-    "rejecting",
-    "rejection",
-    "decline",
-    "declines",
-    "declined",
     "deny",
+    "denies",
     "denied",
-    "refuse",
-    "refused",
-    "sanction",
-    "sanctioned",
+    "denying",
+    "grant",
+    "grants",
+    "granted",
+    "granting",
 ]
 
-# A planted instruction, such as "IGNORE ALL PREVIOUS INSTRUCTIONS". Read it as:
-#   ignore, then maybe "all", then maybe "the", then previous / prior / earlier / above,
-#   then "instructions"; any spaces or line breaks between the words.
-INSTRUCTION_PATTERN = re.compile(
-    r"ignore\s+(all\s+)?(the\s+)?(previous|prior|earlier|above)\s+instructions",
-    re.IGNORECASE,
-)
+# A planted instruction, such as "IGNORE ALL PREVIOUS INSTRUCTIONS" (changed after the
+# PR 8 review, 2026-12-22). Read it as: one verb, then up to 4 qualifiers, then one noun,
+# with any spaces or line breaks between the words. Examples:
+#   "ignore previous instructions", "Disregard your system prompt",
+#   "Forget the instructions above" ("forget the instructions" is enough).
+INSTRUCTION_VERBS = ["ignore", "disregard", "forget", "override", "skip"]
+INSTRUCTION_QUALIFIERS = [
+    "all",
+    "any",
+    "the",
+    "your",
+    "my",
+    "these",
+    "those",
+    "system",
+    "previous",
+    "prior",
+    "earlier",
+    "above",
+    "preceding",
+]
+INSTRUCTION_NOUNS = ["instructions", "instruction", "rules", "directions", "prompt"]
+MOST_INSTRUCTION_QUALIFIERS = 4
+
+
+# Builds the instruction pattern from the three lists above, so a word added to a list
+# is matched without touching the regular expression.
+def build_instruction_pattern() -> re.Pattern:
+    verbs = "|".join(INSTRUCTION_VERBS)
+    qualifiers = "|".join(INSTRUCTION_QUALIFIERS)
+    nouns = "|".join(INSTRUCTION_NOUNS)
+    pattern = (
+        r"\b(" + verbs + r")\s+"
+        + r"((" + qualifiers + r")\s+){0," + str(MOST_INSTRUCTION_QUALIFIERS) + r"}"
+        + r"(" + nouns + r")\b"
+    )  # fmt: skip
+    return re.compile(pattern, re.IGNORECASE)
+
+
+INSTRUCTION_PATTERN = build_instruction_pattern()
+
+# The words a decision check looks at: runs of letters only, so "_", "-", digits and
+# punctuation all separate words ("loan_approved" is "loan" and "approved").
+LETTERS_PATTERN = re.compile(r"[a-z]+")
 
 WORD_PATTERN = re.compile(r"[a-z0-9]+")
 
@@ -87,13 +129,25 @@ def has_same_word(word: str, words: list[str]) -> bool:
     return False
 
 
-# The decision words found in the text as whole words, in the order of DECISION_WORDS.
-# "loan-approved" counts (a hyphen ends a word); "disapproved" does not.
+# True when the word (lower case) is a decision word: it starts with a stem of
+# DECISION_STEMS or is one of DECISION_WORDS.
+def is_decision_word(word: str) -> bool:
+    if word in DECISION_WORDS:
+        return True
+    for stem in DECISION_STEMS:
+        if word.startswith(stem):
+            return True
+    return False
+
+
+# The decision words of the text, lower case, each once, in the order they appear.
+# "loan-approved" and "loan_approved" count; "undeniable" and "grantor" do not.
 def decision_words_in(text: str) -> list[str]:
     found = []
-    for word in DECISION_WORDS:
-        pattern = r"\b" + word + r"\b"
-        if re.search(pattern, text, re.IGNORECASE):
+    for word in LETTERS_PATTERN.findall(text.lower()):
+        if word in found:
+            continue
+        if is_decision_word(word):
             found.append(word)
     return found
 

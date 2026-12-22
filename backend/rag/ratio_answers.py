@@ -6,7 +6,11 @@
 #   A  "Current ratio is 2.33 times."                cites the ratio and its figures' pages
 #   B  "The sample limit is at least 1.20 times, and the result is: within the limit."
 #      or "There is no sample limit for this ratio."  cites the ratio
-# When the analysis has warnings, one last sentence says how many.
+# Then, each only when its count is above 0 (all cite the first ratio):
+#   "1 document is still being read; its figures are not included yet."
+#   "1 document could not be read; its figures are not included."
+#   "The results show 1 warning; see the results table."
+# (The two document sentences were added after the PR 8 review, 2026-12-22.)
 
 from ai.explanations import describe_limit, describe_result, with_unit
 from calculations.ratio_rules import RATIOS
@@ -28,6 +32,20 @@ def warnings_sentence(count: int) -> str:
     if count == 1:
         word = "warning"
     return f"The results show {count} {word}; see the results table."
+
+
+# "1 document is still being read; ..." or "2 documents are still being read; ...".
+def processing_sentence(count: int) -> str:
+    if count == 1:
+        return "1 document is still being read; its figures are not included yet."
+    return f"{count} documents are still being read; their figures are not included yet."
+
+
+# "1 document could not be read; ..." or "2 documents could not be read; ...".
+def failed_sentence(count: int) -> str:
+    if count == 1:
+        return "1 document could not be read; its figures are not included."
+    return f"{count} documents could not be read; their figures are not included."
 
 
 def find_ratio(analysis: Analysis, ratio_name: str) -> Ratio | None:
@@ -110,6 +128,15 @@ def ratio_answer(
 
     if not sentences:
         return [], []
+
+    # The analyst must know when the value may change: documents still being read, or
+    # left out because they failed (counted by analyse_case).
+    if analysis.documents_processing > 0:
+        text = processing_sentence(analysis.documents_processing)
+        sentences.append(AnswerSentenceOut(text=text, citations=[1]))
+    if analysis.documents_failed > 0:
+        text = failed_sentence(analysis.documents_failed)
+        sentences.append(AnswerSentenceOut(text=text, citations=[1]))
 
     # Python counts the warnings, so the analyst knows the figures may be doubtful.
     warning_count = len(analysis.warnings)

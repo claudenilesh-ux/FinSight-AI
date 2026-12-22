@@ -4,6 +4,10 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Match a guard's word list by stem or word family and test each form, also joined by `_` and `-`; check the stems against look-alike words ("undeniable", "grantor").** Nineteen exact words let "declining", "refusal", "granted" and "loan_approved" past the decision guard. Found by the GitHub review (2026-12-22).
+- **Build an instruction pattern from lists of verbs, qualifiers and nouns, with one test each.** One fixed phrase missed "disregard your system prompt" and "forget the instructions above". Found by the GitHub review (2026-12-22).
+- **When only part of the data was used, say so in the answer; never claim the whole case has no answer.** "The documents of this case do not answer" was shown while some documents were not searched, and ratio answers ignored documents still being read. Found by the GitHub review (2026-12-22).
+- **A verifier finding that changes behaviour the spec states must also change the spec in the same commit.** A message fix changed the spec's own test value without amending the spec, and the judge failed it. Found by the judge (2026-12-22).
 - **Check a value against the storage type's real limits (float32 maximum for pgvector), not only NaN and infinity, and catch the `OverflowError` of huge integers.** A 1e39 vector value passed the check and failed every save. Found by the GitHub review (2026-12-22).
 - **A database error caused by the data itself (`DataError`) counts a try; give the try back only when the database itself failed.** A refused vector gave its try back and retried forever. Found by the GitHub review (2026-12-22).
 - **Map a client library's base error class (`httpx2.HTTPError`) plus the errors outside it (`InvalidURL`), and give the gateway a last catch that logs the attempt.** `DecodingError` and a bad URL escaped as a 500 with no log line. Found by the GitHub review (2026-12-22).
