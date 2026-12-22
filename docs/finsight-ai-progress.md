@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** a multi-agent review resumes after a crash (spec 08b, Implemented: PostgreSQL checkpoints, a lease, a review sweep that claims and resumes, finished agents not repeated); waiting for its verifier and judge. Before it: multi-agent credit review built (spec 08a, roadmap Phase 8): a LangGraph graph with a Python supervisor, three statement analysts in parallel, a risk analyst, a writer and a Python critic loop, least-privilege tools per agent, a trace per agent, and the same draft memo that a person edits, approves or rejects (spec 07). Specs 03, 05, 06, 07 and 08a become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** the build verifier and judge of spec 08b, then the pull request. On the Mac, when convenient: `.venv/bin/python evals/run.py multi_agent --provider ollama` (specs 08a R25 and 08b), optionally the kill test of spec 08b's "Needs Nilesh" (start a review with Ollama, `kill -9` the worker while the analysts work, start a worker again, see "(resumed once)" within about four minutes), `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `.venv/bin/python evals/run.py retrieval --embedding ollama`, `.venv/bin/python evals/run.py ask --provider ollama` (spec 06, R28) and `.venv/bin/python evals/run.py agent --provider ollama` (spec 07, R26)
+- **Position:** every eval run is now saved and gated (spec 09a, Implemented, roadmap Phase 9 part 1): `evals/run.py` records 50 scores per run in `eval_runs`/`eval_scores`, compares them with the committed `evals/baseline.json`, and CI fails when any score drops; a deliberately worse prompt makes the gate fail. Before it: resume after a crash (spec 08b, merged as PR 13) and the multi-agent review (spec 08a). Specs 03, 05, 06, 07, 08a and 08b become Verified after their Ollama runs on Nilesh's Mac
+- **Next step:** the build verifier of spec 09a and its pull request; then spec 09b (LLM judge for memo quality with a gold set Nilesh labels). On the Mac, when convenient: `alembic upgrade head`, then `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -511,6 +511,20 @@ Spec `specs/08b-checkpoint-resume.md` (roadmap Phase 8, "a PostgreSQL checkpoint
 
 **Mac only:** `.venv/bin/python evals/run.py multi_agent --provider ollama`, and the optional kill test of the spec's "Needs Nilesh".
 
+## Eval history and the CI gate
+
+Spec `specs/09a-eval-history-gate.md` (roadmap Phase 9: "eval runner stored in `eval_runs`; GitHub Actions gate fails when scores drop"). Faster process: two spec checks (6 serious findings fixed), one verifier round. **Implemented, not Verified** until its verifier passes.
+
+| Item | Status | Evidence (2026-12-22) |
+|---|---|---|
+| Every suite reports named metrics (`rows_passed`, `rows_total` plus its scores; 50 in all) | Implemented | `evals/metrics.py`, `evals/tests/test_metrics.py` |
+| `eval_runs` and `eval_scores` in the app database (migration `e3a9b6c1d204`); agents record only into a scratch database `finsight_evalcheck` | Implemented | `test_migration_eval_runs.py`, `test_eval_history.py`; two runs recorded in `finsight_evalcheck`, `finsight` untouched |
+| Gate (`evals/gate.py`): exact comparison of mock scores, fails on a drop, a missing metric, a weakened pass mark or a removed row; exit 0/1/2 | Implemented | `evals/tests/test_gate.py` (G1 to G27, G18b) |
+| Baseline `evals/baseline.json` (50 metrics) made with `--update-baseline`; a second full run matched it exactly (no `better` or `new` lines) | Implemented | first run 122/122 rows in 14 min 22 s; second `run.py --gate` PASS, 50 unchanged, 13 min 51 s |
+| Proof: `evals/prove_gate.py` runs the explanations suite with a prompt missing the "do not invent" rule; the gate fails | Implemented | rows 4 of 7, `explanations_ok` 1.0 -> 0.0, `explanations_withheld` 0 -> 7, `Gate: FAIL (6 problems)`, proof PASS in 48 s |
+| CI: `run.py --gate`, `pytest evals/tests`, `prove_gate.py`, and a check that a PR does not lower `baseline.json` against `main` without an `accepted_drops` entry | Implemented | `checks.yml`; the baseline-change check tried locally (lowered value fails, with an entry passes) |
+| `LLM_PROMPTS_FOLDER` (absolute path only; one WARNING at start; recorded as `prompts_folder_default`) | Implemented | `test_ai_providers.py`, `test_ai_prompts.py`, `test_run_results.py` |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -575,6 +589,10 @@ Spec `specs/08b-checkpoint-resume.md` (roadmap Phase 8, "a PostgreSQL checkpoint
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Eval gate (spec 09a): the gate trusts the PR's own `baseline.json` apart from the check against `main`; the GitHub review must look at every baseline change.
+- Eval gate (spec 09a): Ollama runs are recorded but never gated; only mock scores are compared, exactly.
+- Eval gate (spec 09a): retrieval uses an HNSW index, whose build is random; exact float comparison could one day differ by a tie. Two full runs matched exactly.
+- Eval gate (spec 09a): `set_embedding_env` removes `OLLAMA_EMBED_MODEL` instead of setting it empty, so a `.env` value can come back in the child process (harmless with the mock).
 - Resume (spec 08b): a resume refused at `resumes` 2 logs its ended tasks in alphabetical order, read before the end, instead of `REVIEW_AGENTS` order from the ended rows (verifier V1; log order only).
 - Resume (spec 08b): **A resumed agent starts again from its first step:** LangGraph saves after a node, not inside it, so the interrupted execution's steps are repeated. Their tokens and steps were really spent and count against the agent's budget (S5, M2), so a resumed agent may stop on its budget where an uninterrupted one would finish.
 - Resume (spec 08b): **M1:** an analyst killed in the few milliseconds between its `completed` commit and LangGraph's save of its writes runs again as execution 2.
