@@ -517,7 +517,13 @@ def test_blocked_index_jobs_never_block_uploads(redis_db_3):
                 await running
             except asyncio.CancelledError:
                 pass
-            await arq_worker.close()
+            # close() waits for the job tasks it cancels. A task cancelled while it was
+            # reading from Redis ends with CancelledError, and close() passes it on.
+            # That is the expected end of the worker, not a test failure (CI, PR 9).
+            try:
+                await arq_worker.close()
+            except asyncio.CancelledError:
+                pass
         return status
 
     status = asyncio.run(run())
