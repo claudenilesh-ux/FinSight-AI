@@ -6,21 +6,33 @@ FinSight AI
 
 All companies and figures are fictional.
 
-Each ratio is compared with a sample limit. This weaker company has four results that need review:
+A case has three tabs: **Analysis**, **Ask the documents** and **Credit memo**. On the Analysis tab, each ratio is compared with a sample limit. This weaker company has four results that need review:
 
-![Case page for Al Noor Foods LLC. Debt service coverage with and without the new loan, current ratio and overdue share are marked Needs review, with four uploaded PDFs listed on the right.](docs/screenshots/ratios.png)
+![Case page for Al Noor Foods LLC with the tabs Analysis, Ask the documents and Credit memo. Four ratios are marked Needs review, each with a marker left of its limit line; the uploaded PDFs are listed on the right.](docs/screenshots/ratios.png)
 
 Every figure links to its source file and page. When two files disagree, the app names both and does not choose one. The new loan's payments are calculated from the loan details:
 
 ![Table of figures with amounts, years and source links. Revenue shows a message that two PDFs contain different amounts.](docs/screenshots/figures-and-sources.png)
 
+A source link opens the document's text in a panel at the side, so the results stay in view. Escape or Close returns to the link:
+
+![The Analysis tab with a side panel open at the right, showing the text of the source PDF.](docs/screenshots/source-panel.png)
+
 A wrong file, such as another company's statement, can be deleted from a case after an in-page Yes / No. The results are worked out again without it:
 
-![Al Noor Foods case with four documents. The Dubai Star cash flow is flagged as another company's file and its row asks "Delete this file? Yes / No".](docs/screenshots/delete-document.png)
+![Al Noor Foods case with four documents. The row of the last file asks "Delete this file?" with the buttons Yes and No.](docs/screenshots/delete-document.png)
+
+A new case is created in a dialog:
+
+![The New case dialog with fields for the company, the loan amount and currency, the months and the interest rate.](docs/screenshots/new-case.png)
+
+The Analysis tab at phone width (375 px). The case list folds into the "Cases" button:
+
+![Phone width. The Cases and New case buttons on top, the three tabs, and the ratios one below the other with their limit lines.](docs/screenshots/ratios-phone.png)
 
 The case list shows 20 cases at a time with Newer and Older buttons:
 
-![Sidebar of the case list ending with "Cases 1 to 20" and the buttons Newer (disabled) and Older.](docs/screenshots/case-list-paging.png)
+![The case list with the paging line and the buttons Newer and Older below it, and the theme switch (system, light, dark) at the bottom.](docs/screenshots/case-list-paging.png)
 
 Each ratio can be explained in plain words by a language model (a mock, or a free local model through Ollama). Every number in the explanation is checked against the results, and the sources are shown:
 
@@ -28,25 +40,25 @@ Each ratio can be explained in plain words by a language model (a mock, or a fre
 
 An upload answers at once and shows "Processing…" while a background worker reads the pages. The results say what is still missing and update by themselves when the file is ready:
 
-![Case page for Dubai Star Trading LLC. The uploaded balance sheet is listed as "Processing…", and the results start with the note "1 document still processing. Its figures are not included yet."](docs/screenshots/upload-processing.png)
+![Case page for Dubai Star Trading LLC. Four uploaded files are listed as "Processing…" with a moving line, and the results start with the note "4 documents still processing. Their figures are not included yet."](docs/screenshots/upload-processing.png)
 
-Questions about a case's documents are answered in the "Ask the documents" panel. Every sentence names its source (a file and page, or a ratio of the engine), and Python checks every citation and number before the answer is shown. Ratio questions are answered by the engine, never by the model:
+Questions about a case's documents are answered in the "Ask the documents" tab. Every sentence names its source (a file and page, or a ratio of the engine), and Python checks every citation and number before the answer is shown. Ratio questions are answered by the engine, never by the model:
 
 ![Ask panel for Dubai Star Trading LLC. The question "Which bank provides the working capital facility?" is answered with one sentence citing [1], the source "dubai-star-notes-2025.pdf, page 3, Note 5. Bank facilities and covenants" opened below it, and the line "AI draft. Needs review. Every citation and number was checked against the sources."](docs/screenshots/ask-answer.png)
 
-The same panel in the dark theme, with a ratio question answered by the engine, and at phone width (375 px):
+The same tab in the dark theme, with a ratio question answered by the engine, and at phone width (375 px):
 
 ![Dark theme. "What is the DSCR?" answered with "Debt service coverage is 1.89 times." and the sample limit, citing "Ratio: debt service coverage" and "dubai-star-trading-2025.pdf, page 3", with the line "Calculated by the FinSight engine, not by a language model."](docs/screenshots/ask-ratio-dark.png)
 
 ![Phone width. The Ask panel with the answer and its citation list wrapped to the narrow screen.](docs/screenshots/ask-phone.png)
 
-The "Credit memo" panel starts a bounded AI agent in the background. Every step of the agent is shown as it happens (tool, outcome, whether it found new information, tokens, time):
+The "Credit memo" tab starts a bounded AI agent in the background. "Run details" shows every step of the agent as it happens (tool, outcome, whether it found new information, tokens, time):
 
-![Credit memo panel for Dubai Star Trading LLC with the line "Running: step 4 of at most 10" and a table of four steps: get_ratios, get_figures, search_documents (4 passages with their files and pages) and get_page (dubai-star-notes-2025.pdf, page 3), each "ok, new information".](docs/screenshots/memo-running.png)
+![Credit memo tab for Dubai Star Trading LLC while the agent runs, with Run details open: the steps get_ratios, get_figures, search_documents, get_page and draft_memo_section, each "ok, new information".](docs/screenshots/memo-running.png)
 
 When the agent finishes, the memo appears as a **draft**. Every sentence is cited, and every number in it was filled in by Python from the engine, never written by the model:
 
-![A finished run of 8 steps and the draft memo: Overview, Ratios against sample limits and From the documents, each sentence with citation numbers, the citations listed below each section, a Reviewer box and the buttons Edit, Approve memo and Reject.](docs/screenshots/memo-draft.png)
+![A finished run of 8 steps and the draft memo with cited sentences. Beside it, the "Your review" column has a Reviewer box, a comment box and the buttons Edit, Approve memo and Reject.](docs/screenshots/memo-draft.png)
 
 A person can edit the memo. An edit that types a number is refused with the list of problems; numbers come only from placeholders such as `{ratio:debt_service_coverage}`:
 
@@ -54,27 +66,27 @@ A person can edit the memo. An edit that types a number is refused with the list
 
 Approving makes the memo's text final. It is not a credit decision:
 
-![The approved memo, version 2, with the badge "Approved" and the line "Approved by Layla, 22 Dec 2026 14:00"; the edited ratios claim now reads "Debt service coverage is 1.89 times."](docs/screenshots/memo-approved.png)
+![The approved memo, version 2, with the badge "Approved" and the line "Approved by Layla"; the edited ratios claim now reads "Debt service coverage is 1.89 times."](docs/screenshots/memo-approved.png)
 
-The memo panel in the dark theme and at phone width (375 px), where the step table scrolls inside its own box:
+The memo tab in the dark theme and at phone width (375 px), where the review comes below the memo:
 
-![Dark theme. The finished run's step table and the draft memo.](docs/screenshots/memo-dark.png)
+![Dark theme. The finished run and the draft memo with the review column at the side.](docs/screenshots/memo-dark.png)
 
-![Phone width. The run line, the step table cut at the right edge of its own scrolling box, and the draft memo wrapped to the narrow screen with the review buttons below.](docs/screenshots/memo-phone.png)
+![Phone width. The run line, the draft memo and the review form one below the other.](docs/screenshots/memo-phone.png)
 
-"Run a multi-agent review" starts a small team instead of one agent. The **Agents** table shows each agent's status, steps, tokens and the seconds (after the run started) when it started and ended. The three statement analysts run at the same time:
+"Run a multi-agent review" starts a small team instead of one agent. A timeline shows one bar per agent, from when it started to when it ended. The three statement analysts run at the same time. "Run details" holds the full tables with status, steps and tokens:
 
-![Credit memo panel with the line "Running: Balance sheet analyst, Profit and loss analyst, Cash flow analyst". The Agents table shows the three analysts Running, each started at 0.1 s, and the step table shows one get_ratios step of each analyst.](docs/screenshots/review-running.png)
+![Credit memo tab with the line "Running: Balance sheet analyst, Profit and loss analyst, Cash flow analyst" and three moving bars of the same length, one per analyst.](docs/screenshots/review-running.png)
 
-When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts started at 0.1 s and ended at 10.0 s, before the risk analyst started:
+When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts' bars lie side by side in time, and the risk analyst starts after them:
 
-![A finished review, "Finished: the memo is drafted (14 steps, 6,056 tokens)". The Agents table lists the balance sheet, profit and loss and cash flow analysts (0.1 to 10.0 s), the risk analyst (10.0 to 19.1 s), the writer and the critic, all Done. Below, 14 steps with an Agent column and the draft memo with its three cited sections.](docs/screenshots/review-memo.png)
+![A finished review of 14 steps. The timeline shows the three analysts (5.4 s each) at the same time, then the risk analyst (4.6 s), the writer (1.5 s) and the critic (0.1 s). Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
 
-The finished review in the dark theme and at phone width (375 px), where both tables scroll inside their own boxes:
+The finished review in the dark theme and at phone width (375 px):
 
-![Dark theme. The finished review's Agents table, step table and draft memo.](docs/screenshots/review-dark.png)
+![Dark theme. The finished review's timeline, draft memo and review column.](docs/screenshots/review-dark.png)
 
-![Phone width. The run line, the Agents table and the step table cut at the right edge of their own scrolling boxes, and the draft memo wrapped to the narrow screen.](docs/screenshots/review-phone.png)
+![Phone width. The timeline, the draft memo and the review form one below the other.](docs/screenshots/review-phone.png)
 
 ## Project folders
 
@@ -93,7 +105,7 @@ The finished review in the dark theme and at phone width (375 px), where both ta
 | `backend/database/`     | Database connection and tables                       |
 | `backend/migrations/`   | Database schema history                              |
 | `backend/tests/`        | API tests                                            |
-| `frontend/src/app/`     | Angular web app: `api/`, `documents/`, `results/`, `ask/` and `memo/` |
+| `frontend/src/app/`     | Angular web app: `api/`, `cases/`, `documents/`, `results/`, `ask/`, `memo/` and `theme/` |
 | `samples/`              | Fictional financial statements to try                |
 | `docs/`                 | Progress tracker and screenshots                     |
 

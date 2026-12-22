@@ -1,39 +1,54 @@
 /* Styles for the results only (case-analysis.html). */
 :host {
   display: grid;
-  gap: 2.5rem;
+  gap: 1rem;
 }
 
-section {
-  min-width: 0;
+section > h2 {
+  margin-bottom: 0.5rem;
 }
 
 /* The main finding, in larger text. */
 .summary {
-  margin: 0.25rem 0 1rem;
-  font-size: 1.25rem;
-  line-height: 1.35;
+  font-size: 1.125rem;
+  line-height: 1.4;
 }
 
-.warning {
-  padding: 0.75rem 1rem;
-  background: var(--review-soft);
-  color: var(--review);
-  border-radius: 0.375rem;
+/* One block per ratio: green, orange, or grey when there is no limit or no result. */
+.tally {
+  display: flex;
+  gap: 0.1875rem;
+  margin: 0.75rem 0 0.5rem;
+}
+
+.tally span {
+  flex: 1;
+  height: 0.3125rem;
+  background: var(--line);
+  border-radius: 0.1875rem;
+}
+
+.tally .ok {
+  background: var(--ok);
+}
+
+.tally .review {
+  background: var(--review);
+}
+
+/* Messages above the results. */
+.notice {
+  padding: 0.625rem 0.875rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius-small);
   font-weight: 500;
+  animation: rise var(--calm) var(--ease) backwards;
 }
 
-.processing {
-  padding: 0.75rem 1rem;
-  background: var(--hover);
-  border-radius: 0.375rem;
-}
-
+.warning,
 .failed {
-  padding: 0.75rem 1rem;
   background: var(--review-soft);
   color: var(--review);
-  border-radius: 0.375rem;
 }
 
 .problem {
@@ -44,6 +59,7 @@ section {
 details {
   display: block;
   color: var(--muted);
+  font-size: 0.875rem;
   font-weight: 400;
 }
 
@@ -53,40 +69,12 @@ td.question {
 
 details {
   max-width: 24rem;
-  font-size: 0.875rem;
-}
-
-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  color: var(--accent);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-summary::-webkit-details-marker {
-  display: none;
-}
-
-/* A small chevron that turns when the formula opens. */
-summary::before {
-  content: '';
-  width: 0.375rem;
-  height: 0.375rem;
-  border: solid currentcolor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
-  transition: transform 120ms;
-}
-
-details[open] summary::before {
-  transform: rotate(45deg);
+  font-size: 0.8125rem;
 }
 
 .ratios td,
 .ratios th {
-  padding-block: 0.875rem;
+  padding-block: 0.6875rem;
 }
 
 .ratios thead th {
@@ -95,20 +83,24 @@ details[open] summary::before {
 
 .ratios + .note {
   margin-top: 0.75rem;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
 }
 
 .result {
-  font-size: 1.25rem;
-  font-weight: 600;
+  font-size: 1.125rem;
+  font-weight: 650;
 }
 
 /*
  * Every limit sits on the same centre line, and better results are always to the right.
  * That way one look down the line shows which ratios need attention.
  */
+.ratios thead th:first-child {
+  width: 34%;
+}
+
 .ratios thead th:nth-child(3) {
-  width: 32%;
+  width: 24%;
   padding-inline: 0.75rem 1.5rem;
 }
 
@@ -116,7 +108,6 @@ details[open] summary::before {
   display: flex;
   justify-content: space-between;
   gap: 1rem;
-  white-space: nowrap;
 }
 
 td.gauge {
@@ -129,41 +120,73 @@ td.gauge {
   position: absolute;
   inset-block: 0;
   /* The middle of the track: the cell has 0.75rem more space on its right. */
-  left: calc(50% - 0.375rem - 1px);
-  width: 2px;
-  background: var(--ink);
+  left: calc(50% - 0.375rem - 0.5px);
+  width: 1px;
+  background: var(--muted);
 }
 
-/* The bar behind the dot: orange on the left, green on the right. */
+/* The bar behind the dot: orange on the left, green on the right.
+   "container-type" lets the dot measure this bar with the unit cqi. */
 .track {
   position: relative;
   display: block;
-  height: 0.5rem;
+  height: 0.375rem;
+  container-type: inline-size;
   border-radius: 0.25rem;
   background: linear-gradient(to right, var(--review-soft) 50%, var(--ok-soft) 50%);
 }
 
-/* The dot that shows the result. */
+/* The dot that shows the result. It starts on the limit and slides to its place, so the
+   eye sees which way and how far the result is from the limit. */
 .marker {
   position: absolute;
   top: 50%;
-  width: 1rem;
-  height: 1rem;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin: -0.4375rem 0 0 -0.4375rem;
   background: var(--ok);
   border: 2px solid var(--panel);
   border-radius: 50%;
-  transform: translate(-50%, -50%);
+  animation: from-limit 700ms 120ms var(--ease) backwards;
+}
+
+/* --at is the dot's place from 0 to 100, so (50 - --at) is the way back to the limit. */
+@keyframes from-limit {
+  from {
+    translate: calc((50 - var(--at)) * 1cqi);
+  }
 }
 
 /* A different shape as well as a different colour. */
 .marker.review {
   background: var(--review);
   border-radius: 0;
-  transform: translate(-50%, -50%) rotate(45deg) scale(0.85);
+  rotate: 45deg;
+  scale: 0.9;
 }
 
-td .question {
+/* The status and the limit on the left, the "Explain" button on the right. */
+.limit {
+  position: relative;
   white-space: nowrap;
+}
+
+.ratios td.limit {
+  padding-right: 5rem;
+}
+
+.limit .explain {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  min-height: 1.875rem;
+  margin-top: -0.9375rem;
+  padding: 0.125rem 0.625rem;
+  font-size: 0.8125rem;
+}
+
+.explain.busy::before {
+  margin-right: 0;
 }
 
 /* The status label: "Within limit" is green, "Needs review" is orange. */
@@ -178,21 +201,24 @@ td .question {
 }
 
 .pill .icon {
-  width: 0.75rem;
-  height: 0.75rem;
+  width: 0.6875rem;
+  height: 0.6875rem;
   stroke-width: 2.5;
 }
 
 .pill + .question {
-  margin-top: 0.25rem;
+  margin-top: 0.125rem;
 }
 
-/* The "Explain" button under the limit: smaller than a form button. */
-button.explain {
-  min-height: 2rem;
-  margin-top: 0.5rem;
-  padding: 0.125rem 0.75rem;
-  font-size: 0.875rem;
+/* A row lights up a little under the mouse, so the eye does not slip to the next one. */
+@media (hover: hover) {
+  tbody tr:not(.explanation-row) > * {
+    transition: background-color var(--quick);
+  }
+
+  tbody tr:not(.explanation-row):hover > * {
+    background: var(--quiet);
+  }
 }
 
 /* A ratio row with an explanation below it: no line between the two. */
@@ -212,16 +238,14 @@ button.explain {
 }
 
 .explanation-row p {
-  max-width: 65ch;
-  margin: 0;
-  overflow-wrap: anywhere;
+  max-width: 70ch;
+  animation: rise var(--calm) var(--ease) backwards;
 }
 
 .explanation-row .explanation {
   padding: 0.75rem 1rem;
-  background: var(--field-fill);
-  border-left: 3px solid var(--accent);
-  border-radius: 0.375rem;
+  background: var(--quiet);
+  border-radius: var(--radius-small);
 }
 
 /* Withheld, unavailable or failed: plain text, in the muted colour. */
@@ -232,7 +256,27 @@ button.explain {
 .explanation-row .explanation-note {
   margin-top: 0.25rem;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+}
+
+/* The grey shapes while the results load. */
+.loading {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.line-short {
+  width: 6rem;
+  height: 1.25rem;
+}
+
+.line-long {
+  width: min(24rem, 100%);
+  height: 1.5rem;
+}
+
+.row {
+  height: 3.75rem;
 }
 
 /* On phones each table row becomes a small block, so nothing is cut off. */
@@ -245,7 +289,7 @@ button.explain {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.5rem 1rem;
-    padding-block: 1rem;
+    padding-block: 0.875rem;
     border-bottom: 1px solid var(--line);
   }
 
@@ -266,7 +310,7 @@ button.explain {
   }
 
   .gauge::before {
-    left: calc(50% - 1px);
+    left: 50%;
   }
 
   .ratios .blank {
@@ -286,7 +330,7 @@ button.explain {
   }
 
   .ratios tr.explanation-row.open {
-    padding-bottom: 1rem;
+    padding-bottom: 0.875rem;
     border-bottom: 1px solid var(--line);
   }
 

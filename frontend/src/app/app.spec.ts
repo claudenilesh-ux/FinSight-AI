@@ -3,7 +3,12 @@
 
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import {
+  ComponentFixture,
+  DeferBlockBehavior,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import { App } from './app';
 import { CreditCase } from './api/cases-api';
 
@@ -182,6 +187,48 @@ describe('App', () => {
     expect(page.querySelector<HTMLInputElement>('#company')!.value).toBe('Dubai Star Trading LLC');
   });
 
+  // --- The tabs of a case ---
+
+  // The parts of the case that are not hidden.
+  function openPanels() {
+    const open: string[] = [];
+    for (const panel of page.querySelectorAll<HTMLElement>('[role=tabpanel]')) {
+      if (!panel.hidden) {
+        open.push(panel.id);
+      }
+    }
+    return open;
+  }
+
+  it('shows one part of the case at a time, by click and by arrow key', async () => {
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+    expect(openPanels()).toEqual(['panel-analysis']);
+
+    click('Credit memo');
+    expect(openPanels()).toEqual(['panel-memo']);
+
+    // After the last tab comes the first one again.
+    const right = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true });
+    page.querySelector('#tab-memo')!.dispatchEvent(right);
+    fixture.detectChanges();
+    expect(openPanels()).toEqual(['panel-analysis']);
+    expect(page.querySelector('#tab-analysis')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps the open tab when another case is chosen', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(2));
+    await render();
+    http.expectOne('/api/cases/case-1/documents').flush([]);
+    click('Ask the documents');
+    page.querySelectorAll<HTMLButtonElement>('nav li button')[1].click();
+    fixture.detectChanges();
+    http.expectOne('/api/cases/case-2/documents').flush([]);
+    expect(page.querySelector('h1')!.textContent).toBe('Company 2');
+    expect(openPanels()).toEqual(['panel-ask']);
+  });
+
   // --- Paging through the case list ---
 
   // Find a button by its visible text, such as 'Older'.
@@ -282,6 +329,19 @@ describe('App', () => {
     expect(page.querySelector('.pager')!.textContent).toContain('Cases 21 to 21');
   });
 
+  it('unfolds the case list when it fails to load, so a phone shows the error too', async () => {
+    // On a phone the list is folded away, and it holds the error and "Try again".
+    http.expectOne(FIRST_PAGE).flush(null, { status: 500, statusText: 'Server Error' });
+    await render();
+    expect(page.querySelector('.rail-list.open [role=alert]')).not.toBeNull();
+
+    click('Try again');
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+    expect(page.querySelector('.rail-list.open')).toBeNull();
+  });
+
   it('stops waiting for an older page when a case is created meanwhile', async () => {
     http.expectOne(FIRST_PAGE).flush(makeCases(21));
     await render();
@@ -296,6 +356,22 @@ describe('App', () => {
     http.expectOne(FIRST_PAGE).flush([SAVED]);
     await render();
     http.expectOne(DOCUMENTS).flush([]);
+  });
+
+  it('says that a case was created, outside the bar at the top, until a case is opened', async () => {
+    http.expectOne(FIRST_PAGE).flush([]);
+    await render();
+    await fillAndSubmit('Dubai Star Trading LLC', '250000.50');
+    http.expectOne({ method: 'POST', url: '/api/cases' }).flush(SAVED);
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+    const message = page.querySelector('main > .saved')!;
+    expect(message.textContent).toBe('Case created for Dubai Star Trading LLC.');
+
+    page.querySelector<HTMLButtonElement>('nav li button')!.click();
+    fixture.detectChanges();
+    expect(message.textContent).toBe('');
   });
 
   it('goes back to the first page after creating a case', async () => {
@@ -315,5 +391,34 @@ describe('App', () => {
     expect(page.querySelector('[aria-current=true]')!.textContent).toContain(
       'Dubai Star Trading LLC',
     );
+  });
+});
+
+describe('App, when the code of a part cannot be downloaded', () => {
+  it('says so in the part, and for "New case" only after the button is pressed', async () => {
+    TestBed.configureTestingModule({
+      imports: [App],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+      deferBlockBehavior: DeferBlockBehavior.Manual, // The test decides what each part shows.
+    });
+    const fixture = TestBed.createComponent(App);
+    const page: HTMLElement = fixture.nativeElement;
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    fixture.detectChanges();
+    http.expectOne(DOCUMENTS).flush([]);
+    const parts = await fixture.getDeferBlocks();
+    expect(parts.length).toBe(3);
+    for (const part of parts) {
+      await part.render(DeferBlockState.Error);
+    }
+
+    expect(page.querySelector('#panel-ask')!.textContent).toContain('could not be loaded');
+    expect(page.querySelector('#panel-memo')!.textContent).toContain('could not be loaded');
+    expect(page.querySelector('.load-failed-window')).toBeNull();
+
+    page.querySelector<HTMLButtonElement>('.new-case')!.click();
+    fixture.detectChanges();
+    expect(page.querySelector('.load-failed-window')!.textContent).toContain('could not be loaded');
   });
 });
