@@ -23,6 +23,7 @@ from ai.mock_embedding import DIMENSIONS, STOP_WORDS, feature_slot, mock_vector
 from ai.providers import (
     Embedder,
     EmbeddingAnswer,
+    OllamaEmbedder,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
@@ -315,6 +316,31 @@ def test_timeouts_and_errors_are_retried_three_times(clock, problem):
     assert clock.waits == [1, 2]
 
 
+# Anything else a provider raises is logged as an error attempt and ends as
+# ModelUnavailableError, so a route can answer 503 (never a 500).
+@pytest.mark.parametrize("problem", [KeyError("secret text"), ValueError("secret text"), RuntimeError("x")])
+def test_an_unexpected_provider_error_is_a_logged_error_attempt(clock, caplog, problem):
+    provider = ScriptedEmbedder(clock, [(0, problem), (0, problem), (0, problem)])
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    with pytest.raises(ModelUnavailableError):
+        run(provider)
+    assert len(provider.timeouts) == 3
+    assert caplog.text.count("result=error") == 3
+    assert f"detail=unexpected error: {type(problem).__name__}" in caplog.text
+    # Only the type of error: never its message.
+    assert "secret text" not in caplog.text
+
+
+# A real Ollama embedder with a bad address, through the gateway.
+@pytest.mark.parametrize("url", ["http://[bad", "http://[bad]", "http://localhost:99999"])
+def test_a_bad_ollama_url_ends_as_model_unavailable(clock, caplog, url):
+    provider = OllamaEmbedder(url, "nomic-embed-text")
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    with pytest.raises(ModelUnavailableError):
+        run(provider)
+    assert caplog.text.count("result=error") == 3
+
+
 def test_second_try_can_succeed(clock):
     provider = ScriptedEmbedder(clock, [(1, ProviderUnavailable("down")), (1, good_vectors(2))])
     result = run(provider)
@@ -362,6 +388,36 @@ def infinite_vector() -> list[float]:
     return vector
 
 
+# A good vector with one value replaced.
+def value_at(index: int, value) -> list:
+    vector = mock_vector("big")
+    vector[index] = value
+    return vector
+
+
+# The largest float32 that pgvector stores (spec 05, R6). It and the whole number
+# just below it are usable; only values beyond it are not.
+FLOAT32_MAX = 3.4028234663852886e38
+
+
+@pytest.mark.parametrize("value", [FLOAT32_MAX, -FLOAT32_MAX, 3 * 10**38, 1e-45, 0])
+def test_values_up_to_the_float32_maximum_are_usable(clock, value):
+    vectors = [mock_vector("ok"), value_at(5, value)]
+    provider = ScriptedEmbedder(clock, [(0, vectors)])
+    result = run(provider)
+    assert len(provider.timeouts) == 1
+    assert result.vectors[1][5] == value
+
+
+def test_a_too_big_value_is_logged_as_invalid_output(clock, caplog):
+    bad_answer = [mock_vector("ok"), value_at(5, 10**400)]
+    provider = ScriptedEmbedder(clock, [(0, bad_answer), (0, bad_answer), (0, bad_answer)])
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    with pytest.raises(ModelOutputError):
+        run(provider)
+    assert caplog.text.count("result=invalid_output") == 3
+
+
 @pytest.mark.parametrize(
     "bad_answer",
     [
@@ -370,6 +426,11 @@ def infinite_vector() -> list[float]:
         [mock_vector("ok"), nan_vector()],
         [mock_vector("ok"), infinite_vector()],
         [mock_vector("ok"), [0.0] * 768],  # all zeros
+        [mock_vector("ok"), value_at(5, 1e39)],  # too big for float32 (pgvector)
+        [mock_vector("ok"), value_at(5, -1e39)],
+        [mock_vector("ok"), value_at(5, 10**39)],  # a whole number too big for float32
+        [mock_vector("ok"), value_at(5, 10**400)],  # too big even for a float
+        [mock_vector("ok"), value_at(5, -(10**400))],
         [mock_vector("ok"), ["x"] * 768],  # not numbers
         [mock_vector("ok"), "not a list"],
         "not a list",

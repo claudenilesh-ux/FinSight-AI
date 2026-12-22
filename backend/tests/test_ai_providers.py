@@ -400,6 +400,45 @@ def test_ollama_embed_not_running_is_unavailable():
         embedder_with(answer).embed(["a"], "document", timeout=30)
 
 
+# Every other httpx2 error (and a bad URL) means Ollama could not be used.
+# Built inside the handler, because httpx2 errors take the request.
+def decoding_error(request):
+    raise httpx2.DecodingError("bad gzip data", request=request)
+
+
+def too_many_redirects(request):
+    raise httpx2.TooManyRedirects("redirect loop", request=request)
+
+
+def invalid_url(request):
+    raise httpx2.InvalidURL("bad url")
+
+
+def remote_protocol_error(request):
+    raise httpx2.RemoteProtocolError("broken answer", request=request)
+
+
+@pytest.mark.parametrize(
+    "answer, error_name",
+    [
+        (decoding_error, "DecodingError"),
+        (too_many_redirects, "TooManyRedirects"),
+        (invalid_url, "InvalidURL"),
+        (remote_protocol_error, "RemoteProtocolError"),
+    ],
+)
+def test_ollama_embed_other_http_errors_are_unavailable(answer, error_name):
+    with pytest.raises(ProviderUnavailable, match=f"Could not reach Ollama.*{error_name}"):
+        embedder_with(answer).embed(["a"], "document", timeout=30)
+
+
+# Real bad addresses, with no transport: httpx2 itself refuses them.
+@pytest.mark.parametrize("url", ["http://[bad", "http://[bad]", "http://a\x00b", "http://[::1"])
+def test_ollama_embed_with_a_bad_url_is_unavailable(url):
+    with pytest.raises(ProviderUnavailable, match="Could not reach Ollama"):
+        OllamaEmbedder(url, "nomic-embed-text").embed(["a"], "document", timeout=5)
+
+
 def test_ollama_embed_too_slow_is_a_timeout():
     def answer(request):
         raise httpx2.ReadTimeout("too slow", request=request)

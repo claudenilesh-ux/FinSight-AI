@@ -333,14 +333,32 @@ def wrong_size_detail(size: int) -> str:
     return f"The embedding model gave {size} numbers; {DIMENSIONS} are needed."
 
 
-# True if every number is a real, finite number (not text, not NaN, not infinity).
+# The largest value pgvector can store: it keeps each number as a 32-bit float.
+FLOAT32_MAX = 3.4028234663852886e38
+
+
+# True if the number is one pgvector can store: a real number (not text),
+# not NaN or infinity, and no bigger than FLOAT32_MAX either way.
+def storable_number(number) -> bool:
+    if isinstance(number, bool):
+        return False
+    if not isinstance(number, (int, float)):
+        return False
+    try:
+        if not math.isfinite(number):
+            return False
+        if abs(number) > FLOAT32_MAX:
+            return False
+    except (OverflowError, TypeError):
+        # A whole number too big even for a Python float (like 10**400).
+        return False
+    return True
+
+
+# True if every number of the vector can be stored (see storable_number).
 def all_finite_numbers(vector: list) -> bool:
     for number in vector:
-        if isinstance(number, bool):
-            return False
-        if not isinstance(number, (int, float)):
-            return False
-        if not math.isfinite(number):
+        if not storable_number(number):
             return False
     return True
 
@@ -353,7 +371,8 @@ def all_zero(vector: list) -> bool:
 
 
 # Checks the vectors and fills in the attempt's result (spec 05, R6).
-# Usable only with one vector per text, each of DIMENSIONS finite numbers, not all zero.
+# Usable only with one vector per text, each of DIMENSIONS finite numbers no bigger
+# than FLOAT32_MAX, not all zero.
 def check_vectors(attempt: EmbeddingAttempt, vectors, text_count: int) -> None:
     if not isinstance(vectors, list):
         attempt.result = INVALID_OUTPUT
@@ -375,7 +394,7 @@ def check_vectors(attempt: EmbeddingAttempt, vectors, text_count: int) -> None:
             return
         if not all_finite_numbers(vector):
             attempt.result = INVALID_OUTPUT
-            attempt.detail = "a vector has a value that is not a finite number"
+            attempt.detail = "a vector has a value that is not a finite number of float32 size"
             return
         if all_zero(vector):
             attempt.result = INVALID_OUTPUT
@@ -396,6 +415,12 @@ def try_embed_once(
         return EmbeddingAttempt(ERROR, provider.model, detail=str(error))
     except ProviderRefused as error:
         return EmbeddingAttempt(ERROR, provider.model, detail=str(error), refused=True)
+    except Exception as error:
+        # Anything else the provider raised: a bug or an error it did not expect.
+        # It is logged and retried like a model that is down, so a route answers
+        # 503 (never 500). Only the type is named: its message could hold text.
+        detail = f"unexpected error: {type(error).__name__}"
+        return EmbeddingAttempt(ERROR, provider.model, detail=detail)
 
     attempt = EmbeddingAttempt(OK, answer.model, tokens_in=answer.tokens_in)
     check_vectors(attempt, answer.vectors, len(texts))

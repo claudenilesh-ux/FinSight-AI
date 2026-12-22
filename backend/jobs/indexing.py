@@ -25,7 +25,7 @@ from uuid import UUID
 
 from arq import Retry
 from sqlalchemy import and_, delete, func, or_, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ai.gateway import WRONG_SIZE, ModelOutputError, embed_texts
@@ -455,12 +455,17 @@ async def after_failed_embedding(document_id: UUID, tries: int, error: Exception
     return await fail_index(document_id, FIXED_INDEX_ERROR, model)
 
 
-# Step 5: save the chunks. Returns "indexed", "skipped" or "gone".
-async def save_index(document_id: UUID, outcome: StepFourOutcome, model: str) -> str:
+# Step 5: save the chunks. Returns "indexed", "skipped", "failed" or "gone".
+async def save_index(document_id: UUID, outcome: StepFourOutcome, model: str, tries: int) -> str:
     try:
         return await asyncio.to_thread(run_write, save_chunks, document_id, outcome.drafts, outcome.vectors, model)
     except DocumentGone:
         return GONE
+    except DataError as error:
+        # The database refused the data itself (for example a value too big for it).
+        # The same save would fail the same way every time, so the try stays
+        # counted: retried like a failed embedding, then "failed" on try 3 (R12).
+        return await after_failed_embedding(document_id, tries, error, model)
     except SQLAlchemyError as error:
         # The vectors were made; only the database failed. The try is given back.
         logger.warning("Database error saving the chunks of document %s: %s", document_id, type(error).__name__)
@@ -494,7 +499,7 @@ async def index_steps(ctx: dict, document_id: UUID, report: IndexReport) -> str:
         return outcome.final_result
     if outcome.error is not None:
         return await after_failed_embedding(document_id, report.tries, outcome.error, model)
-    return await save_index(document_id, outcome, model)
+    return await save_index(document_id, outcome, model, report.tries)
 
 
 # The job: index one ready document for search.

@@ -148,6 +148,73 @@ def test_other_lines_are_not_headings(line):
     assert not is_heading(line)
 
 
+# Real numbered headings still count (one or two digits per number part).
+@pytest.mark.parametrize(
+    "line",
+    [
+        "1 Basis of preparation",
+        "12. Borrowings",
+        "3.1 Revenue",
+        "12.10 Lease liabilities",
+        "4 Marketing expenses",  # "Mar" starts the word, but it is not a month
+        "5 Decisions of the board",  # nor "Dec"
+        "6 Junior staff costs",  # nor "Jun"
+        "7 Mayfair branch",  # nor "May"
+        "8 Augmented reality projects",  # nor "Aug"
+    ],
+)
+def test_numbered_headings_still_match(line):
+    assert is_heading(line)
+
+
+# Dated column-header rows of a statement are not headings: a month name
+# (full or 3 letters, any case) follows the number.
+@pytest.mark.parametrize(
+    "line",
+    [
+        "31 December 2025 31 December 2024",
+        "1 January 2025 1 January 2024",
+        "30 June 2025 30 June 2024",
+        "28 February 2025",
+        "31 March 2025 AED",
+        "30 April 2025",
+        "31 May 2025",
+        "31 July 2025",
+        "31 August 2025",
+        "30 September 2025",
+        "31 October 2025",
+        "30 November 2025",
+        "31 Dec 2025 31 Dec 2024",
+        "31 Dec. 2025",
+        "1 Jan 2025",
+        "30 Sep 2025",
+        "30 Sept 2025",
+        "31 Mar 2025",
+        "31 DECEMBER 2025",
+        "31 DEC 2025",
+        "31 december 2025",  # also lower case (it is not a heading either way)
+        "31. December 2025",
+        "31.12 December 2025",
+    ],
+)
+def test_dated_column_headers_are_not_headings(line):
+    assert not is_heading(line)
+
+
+# At most two digits per number part: a year or an amount is not a heading number.
+@pytest.mark.parametrize("line", ["2025 Revenue", "123 Revenue", "3.123 Revenue", "100. Other"])
+def test_numbers_of_three_or_more_digits_are_not_headings(line):
+    assert not is_heading(line)
+
+
+# A dated header row inside a note does not cut the note into a new section.
+def test_dated_header_row_stays_in_its_note():
+    page = "Note 5. Borrowings\n31 December 2025 31 December 2024\nBank loan 400,000 350,000"
+    chunks = make_chunks([(1, page)])
+    assert len(chunks) == 1
+    assert chunks[0].section == "Note 5. Borrowings"
+
+
 def test_heading_length_limit_at_under_and_over():
     start = "Note 1. "
     assert is_heading(start + letters(MOST_HEADING_CHARACTERS - len(start) - 1))  # 119

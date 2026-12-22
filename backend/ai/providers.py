@@ -330,7 +330,9 @@ class OllamaEmbedder(Embedder):
             response = asyncio.run(self.post_embed(body, timeout))
         except (TimeoutError, httpx2.TimeoutException):
             raise ProviderTimeout(f"Ollama did not answer within {timeout} seconds.") from None
-        except httpx2.TransportError as error:
+        except (httpx2.HTTPError, httpx2.InvalidURL) as error:
+            # Every other httpx2 error: no connection, a broken or undecodable answer,
+            # a redirect loop, or a bad OLLAMA_URL. Only the kind of error is named.
             raise ProviderUnavailable(
                 f"Could not reach Ollama at {self.url}: {type(error).__name__}."
             ) from None

@@ -24,15 +24,26 @@ MOST_HEADING_CHARACTERS = 120
 # Every run of whitespace (spaces, tabs, non-breaking spaces...).
 WHITESPACE = re.compile(r"\s+")
 
-# The three heading patterns (rule 3). They are case-sensitive.
+# Two of the three heading patterns (rule 3). They are case-sensitive.
 HEADING_PATTERNS = [
     # "Note 5. Bank facilities and covenants"
     re.compile(r"^Note \d+[.:]?\s+\S"),
     # "Statement of profit or loss"
     re.compile(r"^Statement of \S"),
-    # Numbered headings such as "3.1 Revenue" ("310,000" does not match).
-    re.compile(r"^\d+(\.\d+)*\.?\s+[A-Z]"),
 ]
+
+# The third: numbered headings such as "3.1 Revenue" or "12. Borrowings".
+# Each number part has one or two digits ("310,000" and "2025 Revenue" do not match).
+# The first word after the number is kept, to check that it is not a month.
+NUMBERED_HEADING = re.compile(r"^\d{1,2}(\.\d{1,2})*\.?\s+(?P<word>[A-Z][A-Za-z]*)")
+
+# Month names, full and short. "31 December 2025 31 December 2024" is the
+# column header of a statement, not a heading. Compared in lower case.
+MONTH_NAMES = {
+    "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "october", "november", "december",
+    "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+}  # fmt: skip
 
 
 # One chunk before it is stored: where it comes from, and its text.
@@ -52,13 +63,24 @@ class Block:
     lines: list[str]
 
 
+# A numbered heading, unless the word after the number is a month (a date).
+def is_numbered_heading(line: str) -> bool:
+    found = NUMBERED_HEADING.match(line)
+    if found is None:
+        return False
+    first_word = found.group("word").lower()
+    if first_word in MONTH_NAMES:
+        return False
+    return True
+
+
 def is_heading(line: str) -> bool:
     if len(line) > MOST_HEADING_CHARACTERS:
         return False
     for pattern in HEADING_PATTERNS:
         if pattern.match(line):
             return True
-    return False
+    return is_numbered_heading(line)
 
 
 # The text that is turned into a vector: the section, then the chunk text (rule 9).

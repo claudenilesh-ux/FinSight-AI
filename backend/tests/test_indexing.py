@@ -20,7 +20,7 @@ from arq import Retry
 from arq.connections import RedisSettings, create_pool
 from arq.worker import Worker
 from sqlalchemy import func, select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DataError, OperationalError
 from sqlalchemy.orm import Session
 
 import ai.gateway
@@ -151,7 +151,8 @@ def job_settings(index_timeout: float = 600, job_timeout: float = 120) -> JobSet
 class FakeEmbedder(Embedder):
     """An embedding model for tests. It counts calls and calls in flight (across jobs).
 
-    answer: "good" (the mock's vectors), "nan" (unusable), "wrong_size" (size numbers),
+    answer: "good" (the mock's vectors), "nan" (unusable), "huge" (too big for float32),
+    "wrong_size" (size numbers),
     or an exception to raise.
     """
 
@@ -191,6 +192,9 @@ class FakeEmbedder(Embedder):
         for one_text in texts:
             if self.answer == "nan":
                 vectors.append([math.nan] * 768)
+            elif self.answer == "huge":
+                # Finite, but too big for pgvector's 32-bit floats.
+                vectors.append([1e39] * 768)
             elif self.answer == "wrong_size":
                 vectors.append([0.5] * self.size)
             else:
@@ -546,6 +550,7 @@ def failing_ctx(kind: str) -> tuple[dict, FakeEmbedder]:
         embedder = FakeEmbedder(answer="nan")
         return make_ctx(embedder), embedder
     if kind == "unexpected":
+        # The gateway logs it as an error attempt and ends with ModelUnavailableError.
         embedder = FakeEmbedder(answer=KeyError("Gulf Crescent Bank"))
         return make_ctx(embedder), embedder
     # The job's own timeout, shorter than one request.
@@ -595,24 +600,54 @@ def test_a_wrong_vector_size_fails_at_once(no_gateway_waits):
     assert document.search_tries == 1
 
 
-def test_the_warning_line_holds_only_id_try_and_error_type(no_gateway_waits, caplog):
-    case_id = new_case()
-    document_id = new_ready_document(case_id)
-    ctx, _ = failing_ctx("unexpected")
-    with caplog.at_level(logging.WARNING, logger="jobs"):
-        with pytest.raises(Retry):
-            run_index(ctx, document_id)
+def job_warnings(caplog) -> list[str]:
     warnings = []
     for record in caplog.records:
         if record.name == "jobs" and record.levelno == logging.WARNING:
             warnings.append(record.getMessage())
+    return warnings
+
+
+# An unexpected error from the embedding model: the gateway turns it into
+# ModelUnavailableError (its own log line names only "KeyError").
+def test_the_warning_line_holds_only_id_try_and_error_type(no_gateway_waits, caplog):
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+    ctx, _ = failing_ctx("unexpected")
+    # The last set_level also sets the capture level, so INFO comes last.
+    caplog.set_level(logging.WARNING, logger="jobs")
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    with pytest.raises(Retry):
+        run_index(ctx, document_id)
+    warnings = job_warnings(caplog)
     assert len(warnings) == 1
     assert str(document_id) in warnings[0]
     assert "try 1" in warnings[0]
-    assert "KeyError" in warnings[0]
+    assert "ModelUnavailableError" in warnings[0]
+    assert "detail=unexpected error: KeyError" in caplog.text
     # Not the error's message (here: text from the file), and no chunk text.
     assert "Gulf Crescent" not in caplog.text
     assert "working capital" not in caplog.text
+
+
+# An unexpected error in the job itself, outside the gateway (R12).
+def test_an_unexpected_error_in_the_job_is_named_by_type_only(monkeypatch, caplog):
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+
+    def broken_chunking(pages):
+        raise KeyError("Gulf Crescent Bank")
+
+    monkeypatch.setattr(jobs.indexing, "make_chunks", broken_chunking)
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        with pytest.raises(Retry):
+            run_index(make_ctx(FakeEmbedder()), document_id)
+    warnings = job_warnings(caplog)
+    assert len(warnings) == 1
+    assert "try 1" in warnings[0]
+    assert "KeyError" in warnings[0]
+    assert "Gulf Crescent" not in caplog.text
+    assert get_document(document_id).search_tries == 1
 
 
 def test_a_database_error_before_the_turn_retries_without_counting(monkeypatch):
@@ -681,6 +716,79 @@ def test_a_database_error_while_saving_gives_the_try_back(monkeypatch):
     assert retry.value.defer_score == 10_000
     assert get_document(document_id).search_tries == 0
     assert count_chunks(document_id) == 0
+
+
+# The premise of the next tests: pgvector keeps 32-bit floats and refuses 1e39.
+def test_pgvector_refuses_a_value_too_big_for_float32():
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+    drafts = [ChunkDraft(page_number=1, chunk_index=0, section=None, text="chunk 0")]
+    vector = mock_vector("big")
+    vector[5] = 1e39
+    with pytest.raises(DataError):
+        run_write(save_chunks, document_id, drafts, [vector], MOCK_EMBEDDING_MODEL)
+    assert count_chunks(document_id) == 0
+
+
+# The largest float32 is stored, so the gateway's limit is not too strict.
+def test_pgvector_stores_the_float32_maximum():
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+    drafts = [ChunkDraft(page_number=1, chunk_index=0, section=None, text="chunk 0")]
+    vector = mock_vector("big")
+    vector[5] = ai.gateway.FLOAT32_MAX
+    vector[6] = -ai.gateway.FLOAT32_MAX
+    assert run_write(save_chunks, document_id, drafts, [vector], MOCK_EMBEDDING_MODEL) == "indexed"
+    assert count_chunks(document_id) == 1
+
+
+# A model that gives values too big for float32: retried, then failed (never a loop).
+def test_values_too_big_for_float32_end_failed(no_gateway_waits):
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+    embedder = FakeEmbedder(answer="huge")
+    for expected_tries in [1, 2]:
+        with pytest.raises(Retry):
+            run_index(make_ctx(embedder), document_id)
+        assert get_document(document_id).search_tries == expected_tries
+    assert run_index(make_ctx(embedder), document_id) == "failed"
+    document = get_document(document_id)
+    assert document.search_status == "failed"
+    assert document.search_error == FIXED_INDEX_ERROR
+    assert count_chunks(document_id) == 0
+
+
+def data_error_on_save(session, document_id, drafts, vectors, model):
+    raise DataError("INSERT", {}, Exception("value out of range"))
+
+
+# A DataError is the data's fault, not the database's: the same save fails the
+# same way every time, so the try stays counted and the document ends "failed".
+def test_a_data_error_while_saving_counts_the_try(monkeypatch):
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+    monkeypatch.setattr(jobs.indexing, "save_chunks", data_error_on_save)
+    with pytest.raises(Retry) as retry:
+        run_index(make_ctx(FakeEmbedder()), document_id)
+    assert retry.value.defer_score == 10_000
+    assert get_document(document_id).search_tries == 1
+
+
+def test_a_data_error_while_saving_on_try_3_fails_the_document(monkeypatch, caplog):
+    case_id = new_case()
+    document_id = new_ready_document(case_id)
+    set_columns(document_id, search_tries=2)
+    monkeypatch.setattr(jobs.indexing, "save_chunks", data_error_on_save)
+    caplog.set_level(logging.WARNING, logger="jobs")
+    assert run_index(make_ctx(FakeEmbedder()), document_id) == "failed"
+    document = get_document(document_id)
+    assert document.search_status == "failed"
+    assert document.search_error == FIXED_INDEX_ERROR
+    assert document.search_tries == 3
+    assert document.search_model == MOCK_EMBEDDING_MODEL
+    assert "DataError" in caplog.text
+    # Never the error's message (it could hold a value or text).
+    assert "out of range" not in caplog.text
 
 
 # Drafts that are made up, so a test can ask for any number of chunks.

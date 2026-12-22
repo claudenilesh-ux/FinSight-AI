@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import httpx2
 import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ from ai.providers import (
     MOCK_EMBEDDING_MODEL,
     EmbeddingAnswer,
     Embedder,
+    OllamaEmbedder,
     ProviderUnavailable,
     get_embedder,
 )
@@ -83,7 +85,8 @@ def set_document_columns(document_id, **values) -> None:
         session.commit()
 
 
-# A fake embedding model. "down" raises ProviderUnavailable, "small" gives 384 numbers,
+# A fake embedding model. "down" raises ProviderUnavailable, "broken" raises KeyError,
+# "small" gives 384 numbers,
 # "nan" gives a vector with a NaN, "fixed" gives the vector it was built with.
 # It counts its calls, and its model is the mock's, so the chunks count as current.
 class FakeEmbedder(Embedder):
@@ -102,6 +105,9 @@ class FakeEmbedder(Embedder):
         self.calls = self.calls + 1
         if self.behaviour == "down":
             raise ProviderUnavailable("connection refused")
+        if self.behaviour == "broken":
+            # An error the provider did not expect, like a bug in it.
+            raise KeyError("embeddings")
         vectors = []
         for _ in texts:
             if self.behaviour == "small":
@@ -738,6 +744,52 @@ def test_model_down_gives_503_for_hybrid_and_vector_and_keyword_still_works(
     assert answer["results"][0]["section"] == "Note 5. Bank facilities and covenants"
     assert answer["results"][0]["page_number"] == 3
     assert embedder.calls == calls_before_keyword
+
+
+# A bad OLLAMA_URL: httpx2 refuses the address itself. The model name is the mock's,
+# so the chunks indexed with the mock count as the current model's (R17).
+@pytest.mark.parametrize("url", ["http://[bad", "http://[bad]", "http://localhost:99999"])
+def test_a_bad_ollama_url_gives_503(indexed_case, monkeypatch, caplog, no_gateway_waits, url):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_URL", url)
+    monkeypatch.setenv("OLLAMA_EMBED_MODEL", MOCK_EMBEDDING_MODEL)
+    caplog.set_level(logging.INFO, logger="ai")
+    for mode in ("hybrid", "vector"):
+        answer = search(indexed_case["case_id"], BANK_QUESTION, mode, expected_status=503)
+        assert answer["detail"] == (
+            "Search is not available right now: the embedding model could not be reached."
+        )
+    # Every attempt has its log line (3 per search).
+    assert caplog.text.count("embedding call:") == 6
+    answer = search(indexed_case["case_id"], BANK_QUESTION, "keyword")
+    assert answer["results"][0]["page_number"] == 3
+
+
+# An answer httpx2 cannot decode (for example broken gzip data).
+def test_an_answer_that_cannot_be_decoded_gives_503(indexed_case, use_embedder, caplog, no_gateway_waits):
+    def answer(request):
+        raise httpx2.DecodingError("bad gzip data", request=request)
+
+    transport = httpx2.MockTransport(answer)
+    use_embedder(OllamaEmbedder("http://ollama.test", MOCK_EMBEDDING_MODEL, transport=transport))
+    caplog.set_level(logging.INFO, logger="ai")
+    answer = search(indexed_case["case_id"], BANK_QUESTION, "vector", expected_status=503)
+    assert answer["detail"] == (
+        "Search is not available right now: the embedding model could not be reached."
+    )
+    assert caplog.text.count("result=error") == 3
+
+
+# Any other error from a provider: still a 503 with an attempt log line, never a 500.
+def test_an_unexpected_provider_error_gives_503(indexed_case, use_embedder, caplog, no_gateway_waits):
+    embedder = use_embedder(FakeEmbedder("broken"))
+    caplog.set_level(logging.INFO, logger="ai")
+    answer = search(indexed_case["case_id"], BANK_QUESTION, "hybrid", expected_status=503)
+    assert answer["detail"] == (
+        "Search is not available right now: the embedding model could not be reached."
+    )
+    assert embedder.calls == 3
+    assert caplog.text.count("detail=unexpected error: KeyError") == 3
 
 
 @pytest.mark.parametrize("behaviour", ["small", "nan"])
