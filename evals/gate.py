@@ -590,12 +590,19 @@ def baseline_document(run: dict, accepted_drops: list[dict]) -> dict:
     }
 
 
+# The embedding model of every CI run (the same name as in run.py).
+MOCK_EMBEDDING_MODEL = "mock-hash-v1"
+
+
 def refusal_reason(run: dict) -> str | None:
     """Why a run cannot become the baseline, or None when it can."""
     if not run["full_run"]:
         return "it is not a full run (it named suites)"
     if run["provider"] != "mock":
         return f"its provider is {run['provider']}, not mock"
+    # CI always uses the mock embedding; a baseline from another one could never be compared.
+    if run["embedding_model"] != MOCK_EMBEDDING_MODEL:
+        return f"its embedding model is {run['embedding_model']}, not {MOCK_EMBEDDING_MODEL}"
     if not run["prompts_folder_default"]:
         return "it used another prompts folder (--prompts-folder)"
     if not run["passed"] or run["rows_passed"] != run["rows_total"]:

@@ -565,6 +565,17 @@ def test_g20_ollama_run_is_refused(tmp_path, capsys):
     assert baseline_path.read_text() == before
 
 
+def test_g20_run_with_the_ollama_embedding_is_refused(tmp_path, capsys):
+    # PR 14 review: a mock run with --embedding ollama is not comparable with CI's runs.
+    run = make_run()
+    run["embedding_model"] = "nomic-embed-text"
+    before = json.dumps(make_baseline())
+    code, output, baseline_path = update_baseline(tmp_path, capsys, run, make_baseline())
+    assert code == 2, output
+    assert "embedding" in output
+    assert baseline_path.read_text() == before
+
+
 def test_g21_lower_metric_without_allow_drop_is_refused(tmp_path, capsys):
     run = make_run()
     find(run, "ask", "citation_accuracy").update({"value": 0.7059, "detail": "12 of 17"})
