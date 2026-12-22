@@ -41,8 +41,6 @@ from test_review_lease import (
 
 # The claimed lease at the defaults: one worker lock.
 CLAIM_SECONDS = 760
-# The backstop at the defaults: (2 + 1) x 2 x 760 seconds.
-BACKSTOP_SECONDS = 4560
 
 
 # The "jobs" logger stops passing its lines up once a test has run the worker's startup
@@ -333,20 +331,111 @@ def test_old_single_runs_are_not_the_review_sweeps():
     assert run_row(single).status == "queued"
 
 
-# M4: the backstop ends any running review that started 4,560 s ago, even with a lease.
-@pytest.mark.parametrize("age, ended", [(BACKSTOP_SECONDS + 1, True), (BACKSTOP_SECONDS - 1, False)])
-def test_the_backstop_ends_a_review_running_too_long(age, ended):
-    run_id, token = leased_run(new_case(), seconds_left=10)
-    make_started_long_ago(run_id, age)
+# PR 13 review: a review left running overnight (the laptop slept, the worker was
+# stopped) is claimed at the next start and goes on. The old backstop counted from
+# started_at and ended it in the same sweep that had just claimed it.
+def test_a_review_left_running_overnight_is_claimed_and_not_ended():
+    run_id, token = leased_run(new_case(), seconds_left=-1)
+    make_started_long_ago(run_id, 10 * 3600)
+    insert_checkpoint_rows(run_id)
+    # Setup check: the lease ran out, nothing claimed yet, the checkpoints are there.
+    assert lease_seconds_left(run_id) < 0
+    assert run_row(run_id).claims == 0
+    assert all_rows(run_id) == (1, 1, 1)
+    queue = FakeQueue()
 
-    result = end_old_reviews(job_settings())
+    claimed, ended, removed = sweep_reviews_now(job_settings(), queue)
 
-    if ended:
-        assert len(result) == 1
-        assert (run_row(run_id).status, run_row(run_id).stop_reason) == ("stopped", "interrupted")
+    assert (claimed, ended) == (1, 0)
+    run = run_row(run_id)
+    assert (run.status, run.claims, run.resumes) == ("running", 1, 0)
+    assert queue.enqueued_resumes == [(run_id, 1)]
+    assert all_rows(run_id) == (1, 1, 1)
+
+
+# M4 (changed after the PR 13 review): a running review whose lease ran out after
+# three claims whose resume job never started is ended, not claimed a fourth time.
+# Each row: claims, resumes, seconds the lease has left, ended, claimed.
+@pytest.mark.parametrize(
+    "claims, resumes, seconds_left, ended, claimed",
+    [
+        (3, 0, -1, True, False),
+        (3, 0, 10, False, False),
+        (2, 0, -1, False, True),
+        (4, 1, -1, True, False),
+        (3, 1, -1, False, True),
+    ],
+)
+def test_a_review_whose_claims_never_start_is_ended(
+    claims, resumes, seconds_left, ended, claimed
+):
+    run_id, token = leased_run(new_case(), seconds_left=seconds_left)
+    set_run(run_id, claims=claims, resumes=resumes)
+    add_running_task(run_id)
+    insert_checkpoint_rows(run_id)
+    # Setup check: the lease is as the row says.
+    if seconds_left < 0:
+        assert lease_seconds_left(run_id) < 0
     else:
-        assert result == []
-        assert run_row(run_id).status == "running"
+        assert lease_seconds_left(run_id) > 0
+    queue = FakeQueue()
+
+    claimed_count, ended_count, removed = sweep_reviews_now(job_settings(), queue)
+
+    run = run_row(run_id)
+    if ended:
+        assert (claimed_count, ended_count) == (0, 1)
+        assert (run.status, run.stop_reason) == ("stopped", "interrupted")
+        assert run.claims == claims
+        assert run.lease_until is None
+        assert task_status(run_id) == ("stopped", "interrupted", True)
+        assert all_rows(run_id) == (0, 0, 0)
+    else:
+        assert ended_count == 0
+        assert run.status == "running"
+        assert all_rows(run_id) == (1, 1, 1)
+    if claimed:
+        assert claimed_count == 1
+        assert run.claims == claims + 1
+        assert queue.enqueued_resumes == [(run_id, claims + 1)]
+    else:
+        assert queue.enqueued_resumes == []
+
+
+# Redis down: each sweep claims, cannot queue and gives the lease back (expired at
+# once). The third such claim is the third that never started, so the end step of the
+# same sweep ends the run instead of leaving it for a fourth claim.
+def test_a_review_that_can_never_be_queued_is_ended_at_the_third_claim():
+    run_id, token = leased_run(new_case(), seconds_left=-1)
+    queue = FakeQueue()
+    queue.reachable = False
+
+    for claim in [1, 2]:
+        claimed, ended, removed = sweep_reviews_now(job_settings(), queue)
+        assert (claimed, ended) == (1, 0)
+        assert (run_row(run_id).status, run_row(run_id).claims) == ("running", claim)
+
+    claimed, ended, removed = sweep_reviews_now(job_settings(), queue)
+
+    assert (claimed, ended) == (1, 1)
+    run = run_row(run_id)
+    assert (run.status, run.stop_reason, run.claims) == ("stopped", "interrupted", 3)
+    # A fourth sweep finds nothing to do.
+    assert sweep_reviews_now(job_settings(), queue) == (0, 0, 0)
+
+
+# Step (c) on its own (without the claim before it): an expired lease alone, or fewer
+# than three claims that never started, does not end a run.
+@pytest.mark.parametrize("claims, resumes", [(0, 0), (2, 0), (3, 1)])
+def test_the_end_step_needs_three_claims_that_never_started(claims, resumes):
+    run_id, token = leased_run(new_case(), seconds_left=-1)
+    set_run(run_id, claims=claims, resumes=resumes)
+    make_started_long_ago(run_id, 10 * 3600)
+    # Setup check: the lease ran out.
+    assert lease_seconds_left(run_id) < 0
+
+    assert end_old_reviews(job_settings()) == []
+    assert run_row(run_id).status == "running"
 
 
 # ---------- S5: a guarded write and an ending sweep at the same moment ----------
@@ -407,22 +496,20 @@ def test_a_write_and_the_end_of_a_spent_run_at_the_same_moment_exactly_one_wins(
     assert len(outcomes) == 20
 
 
-# Minor 7: one round for (c)'s backstop. Its condition does not look at the lease, so
-# a write that commits first is followed by the end (the run ran too long either way).
-# What must never happen is a write AFTER the end: the write either commits before the
-# end (its step is there) or raises LeaseLost and saves nothing.
-def test_a_write_and_the_backstop_at_the_same_moment_never_write_after_the_end():
-    run_id, token = leased_run(new_case(), seconds_left=10)
-    make_started_long_ago(run_id, BACKSTOP_SECONDS + 1)
+# Minor 7: one round for (c). Its condition needs an expired lease, so it behaves as
+# (b): a write that renews the lease first makes the sweep skip the run, and a write
+# after the end raises LeaseLost and saves nothing. Exactly one wins.
+def test_a_write_and_the_end_of_a_run_whose_claims_never_start_exactly_one_wins():
+    run_id, token = leased_run(new_case(), seconds_left=-1)
+    set_run(run_id, claims=3)
     lease = Lease(run_id=run_id, token=token, seconds=LEASE_SECONDS)
 
     saved, ended, steps, status = race_once(run_id, lease, end_old_reviews)
 
-    assert (ended, status) == (1, "stopped")
     if saved:
-        assert steps == 1
+        assert (ended, steps, status) == (0, 1, "running")
     else:
-        assert steps == 0
+        assert (ended, steps, status) == (1, 0, "stopped")
 
 
 # ---------- (d) Checkpoints that no running review needs ----------

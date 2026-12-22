@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, not_, or_, select, update
 from sqlalchemy.orm import Session
 
 from agents import review_loop
@@ -481,9 +481,24 @@ async def run_review_job(ctx: dict, run_id: str, claim: int | None = None) -> st
 # ---------- The review sweep (spec 08b, R11) ----------
 
 
+# A claim whose resume job never started counts no resume, so "claims - resumes" is the
+# number of claims whose job never started (lost in the queue, Redis down). After three
+# such claims the sweep stops claiming the run and ends it (M4, changed after the PR 13
+# review): without this limit a run whose resume jobs are always lost is claimed forever.
+MOST_CLAIMS_WITHOUT_START = 3
+
+
+# True (as SQL) for a review run that has had MOST_CLAIMS_WITHOUT_START claims whose
+# resume job never started.
+def too_many_claims_without_start():
+    claims_without_start = AgentRunRow.claims - AgentRunRow.resumes
+    return claims_without_start >= MOST_CLAIMS_WITHOUT_START
+
+
 # (a) Claims every running review whose lease ran out (its worker died), with a new
 # token, the next claim number and a long lease (one worker lock, M4), and queues its
-# resume job. One UPDATE, so two sweeps at the same moment claim a run once. The token
+# resume job. A run with too many claims that never started is not claimed: step (c)
+# ends it. One UPDATE, so two sweeps at the same moment claim a run once. The token
 # is not returned (S1). Returns the claimed runs (id, claims, trace_id, resumes).
 def claim_lost_reviews(settings: JobSettings, queue) -> list:
     claim_seconds = review_claim_seconds(settings)
@@ -494,6 +509,7 @@ def claim_lost_reviews(settings: JobSettings, queue) -> list:
             AgentRunRow.status == "running",
             AgentRunRow.resumes < MOST_RESUMES,
             AgentRunRow.lease_until < func.now(),
+            not_(too_many_claims_without_start()),
         )
         .values(
             lease_token=func.gen_random_uuid(),
@@ -649,24 +665,28 @@ def end_spent_reviews(settings: JobSettings) -> list:
     return end_reviews_where(condition)
 
 
-# (c) Ends old reviews a lease never covered (S5, M4):
+# (c) Ends old reviews (S5, M4):
 #   - queued runs, and runs left "running" with no lease (from before spec 08b), whose
 #     status has not changed for 2 x the worker lock (spec 07's rule)
-#   - as a backstop, any running review that started more than
-#     (MOST_RESUMES + 1) x 2 x the worker lock ago (4,560 s at the defaults)
+#   - running reviews whose lease ran out after MOST_CLAIMS_WITHOUT_START claims whose
+#     resume job never started (changed after the PR 13 review: the old backstop
+#     counted from started_at and ended a run the same sweep had just claimed). A run
+#     claimed in this sweep has a fresh lease, so this never ends it.
 def end_old_reviews(settings: JobSettings) -> list:
     lock_seconds = worker_lock_seconds(settings)
     lost_cutoff = func.now() - timedelta(seconds=2 * lock_seconds)
-    backstop_seconds = (MOST_RESUMES + 1) * 2 * lock_seconds
-    backstop_cutoff = func.now() - timedelta(seconds=backstop_seconds)
 
     never_leased = or_(
         AgentRunRow.status == "queued",
         and_(AgentRunRow.status == "running", AgentRunRow.lease_until.is_(None)),
     )
     lost = and_(never_leased, AgentRunRow.status_changed_at < lost_cutoff)
-    too_long = and_(AgentRunRow.status == "running", AgentRunRow.started_at < backstop_cutoff)
-    return end_reviews_where(or_(lost, too_long))
+    claims_never_start = and_(
+        AgentRunRow.status == "running",
+        AgentRunRow.lease_until < func.now(),
+        too_many_claims_without_start(),
+    )
+    return end_reviews_where(or_(lost, claims_never_start))
 
 
 # (d) Deletes the checkpoints of threads that are not a queued or running review run
