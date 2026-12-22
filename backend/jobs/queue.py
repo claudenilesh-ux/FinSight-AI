@@ -22,6 +22,8 @@ logger = logging.getLogger("jobs")
 PROCESS_DOCUMENT = "process_document"
 # The name of the search index job in jobs/indexing.py (spec 05).
 INDEX_DOCUMENT = "index_document"
+# The name of the memo agent job in jobs/agent.py (spec 07).
+RUN_AGENT = "run_agent"
 # The API gives up on Redis after this long, so an upload still answers quickly.
 ENQUEUE_DEADLINE_SECONDS = 1.5
 # The health check waits at most this long for Redis.
@@ -37,6 +39,11 @@ def job_id_for(document_id: UUID | str) -> str:
 # The same for the search index job: one job id per document.
 def index_job_id_for(document_id: UUID | str) -> str:
     return f"index-document:{document_id}"
+
+
+# The same for the agent job: one job id per run.
+def agent_job_id_for(run_id: UUID | str) -> str:
+    return f"agent-run:{run_id}"
 
 
 # Redis settings for the API: try once, and wait at most 1 second for a connection.
@@ -89,6 +96,38 @@ def enqueue_document(document_id: UUID) -> bool:
     return True
 
 
+# Open a short-lived connection, put the agent job on the queue, close the connection.
+async def put_agent_job(run_id: UUID, settings: RedisSettings) -> None:
+    connection = await create_pool(settings)
+    try:
+        await connection.enqueue_job(RUN_AGENT, str(run_id), _job_id=agent_job_id_for(run_id))
+    finally:
+        await connection.aclose()
+
+
+# Queue the agent job for one run (spec 07, R1). Returns False when Redis cannot be
+# reached; the route then ends the run with "queue_unavailable" and answers 503.
+# Sync, like enqueue_document, for the same reason.
+def enqueue_agent_run(run_id: UUID) -> bool:
+    # Step 1: read REDIS_URL and build the connection settings.
+    try:
+        settings = api_redis_settings()
+    except SettingsError as error:
+        logger.warning("Could not queue agent run %s: %s", run_id, error)
+        return False
+    except (RuntimeError, ValueError) as error:
+        logger.warning("Could not queue agent run %s: %s", run_id, type(error).__name__)
+        return False
+
+    # Step 2: connect and put the job on the queue, within the deadline.
+    try:
+        asyncio.run(asyncio.wait_for(put_agent_job(run_id, settings), ENQUEUE_DEADLINE_SECONDS))
+    except (OSError, redis.RedisError, TimeoutError) as error:
+        logger.warning("Could not queue agent run %s: %s", run_id, type(error).__name__)
+        return False
+    return True
+
+
 # The Redis client for the health check, with at most 3 seconds for each wait.
 # Options written in REDIS_URL (for example ?socket_timeout=60) would win over options
 # given to from_url, so the address is read first and the two timeouts are set after
@@ -136,15 +175,19 @@ class RedisQueue:
     def enqueue_document(self, document_id: UUID) -> bool:
         return enqueue_document(document_id)
 
+    def enqueue_agent_run(self, run_id: UUID) -> bool:
+        return enqueue_agent_run(run_id)
+
     def queue_is_reachable(self) -> bool:
         return queue_is_reachable()
 
 
 class FakeQueue:
-    """A queue for tests: it only writes down which documents were queued."""
+    """A queue for tests: it only writes down which documents and agent runs were queued."""
 
     def __init__(self) -> None:
         self.enqueued: list[UUID] = []
+        self.enqueued_runs: list[UUID] = []
         # A test sets this to False to act as if Redis were down.
         self.reachable = True
 
@@ -152,6 +195,12 @@ class FakeQueue:
         if not self.reachable:
             return False
         self.enqueued.append(document_id)
+        return True
+
+    def enqueue_agent_run(self, run_id: UUID) -> bool:
+        if not self.reachable:
+            return False
+        self.enqueued_runs.append(run_id)
         return True
 
     def queue_is_reachable(self) -> bool:

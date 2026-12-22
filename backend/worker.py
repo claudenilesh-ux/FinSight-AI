@@ -5,7 +5,8 @@
 # It takes "read this PDF" jobs from Redis (put there by the API, jobs/queue.py),
 # reads the pages in a pool of processes (pdf/parallel.py) and saves them
 # (jobs/documents.py). Then it indexes each ready document for search
-# (jobs/indexing.py, spec 05). Once a minute it re-queues documents whose job was lost.
+# (jobs/indexing.py, spec 05). It also runs the memo agent (jobs/agent.py, spec 07).
+# Once a minute it re-queues documents whose job was lost and ends lost agent runs.
 
 import asyncio
 import logging
@@ -16,17 +17,26 @@ from arq.connections import RedisSettings
 
 import ai.settings
 import jobs.settings
+from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.indexing import INDEX_ARQ_MOST_TRIES, IndexingTurn, index_document, sweep_search_index
-from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT
+from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT, RUN_AGENT
 from jobs.settings import JobSettings, read_job_settings
-from jobs.time_limits import JOBS_AT_ONCE, arq_index_timeout, arq_job_timeout
+from jobs.time_limits import (
+    JOBS_AT_ONCE,
+    arq_agent_timeout,
+    arq_index_timeout,
+    arq_job_timeout,
+    llm_deadline_seconds,
+)
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
 
 # The most runs arq allows for one job (see WorkerSettings.max_tries).
 ARQ_SAFETY_MOST_TRIES = 50
+# An agent run is never run twice: a lost run is ended by the sweep (spec 07, R17).
+AGENT_ARQ_MOST_TRIES = 1
 
 # Check the settings when the worker starts: a wrong value stops it with a clear message.
 # The job settings and the AI settings (the embedding model, spec 05 R8) have two
@@ -105,6 +115,11 @@ async def startup(ctx: dict) -> None:
         await sweep_search_index(ctx)
     except Exception as error:
         logger.warning("The startup index sweep failed: %s", type(error).__name__)
+    # Then agent runs lost when the last worker stopped (spec 07, R17).
+    try:
+        await sweep_agent_runs(ctx)
+    except Exception as error:
+        logger.warning("The startup agent sweep failed: %s", type(error).__name__)
 
 
 # Runs once when the worker stops.
@@ -129,15 +144,26 @@ def worker_functions(settings: JobSettings) -> list:
         timeout=arq_index_timeout(settings.index_timeout_seconds),
         max_tries=INDEX_ARQ_MOST_TRIES,
     )
-    return [reading, indexing]
+    # The memo agent (spec 07, R13): its own time limit plus one more step.
+    agent = func(
+        run_agent_job,
+        name=RUN_AGENT,
+        timeout=arq_agent_timeout(settings.agent_timeout_seconds, llm_deadline_seconds()),
+        max_tries=AGENT_ARQ_MOST_TRIES,
+    )
+    return [reading, indexing, agent]
 
 
 class WorkerSettings:
     """What the arq command reads to start the worker (spec 04 R8, spec 05 R15)."""
 
     functions = worker_functions(SETTINGS)
-    # Both sweeps every minute, at second 0.
-    cron_jobs = [cron(sweep_documents, second=0), cron(sweep_search_index, second=0)]
+    # The three sweeps every minute, at second 0.
+    cron_jobs = [
+        cron(sweep_documents, second=0),
+        cron(sweep_search_index, second=0),
+        cron(sweep_agent_runs, second=0),
+    ]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(SETTINGS.redis_url)

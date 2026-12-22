@@ -3,7 +3,7 @@
 import { HttpEventType, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { AskEvent, CasesApi, parseServerSentEvents } from './cases-api';
+import { AskEvent, CasesApi, MemoDecision, MemoEdit, parseServerSentEvents } from './cases-api';
 
 const ROUTING = 'event: status\ndata: {"stage": "routing"}\n\n';
 const SEARCHING = 'event: status\ndata: {"stage": "searching"}\n\n';
@@ -116,4 +116,59 @@ it('cancels the request when the subscriber unsubscribes', () => {
   const request = http.expectOne('/api/cases/case-1/ask');
   subscription.unsubscribe();
   expect(request.cancelled).toBe(true);
+});
+
+// ---------- Agent runs and memos (spec 07, R24) ----------
+
+const EDIT: MemoEdit = {
+  reviewer: 'Layla',
+  comment: null,
+  version: 1,
+  sections: [
+    {
+      section: 'ratios',
+      claims: [
+        {
+          template: 'Debt service coverage is {ratio:debt_service_coverage}.',
+          citations: [{ ratio: 'debt_service_coverage' }],
+        },
+      ],
+    },
+  ],
+};
+const DECISION: MemoDecision = { reviewer: 'Layla', comment: 'Not enough detail.', version: 2 };
+
+// Each row: what the test calls, then the method, URL and body the API should get.
+const CALLS: [string, (api: CasesApi) => unknown, string, string, unknown][] = [
+  ['startAgentRun', (api) => api.startAgentRun('c1'), 'POST', '/api/cases/c1/agent-runs', null],
+  ['listAgentRuns', (api) => api.listAgentRuns('c1'), 'GET', '/api/cases/c1/agent-runs', null],
+  ['getAgentRun', (api) => api.getAgentRun('c1', 'r1'), 'GET', '/api/cases/c1/agent-runs/r1', null],
+  ['listMemos', (api) => api.listMemos('c1'), 'GET', '/api/cases/c1/memos', null],
+  ['getMemo', (api) => api.getMemo('c1', 'm1'), 'GET', '/api/cases/c1/memos/m1', null],
+  ['editMemo', (api) => api.editMemo('c1', 'm1', EDIT), 'PUT', '/api/cases/c1/memos/m1', EDIT],
+  [
+    'approveMemo',
+    (api) => api.approveMemo('c1', 'm1', DECISION),
+    'POST',
+    '/api/cases/c1/memos/m1/approve',
+    DECISION,
+  ],
+  [
+    'rejectMemo',
+    (api) => api.rejectMemo('c1', 'm1', DECISION),
+    'POST',
+    '/api/cases/c1/memos/m1/reject',
+    DECISION,
+  ],
+];
+
+it.each(CALLS)('%s sends the right method, URL and body', (_name, call, method, url, body) => {
+  const { api, http } = setUp();
+  const answer = call(api) as { subscribe: () => void };
+  answer.subscribe();
+  const request = http.expectOne(url);
+  expect(request.request.method).toBe(method);
+  expect(request.request.body).toEqual(body);
+  request.flush({});
+  http.verify();
 });

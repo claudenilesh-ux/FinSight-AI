@@ -9,7 +9,7 @@
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from ai.explanations import PROMPT_NAME, explain_ratio, figures_used
 from ai.gateway import NUMBER_CHECK_FAILED, ModelOutputError, ModelUnavailableError
@@ -17,6 +17,8 @@ from ai.prompts import load_prompt
 from ai.providers import Provider, get_provider
 from database.connection import DbSession
 from routes.cases import analyse_case, get_case
+# reject_body lives in routes/common.py (spec 07); search.py still imports it from here.
+from routes.common import reject_body
 from validations.explanations import Explanation, Source
 from validations.results import Figure, Ratio
 
@@ -26,16 +28,6 @@ router = APIRouter()
 NOT_REACHABLE = "The language model could not be reached."
 NOT_USABLE = "The language model did not give a usable answer."
 NUMBER_NOT_IN_RESULTS = "The explanation contained a number that is not in the results."
-
-
-# Stops the request with 422 when it has a body: this endpoint takes none.
-# The web app calls http.post(url, null); Angular then sends no body at all.
-async def reject_body(request: Request) -> None:
-    body = await request.body()
-    if body.strip() != b"":
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="This endpoint takes no body."
-        )
 
 
 # The ratio with this name, or a 404 error.

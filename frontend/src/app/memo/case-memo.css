@@ -1,0 +1,250 @@
+/* Styles for the "Credit memo" panel only (case-memo.html).
+   Colours come from the theme variables in styles.css, so light and dark both work. */
+:host {
+  display: block;
+  margin-top: 2.5rem;
+}
+
+.memo-panel {
+  min-width: 0;
+}
+
+h2 {
+  margin-bottom: 0.75rem;
+}
+
+.start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.run-line {
+  min-height: 1.5rem;
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.error {
+  margin: 0.75rem 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.error p {
+  margin: 0 0 0.25rem;
+}
+
+.error ul,
+.memo-problems ul,
+.notes {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* The steps table scrolls sideways inside its own box at 375 px. */
+.trace {
+  margin-top: 1rem;
+  overflow-x: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.5rem 1rem;
+}
+
+.trace table {
+  font-size: 0.875rem;
+}
+
+.trace caption {
+  text-align: left;
+  font-weight: 500;
+  padding-bottom: 0.25rem;
+}
+
+.trace td,
+.trace th {
+  white-space: nowrap;
+}
+
+/* A result can be long: it wraps instead of making the table very wide. */
+.trace td.result {
+  min-width: 14rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The model's arguments, with their line breaks kept. */
+.arguments {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--field-fill);
+  border-left: 3px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.memo-document {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+.memo-document header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.badge {
+  padding: 0.0625rem 0.625rem;
+  border-radius: 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  background: var(--review-soft);
+  color: var(--review);
+}
+
+.badge.approved {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge.rejected {
+  background: var(--hover);
+  color: var(--danger);
+}
+
+.version {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.notice {
+  margin: 0.75rem 0;
+  font-weight: 500;
+}
+
+.decision {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.memo-section h3 {
+  margin: 1rem 0 0.5rem;
+  font-size: 1rem;
+}
+
+.claims {
+  margin: 0;
+  padding-left: 1.25rem;
+  line-height: 1.5;
+}
+
+.claims li {
+  overflow-wrap: anywhere;
+}
+
+.cite {
+  margin-left: 0.25rem;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.section-citations {
+  margin: 0.375rem 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.section-citations .cite {
+  margin-left: 0;
+}
+
+.label {
+  overflow-wrap: anywhere;
+}
+
+.notes {
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.memo-problems {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--review-soft);
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.memo-problems p {
+  margin: 0 0 0.25rem;
+  font-weight: 500;
+}
+
+.placeholder-help {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.edit-claim {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.edit-claim button.remove {
+  justify-self: start;
+}
+
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.review {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.field {
+  margin-bottom: 0.75rem;
+}
+
+.field label {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-weight: 500;
+}
+
+.field input {
+  width: 100%;
+  max-width: 20rem;
+  box-sizing: border-box;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.approve-note {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}

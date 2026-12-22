@@ -1,0 +1,219 @@
+<!-- The credit memo of the open case: the agent run, its steps and the draft (spec 07). -->
+<section class="memo-panel" aria-labelledby="memo-title">
+  <h2 id="memo-title">Credit memo</h2>
+  <div class="start">
+    <button type="button" class="primary" [disabled]="!canStart()" (click)="start()">
+      Draft a credit memo
+    </button>
+    <!-- Read out by screen readers when it changes. -->
+    <p class="run-line" aria-live="polite">{{ runText() }}</p>
+  </div>
+
+  @if (error(); as error) {
+    <div role="alert" class="error">
+      <p>{{ error.message }}</p>
+      @if (error.problems.length) {
+        <ul>
+          @for (problem of error.problems; track $index) {
+            <li>{{ problem }}</li>
+          }
+        </ul>
+      }
+    </div>
+  }
+
+  @if (run(); as run) {
+    @if (run.steps.length) {
+      <!-- The table scrolls inside this box, so the page never gets wider than the screen. -->
+      <div class="trace">
+        <table>
+          <caption>
+            Steps of the agent
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">Tool</th>
+              <th scope="col">Outcome</th>
+              <th scope="col">Progress</th>
+              <th scope="col">Result</th>
+              <th scope="col" class="number">Tokens</th>
+              <th scope="col" class="number">ms</th>
+              <th scope="col">Arguments</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (step of run.steps; track step.step_number) {
+              <tr class="step">
+                <td>{{ step.step_number }}</td>
+                <td>{{ step.tool ?? '—' }}</td>
+                <td>{{ step.outcome }}</td>
+                <td>{{ progressText(step) }}</td>
+                <td class="result">{{ result(step) }}</td>
+                <td class="number">{{ step.tokens_in + step.tokens_out }}</td>
+                <td class="number">{{ step.latency_ms }}</td>
+                <td>
+                  @if (hasArguments(step)) {
+                    <button
+                      type="button"
+                      class="link"
+                      [attr.aria-expanded]="isOpen(step)"
+                      (click)="toggle(step)"
+                    >
+                      details
+                    </button>
+                  }
+                </td>
+              </tr>
+              @if (isOpen(step)) {
+                <tr class="arguments-row">
+                  <td colspan="8">
+                    <!-- The model's words: plain text only. -->
+                    <pre class="arguments">{{ argumentsText(step) }}</pre>
+                  </td>
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+
+  @if (memo(); as memo) {
+    <article class="memo-document" aria-label="Memo">
+      <header>
+        <span [class]="'badge ' + memo.status">{{ badge(memo) }}</span>
+        <span class="version">Version {{ memo.version }}</span>
+      </header>
+      <p class="notice">
+        AI-drafted, needs review. FinSight does not approve or reject credit; a person decides.
+      </p>
+      @if (memo.status === 'approved') {
+        <p class="decision">
+          Approved by {{ memo.decided_by }}, {{ memo.decided_at | date: 'd MMM y HH:mm' }}
+        </p>
+      } @else if (memo.status === 'rejected') {
+        <p class="decision">Rejected by {{ memo.decided_by }}: {{ memo.decision_comment }}</p>
+      }
+
+      @if (editing(); as sections) {
+        <p class="placeholder-help">{{ placeholderHelp }}</p>
+        @for (section of sections; track section.section; let sectionIndex = $index) {
+          <section class="memo-section">
+            <h3>{{ section.title }}</h3>
+            @for (claim of section.claims; track $index; let claimIndex = $index) {
+              <div class="edit-claim">
+                <label [for]="'claim-' + sectionIndex + '-' + claimIndex">
+                  Claim {{ claimIndex + 1 }}
+                </label>
+                <textarea
+                  [id]="'claim-' + sectionIndex + '-' + claimIndex"
+                  rows="3"
+                  [value]="claim.template"
+                  (input)="onClaim(sectionIndex, claimIndex, $event)"
+                ></textarea>
+                <button
+                  type="button"
+                  class="remove"
+                  (click)="removeClaim(sectionIndex, claimIndex)"
+                >
+                  Remove claim
+                </button>
+              </div>
+            }
+          </section>
+        }
+      } @else {
+        @for (section of memo.sections; track section.section) {
+          <section class="memo-section">
+            <h3>{{ section.title }}</h3>
+            <ol class="claims">
+              @for (claim of section.claims; track $index) {
+                <li>
+                  {{ claim.text }}
+                  @for (number of claim.citations; track number) {
+                    <span class="cite">[{{ number }}]</span>
+                  }
+                </li>
+              }
+            </ol>
+            <ul class="section-citations">
+              @for (citation of sectionCitations(memo, section); track citation.number) {
+                <li>
+                  <span class="cite">[{{ citation.number }}]</span>
+                  {{ ' ' }}<span class="label">{{ citation.label }}</span>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      }
+
+      @if (memo.notes.length) {
+        <ul class="notes">
+          @for (note of memo.notes; track $index) {
+            <li>{{ note }}</li>
+          }
+        </ul>
+      }
+      @if (memo.problems.length) {
+        <div class="memo-problems">
+          <p>The memo cannot be approved until these are fixed:</p>
+          <ul>
+            @for (problem of memo.problems; track $index) {
+              <li>{{ problem }}</li>
+            }
+          </ul>
+        </div>
+      }
+
+      @if (memo.status === 'draft') {
+        <div class="review">
+          <div class="field">
+            <label for="memo-reviewer">Reviewer</label>
+            <input
+              id="memo-reviewer"
+              type="text"
+              autocomplete="name"
+              required
+              [attr.maxlength]="maxReviewer"
+              [value]="reviewer()"
+              (input)="onReviewer($event)"
+            />
+          </div>
+          <div class="field">
+            <label for="memo-comment">Comment (needed to reject)</label>
+            <textarea
+              id="memo-comment"
+              rows="2"
+              [attr.maxlength]="maxComment"
+              [value]="comment()"
+              (input)="onComment($event)"
+            ></textarea>
+          </div>
+          <div class="actions">
+            @if (editing()) {
+              <button type="button" class="primary" [disabled]="!canAct()" (click)="save()">
+                Save
+              </button>
+              <button type="button" (click)="cancelEditing()">Cancel</button>
+            } @else {
+              <button type="button" [disabled]="saving()" (click)="startEditing()">Edit</button>
+              <button
+                type="button"
+                class="primary"
+                [disabled]="!canAct() || !memo.can_approve"
+                (click)="approve()"
+              >
+                Approve memo
+              </button>
+              <button type="button" [disabled]="!canReject()" (click)="reject()">Reject</button>
+            }
+          </div>
+          <p class="approve-note">Approving makes this text final. It is not a credit decision.</p>
+        </div>
+      }
+    </article>
+  }
+</section>

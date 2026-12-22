@@ -139,12 +139,15 @@ def set_columns(document_id: UUID, **values) -> None:
         run_sql(f"UPDATE case_documents SET {column} = :value WHERE id = :id", {"id": document_id, "value": value})
 
 
-def job_settings(index_timeout: float = 600, job_timeout: float = 120) -> JobSettings:
+def job_settings(
+    index_timeout: float = 600, job_timeout: float = 120, agent_timeout: float = 300
+) -> JobSettings:
     return JobSettings(
         redis_url="redis://unused",
         job_timeout_seconds=job_timeout,
         processing_delay_seconds=0,
         index_timeout_seconds=index_timeout,
+        agent_timeout_seconds=agent_timeout,
     )
 
 
@@ -1049,11 +1052,13 @@ def test_the_sweep_queues_waiting_documents_older_than_30_seconds():
     assert queued_ids(fake_redis) == [str(old)]
 
 
-def test_the_sweep_queues_stuck_indexing_documents():
+def test_the_sweep_queues_stuck_indexing_documents(monkeypatch):
+    # The agent job's timeout uses one model call's deadline (spec 07, R13).
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     case_id = new_case()
     young = new_ready_document(case_id, filename="young.pdf")
     stuck = new_ready_document(case_id, filename="stuck.pdf")
-    # Twice the worker lock: 2 x (max(570, 750) + 10) = 1520 seconds.
+    # Twice the worker lock: 2 x (max(570, 750, 450) + 10) = 1520 seconds.
     make_search_old(young, 1519, "indexing")
     make_search_old(stuck, 1521, "indexing")
     fake_redis = FakeRedis()
@@ -1061,14 +1066,23 @@ def test_the_sweep_queues_stuck_indexing_documents():
     assert queued_ids(fake_redis) == [str(stuck)]
 
 
-def test_the_stuck_threshold_follows_the_worker_lock():
+@pytest.mark.parametrize(
+    "agent_timeout, threshold",
+    [
+        # The jobs eval's settings: 2 x (max(130, 210, 180) + 10) = 440 seconds.
+        (30, 440),
+        # The default agent timeout: its 450 s wins, 2 x (450 + 10) = 920 seconds.
+        (300, 920),
+    ],
+)
+def test_the_stuck_threshold_follows_the_worker_lock(monkeypatch, agent_timeout, threshold):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     case_id = new_case()
     document_id = new_ready_document(case_id)
-    # The jobs eval's settings: 2 x (max(130, 210) + 10) = 440 seconds.
-    settings = job_settings(index_timeout=60, job_timeout=10)
-    make_search_old(document_id, 439, "indexing")
+    settings = job_settings(index_timeout=60, job_timeout=10, agent_timeout=agent_timeout)
+    make_search_old(document_id, threshold - 1, "indexing")
     assert run_sweep(FakeRedis(), settings=settings) == 0
-    make_search_old(document_id, 441, "indexing")
+    make_search_old(document_id, threshold + 1, "indexing")
     assert run_sweep(FakeRedis(), settings=settings) == 1
 
 
@@ -1160,23 +1174,30 @@ def lock_of_a_real_worker(settings: JobSettings) -> float:
 
 
 @pytest.mark.parametrize(
-    "job_timeout, index_timeout, expected",
+    "job_timeout, index_timeout, agent_timeout, expected",
     [
-        # The defaults: the index job's 750 s wins.
-        (120, 600, 760),
-        # The reading job's 570 s wins.
-        (120, 60, 580),
-        # The jobs eval's settings: max(130, 210) + 10.
-        (10, 60, 220),
+        # The defaults: the index job's 750 s wins over 570 and the agent's 450.
+        (120, 600, 300, 760),
+        # The reading job's 570 s wins over 210 and 450.
+        (120, 60, 300, 580),
+        # The jobs eval's settings: max(130, 210, 180) + 10.
+        (10, 60, 30, 220),
+        # Why the eval sets AGENT_TIMEOUT_SECONDS=30: at 300 the agent's 450 s wins.
+        (10, 60, 300, 460),
     ],
 )
-def test_arqs_lock_is_worker_lock_seconds(job_timeout, index_timeout, expected):
-    settings = job_settings(index_timeout=index_timeout, job_timeout=job_timeout)
+def test_arqs_lock_is_worker_lock_seconds(monkeypatch, job_timeout, index_timeout, agent_timeout, expected):
+    # The agent job's timeout uses one model call's deadline (spec 07, R13).
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
+    settings = job_settings(
+        index_timeout=index_timeout, job_timeout=job_timeout, agent_timeout=agent_timeout
+    )
     assert worker_lock_seconds(settings) == expected
     assert lock_of_a_real_worker(settings) == expected
 
 
-def test_the_worker_uses_worker_functions_of_its_settings():
+def test_the_worker_uses_worker_functions_of_its_settings(monkeypatch):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "60")
     functions = worker.WorkerSettings.functions
     expected = worker.worker_functions(worker.SETTINGS)
     assert len(functions) == len(expected)
@@ -1246,6 +1267,7 @@ def test_time_limits_never_imports_a_job_module():
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imported.append(alias.name)
-    assert imported == ["jobs.settings", "pdf.parallel"]
+    # ai.settings gives LLM_DEADLINE_SECONDS for the agent job's timeout (spec 07, R13).
+    assert imported == ["ai.settings", "jobs.settings", "pdf.parallel"]
     assert "jobs.documents" not in imported
     assert "jobs.indexing" not in imported

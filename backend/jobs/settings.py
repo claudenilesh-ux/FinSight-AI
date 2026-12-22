@@ -27,6 +27,9 @@ class JobSettings:
     # The most embedding one document for search may take (60 to 1800, spec 05).
     # It has a default so the tests can build a JobSettings without it.
     index_timeout_seconds: float = 600
+    # The most one memo agent run may take (30 to 600, spec 07). A default for the
+    # same reason as above.
+    agent_timeout_seconds: float = 300
 
 
 # What a wrong REDIS_URL says. The value itself is not repeated: it can hold a password.
@@ -89,4 +92,5 @@ def read_job_settings() -> JobSettings:
         job_timeout_seconds=read_seconds("JOB_TIMEOUT_SECONDS", "120", 5, 600),
         processing_delay_seconds=read_seconds("PROCESSING_DELAY_SECONDS", "0", 0, 30),
         index_timeout_seconds=read_seconds("INDEX_TIMEOUT_SECONDS", "600", 60, 1800),
+        agent_timeout_seconds=read_seconds("AGENT_TIMEOUT_SECONDS", "300", 30, 600),
     )
