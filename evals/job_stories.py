@@ -164,12 +164,16 @@ def story_a_killed_worker_loses_no_job(api, lab):
     first.process.send_signal(signal.SIGKILL)
     first.process.wait()
 
-    # arq's lock on the job runs out after worker_lock_seconds (jobs/time_limits.py, spec 05 R15
-    # and spec 07 R13): max(reading job 3 x 10 + 10 + 2 x 30 + 30 = 130,
-    # index job 60 + 90 + 30 + 30 = 210, agent job 30 + 60 + 30 + 30 + 30 = 180) + 10
-    # = 220 seconds. Then the new worker takes the job. We wait 270 s, a margin of 50 s.
+    # arq's lock on the job runs out after worker_lock_seconds (jobs/time_limits.py, spec 05 R15,
+    # spec 07 R13 and spec 08b S6): max of the four job timeouts
+    #   reading job 3 x 10 + 10 + 2 x 30 + 30 = 130,
+    #   index job 60 + 90 + 30 + 30 = 210,
+    #   agent job 30 + 60 + 30 + 30 + 30 = 180,
+    #   review job 30 + 60 + 30 + 30 + 4 x 30 + 30 = 300 (the checkpoint saves, spec 08b)
+    # plus 10 = 310 seconds. Then the new worker takes the job. We wait 360 s, a margin of 50 s.
+    # (Before spec 08b's task 5 the lock is still 220 s, so the job is taken sooner.)
     lab.start_worker(short_lock)
-    ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 270)
+    ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 360)
     assert ready["status"] == "ready", ready
     assert ready["tries"] == 2
     assert ready["page_count"] == 20

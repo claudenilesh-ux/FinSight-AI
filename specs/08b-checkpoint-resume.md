@@ -288,6 +288,10 @@ Written first by the orchestrator (task 0), run and seen failing (`resumes` does
 
 Pass marks: everything above exactly as worked out (deterministic mock); the suite fails on any row not run.
 
+## Change after approval (2026-12-22)
+
+A parallel UI redesign (branch `feat/ui-redesign`) restyles every `.css` file. To avoid conflicts, task 6 renames nothing (M11 is narrowed): `roundText`, `round(task)` and the CSS class `.round` keep their names and no `.css` file changes; only the visible text becomes "attempt n", plus R19's "(resumed once)" / "(resumed twice)". The frontend test is renamed as M11 says.
+
 ## Tasks
 
 Each file belongs to one task only. Paths are under `backend/` unless they start with `evals/`, `frontend/`, `docs/` or a dot. At most three workers at once.
