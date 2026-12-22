@@ -1,4 +1,4 @@
-"""The graph library of spec 08a and what must not come with it (spec 08a, task 1)."""
+"""The graph libraries of specs 08a and 08b and what must not come with them."""
 
 import importlib.metadata
 import importlib.util
@@ -10,6 +10,10 @@ PINNED_VERSIONS = {
     "langgraph": "1.3.0",
     "langgraph-sdk": "0.4.15",
     "langsmith": "0.16.10",
+    # PostgreSQL checkpoints of the review (spec 08b); 3.3.0 needs meteorjson.
+    "langgraph-checkpoint-postgres": "3.2.1",
+    # Comes with the checkpointer; no pool is used (spec 08b).
+    "psycopg-pool": "3.3.4",
 }
 
 
@@ -31,8 +35,3 @@ def test_meteorjson_is_not_installed():
     """A JSON library with one release, 13 days old: the pins avoid it on purpose."""
     assert importlib.util.find_spec("meteorjson") is None
 
-
-def test_the_postgres_checkpointer_is_not_installed():
-    """The PostgreSQL checkpointer comes only with spec 08b."""
-    with pytest.raises(importlib.metadata.PackageNotFoundError):
-        importlib.metadata.version("langgraph-checkpoint-postgres")

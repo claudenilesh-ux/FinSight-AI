@@ -127,6 +127,10 @@ REVIEW_MOST_STEPS = 32
 # The whole review: 3 x 12,000 + 15,000 + 18,000 tokens.
 REVIEW_TOKEN_BUDGET = 69000
 
+# A review whose worker died is resumed from its checkpoint at most this many times
+# (spec 08b). A run that is lost again after that is ended "interrupted".
+MOST_RESUMES = 2
+
 # LangGraph's recursion limit for one run (graph steps, not agent steps).
 GRAPH_STEP_LIMIT = 25
 

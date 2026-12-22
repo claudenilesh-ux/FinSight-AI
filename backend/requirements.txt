@@ -21,6 +21,10 @@ langgraph==1.3.0
 langgraph-sdk==0.4.15
 # Comes with LangGraph; tracing is switched off at every graph call (spec 08a, R26). Never sends anything.
 langsmith==0.16.10
+# PostgreSQL checkpoints of the review, spec 08b; 3.3.0 needs meteorjson.
+langgraph-checkpoint-postgres==3.2.1
+# Comes with the checkpointer; no pool is used.
+psycopg-pool==3.3.4
 
 # Tests
 pytest==9.2.0

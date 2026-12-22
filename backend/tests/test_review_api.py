@@ -1,5 +1,6 @@
 """Starting and reading multi-agent reviews through the API (spec 08a, R1, R2, R20 e, R30)."""
 
+from datetime import datetime, timezone
 import re
 import threading
 from uuid import UUID, uuid4
@@ -475,3 +476,67 @@ def test_a_posted_review_runs_in_the_job_and_shows_its_agents_and_memo(case_a, c
     memo = client.get(f"/cases/{case_id}/memos/{detail['memo_id']}")
     assert memo.status_code == 200
     assert memo.json()["run_id"] == run_id
+
+
+# ---------- resumes (spec 08b, R18) ----------
+
+# The internal columns of a review's lease and claim: never in an API answer.
+HIDDEN_RUN_FIELDS = ["lease_token", "lease_until", "claims"]
+
+
+def assert_no_hidden_field(response_text: str) -> None:
+    for name in HIDDEN_RUN_FIELDS:
+        assert name not in response_text
+
+
+def test_a_resumed_review_is_listed_and_read_with_its_resumes(fake_queue):
+    case_id = new_case()
+    review_id = client.post(review_url(case_id)).json()["id"]
+    set_run(
+        review_id,
+        status="running",
+        lease_token=uuid4(),
+        lease_until=datetime.now(timezone.utc),
+        resumes=2,
+        claims=3,
+    )
+    # The setup really saved the row.
+    with Session(engine) as session:
+        row = session.get(AgentRunRow, UUID(review_id))
+        assert row.resumes == 2
+        assert row.claims == 3
+        assert row.lease_token is not None
+
+    listed = client.get(runs_url(case_id))
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["resumes"] == 2
+    assert_no_hidden_field(listed.text)
+
+    detail = client.get(f"{runs_url(case_id)}/{review_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["resumes"] == 2
+    assert_no_hidden_field(detail.text)
+
+
+def test_a_new_review_and_a_single_run_have_no_resumes(fake_queue):
+    case_id = new_case()
+    single_id = new_run(case_id)
+    set_run(single_id, status="stopped", stop_reason="timeout")
+
+    posted = client.post(review_url(case_id))
+    assert posted.status_code == 202, posted.text
+    assert posted.json()["resumes"] == 0
+    assert_no_hidden_field(posted.text)
+
+    single = client.get(f"{runs_url(case_id)}/{single_id}")
+    assert single.status_code == 200, single.text
+    assert single.json()["resumes"] == 0
+    assert_no_hidden_field(single.text)
+
+    listed = client.get(runs_url(case_id))
+    resumes_by_kind = {}
+    for run in listed.json():
+        resumes_by_kind[run["kind"]] = run["resumes"]
+    assert resumes_by_kind == {"single": 0, "review": 0}
+    assert_no_hidden_field(listed.text)

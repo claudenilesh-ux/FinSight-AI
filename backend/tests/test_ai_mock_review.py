@@ -83,16 +83,18 @@ STUBBORN_TEMPLATE = "{case:company_name} is approved for {case:requested_amount}
 MODES_ANSWERING_THE_REVIEW_AS_NORMAL = [
     "broken_json", "invent_number", "slow", "wrong_citation", "unsupported_claim",
     "break_limits", "always_abstain", "repeat_tool", "bad_tool_args", "over_budget",
-    "uncited_claim", "decision",
+    "uncited_claim", "decision", "slow_cash_flow",
 ]  # fmt: skip
 
 
 MOCK_ANALYST_SECONDS_AS_SHIPPED = ai.providers.MOCK_ANALYST_SECONDS
+MOCK_SLOW_CASH_FLOW_SECONDS_AS_SHIPPED = ai.providers.MOCK_SLOW_CASH_FLOW_SECONDS
 
 
 @pytest.fixture(autouse=True)
 def no_analyst_wait(monkeypatch):
     monkeypatch.setattr(ai.providers, "MOCK_ANALYST_SECONDS", 0)
+    monkeypatch.setattr(ai.providers, "MOCK_SLOW_CASH_FLOW_SECONDS", 0)
 
 
 # ---------- Building the data and asking the mock ----------
@@ -601,6 +603,53 @@ def test_the_list_of_modes_answering_as_normal_is_complete():
     assert sorted(MODES_ANSWERING_THE_REVIEW_AS_NORMAL + special) == sorted(MOCK_MODES)
 
 
+# ---------- Spec 08b: slow_cash_flow slows only the cash flow analyst (R14) ----------
+
+
+@pytest.fixture
+def recorded_waits(monkeypatch) -> list:
+    # Put the shipped waits back and record each wait instead of sleeping.
+    monkeypatch.setattr(ai.providers, "MOCK_ANALYST_SECONDS", MOCK_ANALYST_SECONDS_AS_SHIPPED)
+    monkeypatch.setattr(
+        ai.providers, "MOCK_SLOW_CASH_FLOW_SECONDS", MOCK_SLOW_CASH_FLOW_SECONDS_AS_SHIPPED
+    )
+    waits = []
+
+    def fake_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(ai.providers.time, "sleep", fake_sleep)
+    return waits
+
+
+def test_the_slow_cash_flow_wait_as_shipped():
+    assert MOCK_SLOW_CASH_FLOW_SECONDS_AS_SHIPPED == 3.0
+    assert MOCK_ANALYST_SECONDS_AS_SHIPPED == 0.2
+
+
+def test_slow_cash_flow_makes_each_cash_flow_answer_wait(recorded_waits):
+    ask("cash_flow_analyst", analyst_data("cash_flow_analyst"), "slow_cash_flow")
+    ask("cash_flow_analyst", analyst_after_two_steps("cash_flow_analyst"), "slow_cash_flow")
+    assert recorded_waits == [3.0, 3.0]
+
+
+@pytest.mark.parametrize("agent", ["balance_sheet_analyst", "profit_and_loss_analyst"])
+def test_slow_cash_flow_leaves_the_other_analysts_wait(recorded_waits, agent):
+    ask(agent, analyst_data(agent), "slow_cash_flow")
+    assert recorded_waits == [0.2]
+
+
+def test_slow_cash_flow_does_not_slow_the_risk_analyst_or_the_writer(recorded_waits):
+    ask("risk_analyst", risk_data(), "slow_cash_flow")
+    ask("writer", writer_data(), "slow_cash_flow")
+    assert recorded_waits == []
+
+
+def test_normal_mode_cash_flow_waits_the_usual_time(recorded_waits):
+    ask("cash_flow_analyst", analyst_data("cash_flow_analyst"), "normal")
+    assert recorded_waits == [0.2]
+
+
 def test_slow_answers_the_review_at_once():
     started = time.monotonic()
     ask("writer", writer_data(), "slow")
@@ -644,7 +693,7 @@ ANSWER_DATA = {
 }
 
 
-@pytest.mark.parametrize("mode", ["plant_number", "stubborn_writer", "wrong_tool"])
+@pytest.mark.parametrize("mode", ["plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow"])
 @pytest.mark.parametrize("prompt_name, data", [("agent_step", AGENT_STEP_DATA), ("answer_question", ANSWER_DATA)])
 def test_new_modes_answer_other_prompts_as_normal(mode, prompt_name, data):
     prompt = build_prompt(load_prompt(prompt_name), data)

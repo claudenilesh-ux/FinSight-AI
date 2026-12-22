@@ -805,6 +805,7 @@ RUN_FIELDS = {
     "started_at": NOW,
     "finished_at": NOW,
     "memo_id": None,
+    "resumes": 0,
 }
 
 STEP_FIELDS = {
@@ -865,7 +866,9 @@ def test_the_models_have_exactly_the_fields_of_the_shared_contract():
     assert set(AgentTask.model_fields) == set(TASK_FIELDS)
 
 
-@pytest.mark.parametrize("field", ["kind", "stopped_agent", "most_steps", "token_budget"])
+@pytest.mark.parametrize(
+    "field", ["kind", "stopped_agent", "most_steps", "token_budget", "resumes"]
+)
 def test_a_run_needs_each_new_field(field):
     """No defaults: the route sets them from the run's kind."""
     fields = dict(RUN_FIELDS)

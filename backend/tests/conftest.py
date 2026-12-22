@@ -62,6 +62,18 @@ def empty_tables():
     assert engine.url.database == "finsight_test"
     with engine.begin() as connection:
         connection.execute(text("TRUNCATE credit_cases CASCADE"))
+        empty_checkpoint_tables(connection)
+
+
+# LangGraph's checkpoint tables (spec 08b, R4) have no foreign key to credit_cases,
+# so the TRUNCATE above does not reach them. checkpoint_migrations is kept: it says
+# which library migrations have run. The migration tests downgrade below spec 08b,
+# where the tables do not exist, so this checks first that they are there.
+def empty_checkpoint_tables(connection) -> None:
+    exists = connection.scalar(text("SELECT to_regclass('checkpoints')"))
+    if exists is None:
+        return
+    connection.execute(text("TRUNCATE checkpoints, checkpoint_blobs, checkpoint_writes"))
 
 
 # Every test gets a fake queue instead of Redis (spec 04). It writes down the ids of

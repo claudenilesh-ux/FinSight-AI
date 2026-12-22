@@ -29,7 +29,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The agents of the multi-agent review (spec 08a). That file holds only names, so
 # importing it here never makes a loop of imports.
-from agents.review_agents import AGENT_TASK_STOP_REASONS, REVIEW_AGENTS
+from agents.review_agents import AGENT_TASK_STOP_REASONS, MOST_RESUMES, REVIEW_AGENTS
 
 
 # Every table class is built on Base, so SQLAlchemy knows about all of them.
@@ -273,6 +273,10 @@ STEP_AGENTS = ("memo_agent",) + tuple(REVIEW_AGENTS)
 # The statuses of one agent's execution in a review (agent_tasks).
 AGENT_TASK_STATUSES = ("running", "completed", "stopped", "skipped")
 
+# The four tables of LangGraph's PostgreSQL checkpointer (spec 08b). Our migration
+# creates them from frozen SQL; they have no model here, so `alembic check` skips them.
+CHECKPOINT_TABLES = ("checkpoint_migrations", "checkpoints", "checkpoint_blobs", "checkpoint_writes")
+
 
 # Builds "'a', 'b', 'c'" for an SQL "IN (...)" check.
 def sql_list(values) -> str:
@@ -318,6 +322,18 @@ class AgentRunRow(Base):
             "(stopped_agent IS NOT NULL) = coalesce(stop_reason = 'agent_stopped', false)",
             name="ck_agent_runs_stopped_agent_reason",
         ),
+        # Spec 08b: a review is resumed at most MOST_RESUMES times.
+        CheckConstraint(
+            f"resumes >= 0 AND resumes <= {MOST_RESUMES}",
+            name="ck_agent_runs_resumes",
+        ),
+        CheckConstraint("claims >= 0", name="ck_agent_runs_claims"),
+        # Only a review has a lease, a resume or a claim; a single run never does.
+        CheckConstraint(
+            "kind = 'review' OR (lease_token IS NULL AND lease_until IS NULL "
+            "AND resumes = 0 AND claims = 0)",
+            name="ck_agent_runs_lease_kind",
+        ),
         # A memo points at (run id, case id) together, so this pair must be unique.
         UniqueConstraint("id", "case_id", name="uq_agent_runs_id_case"),
         # At most one queued or running run per case. Two "Draft" clicks at the
@@ -360,6 +376,14 @@ class AgentRunRow(Base):
     status_changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # Spec 08b, reviews only. The job that holds lease_token may write the run;
+    # it renews lease_until with every write. Both are never shown by the API.
+    lease_token: Mapped[UUID | None]
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How many times a resume job really started (0 to MOST_RESUMES).
+    resumes: Mapped[int] = mapped_column(default=0, server_default="0")
+    # How many times the review sweep claimed the run (internal, never in the API).
+    claims: Mapped[int] = mapped_column(default=0, server_default="0")
 
     # run.steps gives the steps in order. The database deletes them with the run.
     steps: Mapped[list["AgentStepRow"]] = relationship(

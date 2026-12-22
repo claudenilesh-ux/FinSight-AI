@@ -832,6 +832,7 @@ def test_an_agent_run_shows_the_fixed_limits_and_its_steps():
             started_at=run.started_at,
             finished_at=run.finished_at,
             memo_id=None,
+            resumes=0,
             steps=steps,
             agents=[],
         )
