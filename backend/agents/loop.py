@@ -60,6 +60,9 @@ STOP_MESSAGES = {
     "queue_unavailable": "The job queue could not be reached.",
     "interrupted": "The run was interrupted (the worker stopped). Start a new run.",
     "error": "Something went wrong in the run. Start a new run.",
+    # The multi-agent review (spec 08a, R30).
+    "agent_stopped": "An agent of the review stopped before it finished.",
+    "critic_rounds": "The critic refused the memo draft three times.",
 }
 
 # The most tokens the model may write in one action (Ollama's num_predict).
@@ -134,37 +137,56 @@ def record_step(run: Run, step: StepRecord) -> None:
 def log_run_end(
     case_id, run_id, trace_id, reason: str, run: Run | None, started_real: float
 ) -> None:
+    totals = None
+    if run is not None:
+        totals = RunTotals(
+            steps_used=run.limits.steps_used,
+            step_budget=run.limits.step_budget,
+            tokens_in=run.tokens_in,
+            tokens_out=run.tokens_out,
+            model=run.model,
+            prompt_version=run.prompt_version,
+        )
+    seconds = time.monotonic() - started_real
+    write_run_line(case_id, run_id, trace_id, reason, totals, seconds)
+
+
+# The one "agent run:" line of a run, of either kind (spec 08a, R30). The review's job
+# and the sweep call it with the totals read from the run row. totals is None for a run
+# that never started its steps.
+def write_run_line(
+    case_id,
+    run_id,
+    trace_id,
+    reason: str,
+    totals: RunTotals | None,
+    seconds: float,
+    kind: str = "single",
+    stopped_agent: str | None = None,
+) -> None:
     status = "stopped"
     if reason == "completed":
         status = "completed"
-    steps = 0
-    step_budget = 0
-    tokens_in = 0
-    tokens_out = 0
-    model = None
-    prompt = None
-    if run is not None:
-        steps = run.limits.steps_used
-        step_budget = run.limits.step_budget
-        tokens_in = run.tokens_in
-        tokens_out = run.tokens_out
-        model = run.model
-        prompt = run.prompt_version
+    if totals is None:
+        totals = RunTotals(steps_used=0, step_budget=0, tokens_in=0, tokens_out=0)
     logger.info(
         "agent run: case_id=%s run_id=%s trace_id=%s status=%s stop_reason=%s steps=%d "
-        "step_budget=%d tokens_in=%d tokens_out=%d seconds=%.1f model=%s prompt=%s",
+        "step_budget=%d tokens_in=%d tokens_out=%d seconds=%.1f model=%s prompt=%s "
+        "kind=%s stopped_agent=%s",
         case_id,
         run_id,
         trace_id,
         status,
         reason,
-        steps,
-        step_budget,
-        tokens_in,
-        tokens_out,
-        time.monotonic() - started_real,
-        model,
-        prompt,
+        totals.steps_used,
+        totals.step_budget,
+        totals.tokens_in,
+        totals.tokens_out,
+        seconds,
+        totals.model,
+        totals.prompt_version,
+        kind,
+        stopped_agent,
     )
 
 
@@ -264,7 +286,7 @@ def ask_model(run: Run, provider: Provider, step_number: int, started: float):
             check=check_action,
             provider=provider,
             check_result=ANSWER_CHECK_FAILED,
-            token_budget=RunLimits.tokens_left(tokens),
+            token_budget=run.limits.tokens_left(tokens),
             answer_tokens=AGENT_ANSWER_TOKENS,
         )
     except ModelUnavailableError as error:

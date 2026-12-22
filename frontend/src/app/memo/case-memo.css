@@ -69,6 +69,13 @@ h2 {
   white-space: nowrap;
 }
 
+/* "round 2" after an agent's name in the Agents table. */
+.round {
+  margin-left: 0.375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
 /* A result can be long: it wraps instead of making the table very wide. */
 .trace td.result {
   min-width: 14rem;

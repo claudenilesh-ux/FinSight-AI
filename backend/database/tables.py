@@ -27,6 +27,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+# The agents of the multi-agent review (spec 08a). That file holds only names, so
+# importing it here never makes a loop of imports.
+from agents.review_agents import AGENT_TASK_STOP_REASONS, REVIEW_AGENTS
+
 
 # Every table class is built on Base, so SQLAlchemy knows about all of them.
 class Base(DeclarativeBase):
@@ -239,8 +243,8 @@ class ChunkRow(Base):
 # The agent and the credit memo (spec 07)
 # ---------------------------------------------------------------------------
 
-# Every way a run can end (R4). agents/loop.py uses the same list (STOP_REASONS).
-# The migration writes the same names into its check by hand.
+# Every way a run can end (spec 07 R4, then spec 08a R30). agents/loop.py uses the
+# same list (STOP_REASONS). The migrations write the same names into their check by hand.
 AGENT_STOP_REASONS = (
     "completed",
     "finished_incomplete",
@@ -255,7 +259,19 @@ AGENT_STOP_REASONS = (
     "queue_unavailable",
     "interrupted",
     "error",
+    # Spec 08a, multi-agent review: one agent stopped, or the critic refused three drafts.
+    "agent_stopped",
+    "critic_rounds",
 )
+
+# The kinds of run: spec 07's single memo agent, or spec 08a's team of agents.
+RUN_KINDS = ("single", "review")
+
+# The agent of every step: spec 07's single agent, or one of the review's agents.
+STEP_AGENTS = ("memo_agent",) + tuple(REVIEW_AGENTS)
+
+# The statuses of one agent's execution in a review (agent_tasks).
+AGENT_TASK_STATUSES = ("running", "completed", "stopped", "skipped")
 
 
 # Builds "'a', 'b', 'c'" for an SQL "IN (...)" check.
@@ -267,7 +283,8 @@ def sql_list(values) -> str:
 
 
 class AgentRunRow(Base):
-    """One run of the memo agent for one case. It ends with exactly one stop reason."""
+    """One run for one case: the single memo agent ("single", spec 07) or the team of
+    agents ("review", spec 08a). It ends with exactly one stop reason."""
 
     __tablename__ = "agent_runs"
     __table_args__ = (
@@ -290,6 +307,17 @@ class AgentRunRow(Base):
             "(status = 'completed') = coalesce(stop_reason = 'completed', false)",
             name="ck_agent_runs_completed_reason",
         ),
+        CheckConstraint(f"kind IN ({sql_list(RUN_KINDS)})", name="ck_agent_runs_kind"),
+        # NULL passes an "IN" check, so a run that did not stop at an agent is allowed.
+        CheckConstraint(
+            f"stopped_agent IN ({sql_list(REVIEW_AGENTS)})",
+            name="ck_agent_runs_stopped_agent",
+        ),
+        # The stopped agent is named exactly when the reason is "agent_stopped".
+        CheckConstraint(
+            "(stopped_agent IS NOT NULL) = coalesce(stop_reason = 'agent_stopped', false)",
+            name="ck_agent_runs_stopped_agent_reason",
+        ),
         # A memo points at (run id, case id) together, so this pair must be unique.
         UniqueConstraint("id", "case_id", name="uq_agent_runs_id_case"),
         # At most one queued or running run per case. Two "Draft" clicks at the
@@ -303,12 +331,16 @@ class AgentRunRow(Base):
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    # Deleting a case deletes its runs (and through them, their steps and memos).
+    # Deleting a case deletes its runs (and through them, their steps, tasks and memos).
     case_id: Mapped[UUID] = mapped_column(ForeignKey("credit_cases.id", ondelete="CASCADE"))
+    # "single" (spec 07) or "review" (spec 08a). Older runs are all "single".
+    kind: Mapped[str] = mapped_column(String(10), default="single", server_default="single")
     # "queued", "running", "completed" or "stopped".
     status: Mapped[str] = mapped_column(String(20), default="queued")
     # Empty while queued or running.
     stop_reason: Mapped[str | None] = mapped_column(String(40))
+    # The review agent that stopped the run; set only for the reason "agent_stopped".
+    stopped_agent: Mapped[str | None] = mapped_column(String(40))
     # 32 hex characters; every log line of the run carries it.
     trace_id: Mapped[str] = mapped_column(String(32))
     # From the first successful model call.
@@ -338,8 +370,8 @@ class AgentRunRow(Base):
 
 
 class AgentStepRow(Base):
-    """One model call of a run: the tool it chose, the outcome and a short summary.
-    Never the page text (R14)."""
+    """One model call of a run: the agent that made it, the tool it chose, the outcome
+    and a short summary. Never the page text (R14)."""
 
     __tablename__ = "agent_steps"
     __table_args__ = (
@@ -348,12 +380,23 @@ class AgentStepRow(Base):
             "outcome IN ('ok', 'tool_error', 'refused', 'repeated', 'stopped', 'model_error')",
             name="ck_agent_steps_outcome",
         ),
-        UniqueConstraint("run_id", "step_number", name="uq_agent_steps_run_step"),
+        CheckConstraint(f"agent IN ({sql_list(STEP_AGENTS)})", name="ck_agent_steps_agent"),
+        CheckConstraint("execution >= 1", name="ck_agent_steps_execution"),
+        # Each agent counts its own steps, in each of its executions (spec 08a).
+        UniqueConstraint(
+            "run_id", "agent", "execution", "step_number", name="uq_agent_steps_run_step"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
-    # Counted from 1.
+    # "memo_agent" for a single run, else the review agent that made this step.
+    agent: Mapped[str] = mapped_column(
+        String(40), default="memo_agent", server_default="memo_agent"
+    )
+    # Which execution of the agent (the writer runs again when the critic sends it back).
+    execution: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Counted from 1, for each agent and execution.
     step_number: Mapped[int]
     # Both empty when the model gave no usable action (outcome "model_error").
     tool: Mapped[str | None] = mapped_column(String(40))
@@ -369,6 +412,70 @@ class AgentStepRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class AgentTaskRow(Base):
+    """One execution of one agent of a review (spec 08a): when it started and ended,
+    why it ended, and what it used. The trace that shows the analysts ran together."""
+
+    __tablename__ = "agent_tasks"
+    __table_args__ = (
+        CheckConstraint(f"agent IN ({sql_list(REVIEW_AGENTS)})", name="ck_agent_tasks_agent"),
+        CheckConstraint("execution >= 1", name="ck_agent_tasks_execution"),
+        UniqueConstraint(
+            "run_id", "agent", "execution", name="uq_agent_tasks_run_agent_execution"
+        ),
+        CheckConstraint(
+            f"status IN ({sql_list(AGENT_TASK_STATUSES)})", name="ck_agent_tasks_status"
+        ),
+        CheckConstraint(
+            f"stop_reason IN ({sql_list(AGENT_TASK_STOP_REASONS)})",
+            name="ck_agent_tasks_stop_reason",
+        ),
+        # A running task has no reason and no end time; an ended task has both.
+        CheckConstraint(
+            "(status = 'running') = (stop_reason IS NULL)",
+            name="ck_agent_tasks_reason_when_running",
+        ),
+        CheckConstraint(
+            "(status = 'running') = (finished_at IS NULL)",
+            name="ck_agent_tasks_finished_when_running",
+        ),
+        # "completed" and "skipped" each have the reason of the same name. Every other
+        # reason (also the critic's "sent_back" and "critic_rounds") is "stopped".
+        CheckConstraint(
+            "(status = 'completed') = coalesce(stop_reason = 'completed', false)",
+            name="ck_agent_tasks_completed_reason",
+        ),
+        CheckConstraint(
+            "(status = 'skipped') = coalesce(stop_reason = 'skipped', false)",
+            name="ck_agent_tasks_skipped_reason",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    # Deleting a run deletes its tasks.
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("agent_runs.id", ondelete="CASCADE"))
+    agent: Mapped[str] = mapped_column(String(40))
+    # 1 for the first execution of this agent in the run, then 2, 3, ...
+    execution: Mapped[int]
+    # "running", "completed", "stopped" or "skipped".
+    status: Mapped[str] = mapped_column(String(20))
+    # Empty while running.
+    stop_reason: Mapped[str | None] = mapped_column(String(40))
+    steps_used: Mapped[int] = mapped_column(default=0, server_default="0")
+    step_budget: Mapped[int] = mapped_column(default=0, server_default="0")
+    tokens_in: Mapped[int] = mapped_column(default=0, server_default="0")
+    tokens_out: Mapped[int] = mapped_column(default=0, server_default="0")
+    # From this execution's first successful model call. Empty for the critic
+    # (Python, no model) and for a skipped agent.
+    model: Mapped[str | None] = mapped_column(String)
+    prompt_version: Mapped[str | None] = mapped_column(String)
+    # The database clock, so the start and end of parallel agents can be compared.
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MemoRow(Base):

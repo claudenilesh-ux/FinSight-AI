@@ -1,11 +1,11 @@
-// Tests for the "Credit memo" panel (spec 07, R23). The API's answers are made up and
-// sent with HttpTestingController, so the real CasesApi builds every request.
+// Tests for the "Credit memo" panel (spec 07, R23; spec 08a, R22). The API's answers are
+// made up and sent with HttpTestingController, so the real CasesApi builds every request.
 
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CaseMemo } from './case-memo';
-import { AgentRun, AgentRunDetail, AgentStep, CreditCase, Memo } from '../api/cases-api';
+import { AgentRun, AgentRunDetail, AgentStep, AgentTask, CreditCase, Memo } from '../api/cases-api';
 
 const CASE_A: CreditCase = {
   id: 'case-a',
@@ -23,10 +23,13 @@ const RUNS_A = '/api/cases/case-a/agent-runs';
 const RUN_A = '/api/cases/case-a/agent-runs/run-1';
 const MEMO_A = '/api/cases/case-a/memos/memo-1';
 const RUNS_B = '/api/cases/case-b/agent-runs';
+const REVIEW_RUNS_A = '/api/cases/case-a/review-runs';
 
 const RUN: AgentRun = {
   id: 'run-1',
   case_id: 'case-a',
+  kind: 'single',
+  stopped_agent: null,
   status: 'running',
   stop_reason: null,
   stop_message: null,
@@ -58,6 +61,9 @@ function step(number: number, fields: Partial<AgentStep>): AgentStep {
     attempts: 1,
     latency_ms: 12,
     created_at: '2026-12-22T10:00:02Z',
+    agent: 'memo_agent',
+    agent_label: 'Memo agent',
+    execution: 1,
     ...fields,
   };
 }
@@ -79,13 +85,14 @@ const STEPS: AgentStep[] = [
   }),
 ];
 
-const RUNNING: AgentRunDetail = { ...RUN, steps: STEPS };
+const RUNNING: AgentRunDetail = { ...RUN, steps: STEPS, agents: [] };
 const QUEUED: AgentRunDetail = {
   ...RUN,
   status: 'queued',
   steps_used: 0,
   step_budget: 6,
   steps: [],
+  agents: [],
 };
 const COMPLETED: AgentRunDetail = {
   ...RUN,
@@ -99,6 +106,7 @@ const COMPLETED: AgentRunDetail = {
   finished_at: '2026-12-22T10:00:09Z',
   memo_id: 'memo-1',
   steps: STEPS,
+  agents: [],
 };
 const STOPPED: AgentRunDetail = {
   ...RUN,
@@ -106,6 +114,7 @@ const STOPPED: AgentRunDetail = {
   stop_reason: 'repeated_tool_call',
   stop_message: 'The agent repeated the same tool call.',
   finished_at: '2026-12-22T10:00:09Z',
+  agents: [],
   steps: [
     step(1, { tool: 'get_ratios', summary: { ratios_with_value: 6 } }),
     step(2, {
@@ -129,6 +138,163 @@ const STOPPED: AgentRunDetail = {
       summary: { error: 'model_unavailable' },
     }),
   ],
+};
+
+// ---------- A multi-agent review (spec 08a) ----------
+
+const REVIEW_RUN: AgentRun = {
+  ...RUN,
+  id: 'run-2',
+  kind: 'review',
+  prompt_version: null,
+  steps_used: 4,
+  step_budget: 32,
+  most_steps: 32,
+  token_budget: 69000,
+};
+const REVIEW_A = '/api/cases/case-a/agent-runs/run-2';
+
+function task(agent: string, label: string, fields: Partial<AgentTask>): AgentTask {
+  return {
+    agent,
+    label,
+    execution: 1,
+    status: 'running',
+    stop_reason: null,
+    stop_message: null,
+    steps_used: 1,
+    step_budget: 3,
+    tokens_in: 400,
+    tokens_out: 50,
+    model: 'mock',
+    prompt_version: `${agent} v1`,
+    // The run started at 10:00:01, so this is 0.2 seconds after it.
+    started_at: '2026-12-22T10:00:01.200Z',
+    finished_at: null,
+    ...fields,
+  };
+}
+
+const DONE_FIELDS: Partial<AgentTask> = {
+  status: 'completed',
+  stop_reason: 'completed',
+  stop_message: 'Done.',
+  steps_used: 3,
+  finished_at: '2026-12-22T10:00:02.400Z',
+};
+
+// The balance sheet analyst is done, the other two analysts still work.
+const REVIEW_RUNNING: AgentRunDetail = {
+  ...REVIEW_RUN,
+  agents: [
+    task('balance_sheet_analyst', 'Balance sheet analyst', DONE_FIELDS),
+    task('profit_and_loss_analyst', 'Profit and loss analyst', {}),
+    task('cash_flow_analyst', 'Cash flow analyst', { started_at: '2026-12-22T10:00:01.300Z' }),
+  ],
+  steps: [
+    step(1, {
+      agent: 'balance_sheet_analyst',
+      agent_label: 'Balance sheet analyst',
+      summary: { ratios_with_value: 3 },
+    }),
+    step(1, {
+      agent: 'profit_and_loss_analyst',
+      agent_label: 'Profit and loss analyst',
+      arguments: { note: 'profit and loss' },
+      summary: { ratios_with_value: 1 },
+    }),
+    step(1, {
+      agent: 'cash_flow_analyst',
+      agent_label: 'Cash flow analyst',
+      arguments: { note: 'cash flow' },
+      summary: { ratios_with_value: 2 },
+    }),
+  ],
+};
+
+// The critic sent the first draft back; the writer works on its second draft.
+const REVIEW_ROUND_TWO: AgentRunDetail = {
+  ...REVIEW_RUN,
+  agents: [
+    task('writer', 'Writer', DONE_FIELDS),
+    task('writer', 'Writer', { execution: 2, started_at: '2026-12-22T10:00:03.100Z' }),
+    task('critic', 'Critic', {
+      status: 'stopped',
+      stop_reason: 'sent_back',
+      stop_message: 'The critic found problems and sent the draft back to the writer.',
+      tokens_in: 0,
+      tokens_out: 0,
+      model: null,
+      prompt_version: null,
+      started_at: '2026-12-22T10:00:02.500Z',
+      finished_at: '2026-12-22T10:00:02.600Z',
+    }),
+  ],
+  steps: [
+    step(1, {
+      agent: 'writer',
+      agent_label: 'Writer',
+      tool: 'write_memo',
+      summary: { round: 2, sections: ['overview'], claims: 1 },
+      execution: 2,
+    }),
+  ],
+};
+
+const REVIEW_STOPPED: AgentRunDetail = {
+  ...REVIEW_RUN,
+  status: 'stopped',
+  stop_reason: 'agent_stopped',
+  stop_message: 'An agent of the review stopped before it finished.',
+  stopped_agent: 'balance_sheet_analyst',
+  finished_at: '2026-12-22T10:00:05Z',
+  agents: [
+    task('balance_sheet_analyst', 'Balance sheet analyst', {
+      status: 'stopped',
+      stop_reason: 'model_output_unusable',
+      stop_message: 'The language model did not give a usable answer.',
+      finished_at: '2026-12-22T10:00:04Z',
+    }),
+    task('profit_and_loss_analyst', 'Profit and loss analyst', DONE_FIELDS),
+    task('cash_flow_analyst', 'Cash flow analyst', {
+      status: 'skipped',
+      stop_reason: 'skipped',
+      stop_message: "Not needed: none of this statement's ratios has a value.",
+      steps_used: 0,
+      tokens_in: 0,
+      tokens_out: 0,
+      model: null,
+      prompt_version: null,
+      finished_at: '2026-12-22T10:00:01.200Z',
+    }),
+  ],
+  steps: [
+    step(1, {
+      agent: 'balance_sheet_analyst',
+      agent_label: 'Balance sheet analyst',
+      tool: null,
+      arguments: null,
+      outcome: 'model_error',
+      progress: false,
+      summary: { error: 'model_output_unusable' },
+    }),
+    // An agent this web app does not know: its label is shown as the API sends it.
+    step(1, { agent: 'mystery_agent', agent_label: 'X', summary: { figures_found: 2 } }),
+  ],
+};
+
+const REVIEW_COMPLETED: AgentRunDetail = {
+  ...REVIEW_RUN,
+  status: 'completed',
+  stop_reason: 'completed',
+  stop_message: 'The memo is drafted.',
+  steps_used: 14,
+  tokens_in: 5000,
+  tokens_out: 678,
+  finished_at: '2026-12-22T10:00:06Z',
+  memo_id: 'memo-1',
+  agents: [task('balance_sheet_analyst', 'Balance sheet analyst', DONE_FIELDS)],
+  steps: [],
 };
 
 const MEMO: Memo = {
@@ -359,6 +525,29 @@ describe('CaseMemo', () => {
     return partsText(row, 'td');
   }
 
+  // The rows of the Agents table.
+  function agentRows(): HTMLTableRowElement[] {
+    return Array.from(panel().querySelectorAll<HTMLTableRowElement>('.agents tbody tr'));
+  }
+
+  // The text of each cell of a row, one entry per cell (empty cells included).
+  function cellTexts(row: HTMLElement): string[] {
+    const texts: string[] = [];
+    for (const cell of row.querySelectorAll('td')) {
+      texts.push(rowText(cell as HTMLElement));
+    }
+    return texts;
+  }
+
+  // The text of the "Agent" cell of every step row.
+  function stepAgents(): string[] {
+    const agents: string[] = [];
+    for (const row of traceRows()) {
+      agents.push(rowText(row.querySelector<HTMLElement>('td.agent')!));
+    }
+    return agents;
+  }
+
   function typeInto(box: HTMLInputElement | HTMLTextAreaElement, text: string) {
     box.value = text;
     box.dispatchEvent(new Event('input'));
@@ -495,6 +684,212 @@ describe('CaseMemo', () => {
     expect(alertText()).toBe('An agent run is already in progress for this case.');
     // The panel loads the latest run again, to show the one in progress.
     await reply(RUNS_A, []);
+  });
+
+  // ---------- The multi-agent review (spec 08a, R22) ----------
+
+  it('shows both buttons and disables both while a run of either kind works', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, []);
+    expect(buttonNamed('Draft a credit memo').disabled).toBe(false);
+    expect(buttonNamed('Run a multi-agent review').disabled).toBe(false);
+    fixture.destroy();
+
+    open();
+    await reply(RUNS_A, [RUNNING]);
+    await reply(RUN_A, RUNNING);
+    expect(buttonNamed('Draft a credit memo').disabled).toBe(true);
+    expect(buttonNamed('Run a multi-agent review').disabled).toBe(true);
+    fixture.destroy();
+
+    open();
+    await reply(RUNS_A, [REVIEW_RUNNING]);
+    await reply(REVIEW_A, REVIEW_RUNNING);
+    expect(buttonNamed('Draft a credit memo').disabled).toBe(true);
+    expect(buttonNamed('Run a multi-agent review').disabled).toBe(true);
+    fixture.destroy();
+  });
+
+  it('starts a review with no body, shows it as queued and polls it', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, []);
+    buttonNamed('Run a multi-agent review').click();
+    fixture.detectChanges();
+    const post = http.expectOne({ method: 'POST', url: REVIEW_RUNS_A });
+    expect(post.request.body).toBeNull();
+    // Both buttons wait while the request is on its way.
+    expect(buttonNamed('Run a multi-agent review').disabled).toBe(true);
+    expect(buttonNamed('Draft a credit memo').disabled).toBe(true);
+    http.expectNone({ method: 'POST', url: RUNS_A });
+    post.flush({ ...REVIEW_RUN, status: 'queued', steps_used: 0 });
+    await render();
+    expect(runLine()).toBe('Queued');
+    expect(panel().querySelector('.agents')).toBeNull();
+
+    await wait(2000);
+    await reply(REVIEW_A, REVIEW_RUNNING);
+    expect(runLine()).toBe('Running: Profit and loss analyst, Cash flow analyst');
+    fixture.destroy();
+  });
+
+  it('names only the agents whose latest execution is running', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, [REVIEW_ROUND_TWO]);
+    await reply(REVIEW_A, REVIEW_ROUND_TWO);
+    expect(runLine()).toBe('Running: Writer');
+    fixture.destroy();
+  });
+
+  it('shows the 409 message of a review start', async () => {
+    open();
+    await reply(RUNS_A, []);
+    buttonNamed('Run a multi-agent review').click();
+    fixture.detectChanges();
+    await refuse(REVIEW_RUNS_A, 'POST', 409, {
+      detail: 'An agent run is already in progress for this case.',
+    });
+    expect(alertText()).toBe('An agent run is already in progress for this case.');
+    await reply(RUNS_A, []);
+  });
+
+  it('shows a finished review and stops polling, then loads its memo', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, [REVIEW_RUNNING]);
+    await reply(REVIEW_A, REVIEW_RUNNING);
+    await wait(2000);
+    await reply(REVIEW_A, REVIEW_COMPLETED);
+    await reply(MEMO_A, MEMO);
+    expect(runLine()).toBe('Finished: the memo is drafted (14 steps, 5,678 tokens)');
+    expect(buttonNamed('Run a multi-agent review').disabled).toBe(false);
+    await wait(10000);
+    http.expectNone(REVIEW_A);
+  });
+
+  it('names the stopped agent and its reason when an agent stopped', async () => {
+    open();
+    await reply(RUNS_A, [REVIEW_STOPPED]);
+    await reply(REVIEW_A, REVIEW_STOPPED);
+    expect(runLine()).toBe(
+      'Stopped: An agent of the review stopped before it finished. ' +
+        'Balance sheet analyst: The language model did not give a usable answer.',
+    );
+    expect(panel().querySelector('.memo-document')).toBeNull();
+  });
+
+  it('shows a review stopped by the critic with its message', async () => {
+    open();
+    const stopped: AgentRunDetail = {
+      ...REVIEW_RUN,
+      status: 'stopped',
+      stop_reason: 'critic_rounds',
+      stop_message: 'The critic refused the memo draft three times.',
+      agents: [],
+      steps: [],
+    };
+    await reply(RUNS_A, [stopped]);
+    await reply(REVIEW_A, stopped);
+    expect(runLine()).toBe('Stopped: The critic refused the memo draft three times.');
+  });
+
+  it('shows one row per agent execution with its status, counts and seconds', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, [REVIEW_RUNNING]);
+    await reply(REVIEW_A, REVIEW_RUNNING);
+    const rows = agentRows();
+    expect(rows.length).toBe(3);
+    expect(cellsText(rows[0])).toBe('Balance sheet analyst Done 3 450 0.2 1.4 Done.');
+    // A running agent has no end time and no message yet.
+    expect(cellTexts(rows[1])).toEqual([
+      'Profit and loss analyst',
+      'Running',
+      '1',
+      '450',
+      '0.2',
+      '',
+      '',
+    ]);
+    expect(cellTexts(rows[2])).toEqual(['Cash flow analyst', 'Running', '1', '450', '0.3', '', '']);
+    fixture.destroy();
+  });
+
+  it('marks a second execution as round 2 and shows the critic message', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, [REVIEW_ROUND_TWO]);
+    await reply(REVIEW_A, REVIEW_ROUND_TWO);
+    const rows = agentRows();
+    expect(cellsText(rows[0])).toBe('Writer Done 3 450 0.2 1.4 Done.');
+    expect(cellTexts(rows[1])).toEqual(['Writer round 2', 'Running', '1', '450', '2.1', '', '']);
+    expect(cellsText(rows[2])).toBe(
+      'Critic Stopped 1 0 1.5 1.6 The critic found problems and sent the draft back to the writer.',
+    );
+    expect(stepAgents()).toEqual(['Writer · round 2']);
+    fixture.destroy();
+  });
+
+  it('shows skipped and stopped agents', async () => {
+    open();
+    await reply(RUNS_A, [REVIEW_STOPPED]);
+    await reply(REVIEW_A, REVIEW_STOPPED);
+    const rows = agentRows();
+    expect(cellsText(rows[0])).toBe(
+      'Balance sheet analyst Stopped 1 450 0.2 3.0 The language model did not give a usable answer.',
+    );
+    expect(cellsText(rows[2])).toBe(
+      "Cash flow analyst Skipped 0 0 0.2 0.2 Not needed: none of this statement's ratios has a value.",
+    );
+  });
+
+  it('shows no Agents table for a single run', async () => {
+    open();
+    await reply(RUNS_A, [STOPPED]);
+    await reply(RUN_A, STOPPED);
+    expect(panel().querySelector('.agents')).toBeNull();
+  });
+
+  it('shows the label of each step exactly as the API sends it', async () => {
+    open();
+    await reply(RUNS_A, [REVIEW_STOPPED]);
+    await reply(REVIEW_A, REVIEW_STOPPED);
+    expect(stepAgents()).toEqual(['Balance sheet analyst', 'X']);
+  });
+
+  it('shows the Memo agent label of a single run', async () => {
+    open();
+    await reply(RUNS_A, [STOPPED]);
+    await reply(RUN_A, STOPPED);
+    expect(stepAgents()).toEqual(['Memo agent', 'Memo agent', 'Memo agent', 'Memo agent']);
+  });
+
+  it('opens the details of one step only, when two agents have the same step number', async () => {
+    vi.useFakeTimers();
+    open();
+    await reply(RUNS_A, [REVIEW_RUNNING]);
+    await reply(REVIEW_A, REVIEW_RUNNING);
+    buttonNamed('details', traceRows()[2]).click();
+    fixture.detectChanges();
+    const shown = panel().querySelectorAll('pre.arguments');
+    expect(shown.length).toBe(1);
+    expect(shown[0].textContent).toContain('cash flow');
+    fixture.destroy();
+  });
+
+  it('shows an agent label only as text, never as HTML', async () => {
+    open();
+    const detail: AgentRunDetail = structuredClone(REVIEW_STOPPED);
+    detail.steps[1].agent_label = '<b>X</b>';
+    detail.agents[0].label = '<i>Y</i>';
+    await reply(RUNS_A, [detail]);
+    await reply(REVIEW_A, detail);
+    expect(stepAgents()[1]).toBe('<b>X</b>');
+    expect(panel().querySelector('.trace b')).toBeNull();
+    expect(panel().querySelector('.agents i')).toBeNull();
+    expect(runLine()).toContain('<i>Y</i>: The language model');
   });
 
   // ---------- The trace ----------

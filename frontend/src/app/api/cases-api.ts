@@ -238,15 +238,21 @@ export function parseServerSentEvents(text: string): AskEvent[] {
 // Where an agent run is: waiting for the worker, working, or ended.
 export type AgentRunStatus = 'queued' | 'running' | 'completed' | 'stopped';
 
+// What kind of run: one agent (spec 07) or a multi-agent review (spec 08a).
+export type AgentRunKind = 'single' | 'review';
+
 // One run of the agent that drafts a credit memo. A run that is 'queued' or 'running'
 // has no stop reason yet.
 export interface AgentRun {
   id: string;
   case_id: string;
+  kind: AgentRunKind;
   status: AgentRunStatus;
   stop_reason: string | null;
   /** The stop reason in plain words. */
   stop_message: string | null;
+  /** The review agent that stopped, set only when stop_reason is 'agent_stopped'. */
+  stopped_agent: string | null;
   trace_id: string;
   model: string | null;
   prompt_version: string | null;
@@ -281,11 +287,42 @@ export interface AgentStep {
   attempts: number;
   latency_ms: number;
   created_at: string;
+  /** The agent that took the step: 'memo_agent' for a single run. */
+  agent: string;
+  /** The agent's name on screen, from the API (the web app keeps no list of labels). */
+  agent_label: string;
+  /** Which execution of the agent: 2 and 3 are the writer's and critic's later rounds. */
+  execution: number;
 }
 
-// A run with every step, in order.
+// Where one agent of a review is.
+export type AgentTaskStatus = 'running' | 'completed' | 'stopped' | 'skipped';
+
+// One execution of one agent of a multi-agent review (spec 08a).
+export interface AgentTask {
+  agent: string;
+  /** The agent's name on screen, from the API. */
+  label: string;
+  execution: number;
+  status: AgentTaskStatus;
+  stop_reason: string | null;
+  /** The stop reason in plain words. */
+  stop_message: string | null;
+  steps_used: number;
+  step_budget: number;
+  tokens_in: number;
+  tokens_out: number;
+  model: string | null;
+  prompt_version: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+// A run with every step, in order, and (for a review) every agent execution.
 export interface AgentRunDetail extends AgentRun {
   steps: AgentStep[];
+  /** One row per agent execution of a review; empty for a single run. */
+  agents: AgentTask[];
 }
 
 // The three sections of a memo, in their fixed order.
@@ -461,7 +498,13 @@ export class CasesApi {
     return this.http.post<AgentRun>(`/api/cases/${caseId}/agent-runs`, null);
   }
 
-  // The newest runs of a case (at most 20), newest first, without their steps.
+  // Start a multi-agent review (spec 08a). The request has no body; the API answers 202
+  // at once and the agents work in the background.
+  startReviewRun(caseId: string): Observable<AgentRun> {
+    return this.http.post<AgentRun>(`/api/cases/${caseId}/review-runs`, null);
+  }
+
+  // The newest runs of a case (at most 20, both kinds), newest first, without their steps.
   listAgentRuns(caseId: string): Observable<AgentRun[]> {
     return this.http.get<AgentRun[]>(`/api/cases/${caseId}/agent-runs`);
   }

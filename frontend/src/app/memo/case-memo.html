@@ -1,9 +1,13 @@
-<!-- The credit memo of the open case: the agent run, its steps and the draft (spec 07). -->
+<!-- The credit memo of the open case: the agent run, its steps and the draft (spec 07),
+     and the multi-agent review with its agents (spec 08a). -->
 <section class="memo-panel" aria-labelledby="memo-title">
   <h2 id="memo-title">Credit memo</h2>
   <div class="start">
     <button type="button" class="primary" [disabled]="!canStart()" (click)="start()">
       Draft a credit memo
+    </button>
+    <button type="button" [disabled]="!canStart()" (click)="startReview()">
+      Run a multi-agent review
     </button>
     <!-- Read out by screen readers when it changes. -->
     <p class="run-line" aria-live="polite">{{ runText() }}</p>
@@ -23,6 +27,45 @@
   }
 
   @if (run(); as run) {
+    @if (run.kind === 'review' && run.agents.length) {
+      <!-- One row per agent execution. The table scrolls inside its box at 375 px. -->
+      <div class="trace agents">
+        <table>
+          <caption>
+            Agents
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Agent</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="number">Steps</th>
+              <th scope="col" class="number">Tokens</th>
+              <th scope="col" class="number">Started (s)</th>
+              <th scope="col" class="number">Ended (s)</th>
+              <th scope="col">Message</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (task of run.agents; track task.agent + '/' + task.execution) {
+              <tr>
+                <td>
+                  {{ task.label }}
+                  @if (round(task)) {
+                    <span class="round">{{ round(task) }}</span>
+                  }
+                </td>
+                <td>{{ statusText(task) }}</td>
+                <td class="number">{{ task.steps_used }}</td>
+                <td class="number">{{ task.tokens_in + task.tokens_out }}</td>
+                <td class="number">{{ startedText(run, task) }}</td>
+                <td class="number">{{ endedText(run, task) }}</td>
+                <td class="result">{{ task.stop_message ?? '' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
     @if (run.steps.length) {
       <!-- The table scrolls inside this box, so the page never gets wider than the screen. -->
       <div class="trace">
@@ -32,6 +75,7 @@
           </caption>
           <thead>
             <tr>
+              <th scope="col">Agent</th>
               <th scope="col">Step</th>
               <th scope="col">Tool</th>
               <th scope="col">Outcome</th>
@@ -43,8 +87,9 @@
             </tr>
           </thead>
           <tbody>
-            @for (step of run.steps; track step.step_number) {
+            @for (step of run.steps; track key(step)) {
               <tr class="step">
+                <td class="agent">{{ stepAgent(step) }}</td>
                 <td>{{ step.step_number }}</td>
                 <td>{{ step.tool ?? '—' }}</td>
                 <td>{{ step.outcome }}</td>
@@ -67,7 +112,7 @@
               </tr>
               @if (isOpen(step)) {
                 <tr class="arguments-row">
-                  <td colspan="8">
+                  <td colspan="9">
                     <!-- The model's words: plain text only. -->
                     <pre class="arguments">{{ argumentsText(step) }}</pre>
                   </td>

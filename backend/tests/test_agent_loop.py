@@ -300,10 +300,13 @@ def test_the_memo_rows_hold_the_draft_status(clock, case_a):
 
 def test_every_stop_reason_has_a_message():
     assert STOP_REASONS == list(AGENT_STOP_REASONS)
-    assert len(STOP_REASONS) == 13
+    # Spec 07's 13 plus the review's two (spec 08a, R30).
+    assert len(STOP_REASONS) == 15
     for reason in STOP_REASONS:
         assert STOP_MESSAGES[reason]
     assert STOP_MESSAGES["repeated_tool_call"] == "The agent repeated the same tool call."
+    assert STOP_MESSAGES["agent_stopped"] == "An agent of the review stopped before it finished."
+    assert STOP_MESSAGES["critic_rounds"] == "The critic refused the memo draft three times."
 
 
 class CountingProvider(MockProvider):
@@ -637,6 +640,8 @@ def test_one_line_per_step_and_one_per_run_without_text(clock, case_a, caplog):
     assert "status=completed stop_reason=completed steps=8 step_budget=13" in run_lines[0]
     assert f"run_id={run_id}" in run_lines[0]
     assert "model=mock prompt=agent_step v2" in run_lines[0]
+    # Spec 08a, R30: the kind and the stopped agent at the end of the line.
+    assert run_lines[0].endswith(" kind=single stopped_agent=None")
     assert len(model_lines) == 8
     for line in model_lines:
         assert "prompt=agent_step v2" in line
@@ -694,3 +699,32 @@ def test_a_draft_with_unstorable_text_is_retried_not_an_error(clock, case_a, bad
     assert_stopped(run, "model_output_unusable")
     assert run["steps"][0]["outcome"] == "model_error"
     assert run["steps"][0]["attempts"] == 3
+
+
+def test_the_run_line_of_a_review_names_its_kind_and_stopped_agent(caplog):
+    # Spec 08a, R30 (c): jobs/review.py calls write_run_line with the review's totals.
+    from agents.loop import write_run_line
+    from agents.store import RunTotals
+
+    caplog.set_level(logging.INFO)
+    totals = RunTotals(
+        steps_used=7,
+        step_budget=32,
+        tokens_in=1200,
+        tokens_out=300,
+        model=None,
+        prompt_version=None,
+    )
+    run_id = uuid4()
+    write_run_line(
+        "case-x", run_id, "t" * 32, "agent_stopped", totals, 2.5, "review", "writer"
+    )
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("agent run:"):
+            lines.append(record.getMessage())
+    assert len(lines) == 1
+    assert f"run_id={run_id}" in lines[0]
+    assert "status=stopped stop_reason=agent_stopped steps=7 step_budget=32" in lines[0]
+    assert "tokens_in=1200 tokens_out=300 seconds=2.5 model=None prompt=None" in lines[0]
+    assert lines[0].endswith(" kind=review stopped_agent=writer")
