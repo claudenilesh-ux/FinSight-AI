@@ -2,9 +2,9 @@
 // An "interface" lists the fields an object has and their types.
 // The names match the Python models in the backend.
 
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpEvent, HttpEventType } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { Observable } from 'rxjs';
+import { Observable, Subscriber } from 'rxjs';
 
 // What we send to create a case.
 export interface CaseCreate {
@@ -147,6 +147,92 @@ export interface Explanation {
   prompt_version: string;
 }
 
+// ---------- Asking the documents (spec 06) ----------
+
+// What the API is doing while it answers.
+export type AskStage = 'routing' | 'searching' | 'answering';
+
+// One source of an answer: a page of a document, or a ratio of the engine.
+// For a ratio, every document field is null. A ratio's figure page has no section,
+// chunk_id or text.
+export interface AskCitation {
+  number: number;
+  kind: 'document' | 'ratio';
+  ratio: string | null;
+  document_id: string | null;
+  filename: string | null;
+  page_number: number | null;
+  section: string | null;
+  chunk_id: string | null;
+  text: string | null;
+}
+
+// One sentence of an answer, with the numbers of its citations.
+export interface AskSentence {
+  text: string;
+  citations: number[];
+}
+
+// The whole answer. Only an 'answered' answer has sentences and citations.
+export interface AskAnswer {
+  question: string;
+  route: 'documents' | 'ratio' | 'decision';
+  status: 'answered' | 'abstained' | 'unavailable';
+  reason: string | null;
+  /** Why there is no answer, in a sentence. null when answered. */
+  message: string | null;
+  sentences: AskSentence[];
+  citations: AskCitation[];
+  retrieval_mode: 'hybrid' | 'keyword' | null;
+  documents_searched: number | null;
+  documents_not_searchable: number | null;
+  sources_given: number;
+  model: string | null;
+  prompt_version: string | null;
+  attempts: number;
+  trace_id: string;
+}
+
+// One event of the answer stream.
+export type AskEvent =
+  | { event: 'status'; data: { stage: AskStage } }
+  | { event: 'answer'; data: AskAnswer }
+  | { event: 'error'; data: { detail: string } };
+
+// Reads the events in a text/event-stream body (server-sent events).
+// Events are separated by a blank line. In each one, "event:" gives its name and
+// "data:" its JSON (several data lines are joined with a new line). Lines that start
+// with ":" are comments, such as the API's ": ping", and are skipped.
+// The last block is still arriving unless the text ends with a blank line, so it is
+// left out until it is complete.
+export function parseServerSentEvents(text: string): AskEvent[] {
+  const blocks = text.replaceAll('\r\n', '\n').split('\n\n');
+  // The last part is empty (the text ended with a blank line) or not finished yet.
+  blocks.pop();
+  const events: AskEvent[] = [];
+  for (const block of blocks) {
+    let name = '';
+    const dataLines: string[] = [];
+    for (const line of block.split('\n')) {
+      if (line.startsWith(':')) {
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        name = line.slice('event:'.length).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice('data:'.length).trim());
+      }
+    }
+    // A block of comments only.
+    if (name === '' && dataLines.length === 0) {
+      continue;
+    }
+    const data = JSON.parse(dataLines.join('\n'));
+    events.push({ event: name, data } as AskEvent);
+  }
+  return events;
+}
+
 // A service: one shared object that any component can ask for.
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
@@ -178,6 +264,38 @@ export class CasesApi {
     return this.http.delete<void>(`/api/cases/${caseId}/documents/${documentId}`);
   }
 
+  // Ask a question about the case's documents (spec 06). The answer comes as a stream:
+  // "status" events while the API works, then one "answer" (or "error") event.
+  // HttpClient gives the text received so far in each progress event ("partialText").
+  // That text is the WHOLE text so far, not only the new part, so every time we read
+  // all of it again and send on only the events we have not sent yet.
+  // Unsubscribing cancels the request.
+  ask(caseId: string, question: string): Observable<AskEvent> {
+    return new Observable<AskEvent>((subscriber) => {
+      // How many events were already sent on.
+      let emitted = 0;
+      const request = this.http
+        .post(
+          `/api/cases/${caseId}/ask`,
+          { question },
+          { observe: 'events', reportProgress: true, responseType: 'text' },
+        )
+        .subscribe({
+          next: (event: HttpEvent<string>) => {
+            if (event.type === HttpEventType.DownloadProgress) {
+              emitted = sendNewEvents(event.partialText ?? '', emitted, subscriber);
+            } else if (event.type === HttpEventType.Response) {
+              emitted = sendNewEvents(event.body ?? '', emitted, subscriber);
+              subscriber.complete();
+            }
+          },
+          error: (error) => subscriber.error(error),
+        });
+      // Runs when the subscriber unsubscribes: stop the request.
+      return () => request.unsubscribe();
+    });
+  }
+
   // Ask for a plain-language explanation of one ratio. The request has no body.
   // It can take up to a minute, because a language model writes the answer.
   explain(caseId: string, ratioName: string): Observable<Explanation> {
@@ -186,4 +304,20 @@ export class CasesApi {
       null,
     );
   }
+}
+
+// Sends on the events of the text that were not sent yet, and returns how many
+// events have now been sent. A body that is not valid JSON ends the stream with an error.
+function sendNewEvents(text: string, emitted: number, subscriber: Subscriber<AskEvent>): number {
+  let events: AskEvent[];
+  try {
+    events = parseServerSentEvents(text);
+  } catch (error) {
+    subscriber.error(error);
+    return emitted;
+  }
+  for (let index = emitted; index < events.length; index++) {
+    subscriber.next(events[index]);
+  }
+  return Math.max(emitted, events.length);
 }

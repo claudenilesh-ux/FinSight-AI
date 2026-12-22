@@ -7,7 +7,8 @@
 #   calculations/  loan payments and ratios
 #   jobs/          the queue and the background job that reads the pages (spec 04)
 #   ai/            the language model: gateway, prompts, number check
-#   rag/           chunks and the search of a case's documents (spec 05)
+#   rag/           chunks, the search of a case's documents (spec 05) and answers to
+#                  questions with citations (spec 06)
 #   database/      the connection and the tables
 #   migrations/    the history of table changes
 #   tests/         the automated tests
@@ -31,6 +32,7 @@ from ai.settings import read_settings
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import database_is_reachable
 from jobs.queue import JobQueue
+from routes.ask import router as ask_router
 from routes.cases import router as cases_router
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
@@ -68,6 +70,7 @@ app.include_router(cases_router)
 app.include_router(documents_router)
 app.include_router(explanations_router)
 app.include_router(search_router)
+app.include_router(ask_router)
 
 
 # Checks that the API is running and can reach the database and the queue (Redis).

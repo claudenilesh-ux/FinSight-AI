@@ -1,0 +1,218 @@
+"""Ratio answers built by Python (spec 06, R5), on hand-built analyses. No model, no database."""
+
+from decimal import Decimal
+from uuid import UUID
+
+from rag.ratio_answers import ratio_answer, warnings_sentence
+from validations.results import Analysis, Figure, Ratio
+
+TRADING = UUID("11111111-1111-1111-1111-111111111111")
+TRADING_FILE = "dubai-star-trading-2025.pdf"
+
+# The page of each figure in the Dubai Star statement: 1 balance sheet, 2 profit, 3 cash flow.
+FIGURE_PAGES = {
+    "revenue": 2,
+    "net_profit": 2,
+    "total_current_assets": 1,
+    "total_assets": 1,
+    "total_current_liabilities": 1,
+    "short_term_debt": 1,
+    "long_term_debt": 1,
+    "total_liabilities": 1,
+    "total_equity": 1,
+    "trade_receivables": 1,
+    "receivables_over_60_days_late": 1,
+    "operating_cash_flow": 3,
+    "interest_paid": 3,
+    "maintenance_spending": 3,
+    "principal_due": 3,
+    "interest_due": 3,
+}
+
+
+def figures() -> list[Figure]:
+    found = []
+    for name, page in FIGURE_PAGES.items():
+        found.append(
+            Figure(
+                name=name,
+                status="found",
+                amount=Decimal("1"),
+                document_id=TRADING,
+                filename=TRADING_FILE,
+                page_number=page,
+            )
+        )
+    # The new loan's payments are worked out, not read from a page.
+    found.append(Figure(name="new_loan_payments", status="found", amount=Decimal("94009.08")))
+    return found
+
+
+def decimal_or_none(text: str | None) -> Decimal | None:
+    if text is None:
+        return None
+    return Decimal(text)
+
+
+def ratio(name: str, unit: str, value: str | None, minimum=None, maximum=None, review=None):
+    return Ratio(
+        name=name,
+        question="?",
+        formula="a ÷ b",
+        unit=unit,
+        value=decimal_or_none(value),
+        minimum=decimal_or_none(minimum),
+        maximum=decimal_or_none(maximum),
+        needs_review=review,
+    )
+
+
+def dubai_star(warnings: list[str] | None = None) -> Analysis:
+    if warnings is None:
+        warnings = []
+    ratios = [
+        ratio("debt_service_coverage", "times", "1.89", minimum="1.25", review=False),
+        ratio("debt_service_coverage_with_new_loan", "times", "1.40", minimum="1.25", review=False),
+        ratio("current_ratio", "times", "2.33", minimum="1.20", review=False),
+        ratio("overdue_share", "percent", "7.50", maximum="10", review=False),
+        ratio("debt_to_equity", "times", "0.88", maximum="2.00", review=False),
+        ratio("net_profit_margin", "percent", "13.33"),
+    ]
+    return Analysis(figures=figures(), ratios=ratios, warnings=warnings)
+
+
+# The sentences as (text, citations) and the citations as short tuples.
+def readable(answer) -> tuple[list, list]:
+    sentences, citations = answer
+    sentence_list = []
+    for sentence in sentences:
+        sentence_list.append((sentence.text, sentence.citations))
+    citation_list = []
+    for citation in citations:
+        if citation.kind == "ratio":
+            citation_list.append((citation.number, "ratio", citation.ratio))
+            assert citation.document_id is None and citation.text is None
+        else:
+            citation_list.append((citation.number, citation.filename, citation.page_number))
+            assert citation.document_id == TRADING
+            assert citation.text is None and citation.section is None and citation.chunk_id is None
+    return sentence_list, citation_list
+
+
+def test_dscr_as_worked_out():
+    sentences, citations = readable(ratio_answer(dubai_star(), ["debt_service_coverage"]))
+    assert sentences == [
+        ("Debt service coverage is 1.89 times.", [1, 2]),
+        ("The sample limit is at least 1.25 times, and the result is: within the limit.", [1]),
+    ]
+    assert citations == [(1, "ratio", "debt_service_coverage"), (2, TRADING_FILE, 3)]
+
+
+def test_dscr_with_the_new_loan_has_no_page_for_the_loan():
+    answer = ratio_answer(dubai_star(), ["debt_service_coverage_with_new_loan"])
+    sentences, citations = readable(answer)
+    assert sentences[0] == ("Debt service coverage with new loan is 1.40 times.", [1, 2])
+    assert citations == [(1, "ratio", "debt_service_coverage_with_new_loan"), (2, TRADING_FILE, 3)]
+
+
+def test_a_percent_ratio_without_a_limit():
+    sentences, citations = readable(ratio_answer(dubai_star(), ["net_profit_margin"]))
+    assert sentences == [
+        ("Net profit margin is 13.33%.", [1, 2]),
+        ("There is no sample limit for this ratio.", [1]),
+    ]
+    assert citations == [(1, "ratio", "net_profit_margin"), (2, TRADING_FILE, 2)]
+
+
+def test_a_percent_ratio_with_a_maximum():
+    sentences, citations = readable(ratio_answer(dubai_star(), ["overdue_share"]))
+    assert sentences == [
+        ("Overdue share is 7.50%.", [1, 2]),
+        ("The sample limit is at most 10%, and the result is: within the limit.", [1]),
+    ]
+
+
+def test_needs_review_is_said_in_words():
+    analysis = dubai_star()
+    analysis.ratios[2] = ratio("current_ratio", "times", "1.10", minimum="1.20", review=True)
+    sentences, citations = readable(ratio_answer(analysis, ["current_ratio"]))
+    assert sentences[1] == (
+        "The sample limit is at least 1.20 times, and the result is: needs review.",
+        [1],
+    )
+
+
+def test_two_ratios_as_worked_out():
+    answer = ratio_answer(dubai_star(), ["current_ratio", "net_profit_margin"])
+    sentences, citations = readable(answer)
+    assert sentences == [
+        ("Current ratio is 2.33 times.", [1, 2]),
+        ("The sample limit is at least 1.20 times, and the result is: within the limit.", [1]),
+        ("Net profit margin is 13.33%.", [3, 4]),
+        ("There is no sample limit for this ratio.", [3]),
+    ]
+    assert citations == [
+        (1, "ratio", "current_ratio"),
+        (2, TRADING_FILE, 1),
+        (3, "ratio", "net_profit_margin"),
+        (4, TRADING_FILE, 2),
+    ]
+
+
+def test_a_page_shared_by_two_ratios_keeps_its_first_number():
+    answer = ratio_answer(dubai_star(), ["current_ratio", "debt_to_equity"])
+    sentences, citations = readable(answer)
+    assert sentences[2] == ("Debt to equity is 0.88 times.", [3, 2])
+    assert citations == [
+        (1, "ratio", "current_ratio"),
+        (2, TRADING_FILE, 1),
+        (3, "ratio", "debt_to_equity"),
+    ]
+
+
+def test_no_value_gives_empty_lists():
+    analysis = dubai_star(["a warning"])
+    analysis.ratios[0] = ratio("debt_service_coverage", "times", None, minimum="1.25")
+    assert ratio_answer(analysis, ["debt_service_coverage"]) == ([], [])
+
+
+def test_a_ratio_without_value_is_left_out():
+    analysis = dubai_star()
+    analysis.ratios[0] = ratio("debt_service_coverage", "times", None, minimum="1.25")
+    sentences, citations = readable(
+        ratio_answer(analysis, ["debt_service_coverage", "current_ratio"])
+    )
+    assert sentences[0] == ("Current ratio is 2.33 times.", [1, 2])
+    assert len(sentences) == 2
+
+
+def test_zero_warnings_add_no_sentence():
+    sentences, citations = readable(ratio_answer(dubai_star([]), ["current_ratio"]))
+    assert len(sentences) == 2
+
+
+def test_one_warning():
+    sentences, citations = readable(ratio_answer(dubai_star(["w"]), ["current_ratio"]))
+    assert sentences[-1] == ("The results show 1 warning; see the results table.", [1])
+    assert len(sentences) == 3
+
+
+def test_two_warnings():
+    sentences, citations = readable(ratio_answer(dubai_star(["w", "v"]), ["current_ratio"]))
+    assert sentences[-1] == ("The results show 2 warnings; see the results table.", [1])
+
+
+def test_two_ratios_with_warnings_say_it_once_at_the_end():
+    answer = ratio_answer(dubai_star(["w"]), ["current_ratio", "net_profit_margin"])
+    sentences, citations = readable(answer)
+    texts = []
+    for text, numbers in sentences:
+        texts.append(text)
+    assert texts.count("The results show 1 warning; see the results table.") == 1
+    assert sentences[-1] == ("The results show 1 warning; see the results table.", [1])
+    assert len(sentences) == 5
+
+
+def test_warnings_sentence():
+    assert warnings_sentence(1) == "The results show 1 warning; see the results table."
+    assert warnings_sentence(3) == "The results show 3 warnings; see the results table."

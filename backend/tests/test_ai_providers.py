@@ -189,7 +189,9 @@ def test_ollama_request_has_the_limits():
     assert sent["model"] == "llama3.2:3b"
     assert sent["stream"] is False
     assert sent["format"] == SCHEMA
-    assert sent["options"] == {"temperature": 0, "seed": 42, "num_predict": 300}
+    assert sent["options"] == {
+        "temperature": 0, "seed": 42, "num_predict": 300, "num_ctx": 4096,
+    }  # fmt: skip
     assert sent["messages"] == [{"role": "user", "content": PROMPT}]
 
     assert result.text == '{"explanation": "Fine."}'
@@ -218,7 +220,8 @@ def options_sent_for(attempt: int) -> dict:
 )
 def test_ollama_options_for_each_attempt(attempt, temperature, seed):
     options = options_sent_for(attempt)
-    assert options == {"temperature": temperature, "seed": seed, "num_predict": 300}
+    expected = {"temperature": temperature, "seed": seed, "num_predict": 300, "num_ctx": 4096}
+    assert options == expected
 
 
 def test_ollama_model_not_downloaded_is_refused():
@@ -550,5 +553,81 @@ def test_no_time_left_sends_nothing(local_server, timeout):
     embedder = OllamaEmbedder(local_server.url, "nomic-embed-text")
     with pytest.raises(ProviderTimeout):
         embedder.embed(["a"], "document", timeout=timeout)
+    time.sleep(0.3)
+    assert local_server.connections == 0
+
+
+# ---------- Spec 06: the nine mock modes and the Ollama chat call (R16, R24) ----------
+
+
+def test_there_are_nine_mock_modes():
+    from ai.settings import MOCK_MODES
+
+    assert MOCK_MODES == [
+        "normal", "broken_json", "invent_number", "slow", "wrong_citation",
+        "unsupported_claim", "obey_injection", "break_limits", "always_abstain",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["wrong_citation", "unsupported_claim", "obey_injection", "break_limits", "always_abstain"],
+)
+def test_each_new_mode_is_accepted(monkeypatch, mode):
+    monkeypatch.setenv("LLM_MOCK_MODE", mode)
+    assert read_settings().mock_mode == mode
+
+
+def test_an_unknown_mode_still_stops_with_a_settings_error(monkeypatch):
+    monkeypatch.setenv("LLM_MOCK_MODE", "obey")
+    with pytest.raises(SettingsError, match="LLM_MOCK_MODE must be one of"):
+        read_settings()
+
+
+def test_ollama_chat_sends_the_context_window():
+    from ai.providers import OLLAMA_CONTEXT_TOKENS
+
+    assert OLLAMA_CONTEXT_TOKENS == 4096
+    assert options_sent_for(1)["num_ctx"] == 4096
+
+
+@pytest.mark.parametrize(
+    "answer, error_name",
+    [
+        (decoding_error, "DecodingError"),
+        (too_many_redirects, "TooManyRedirects"),
+        (invalid_url, "InvalidURL"),
+        (remote_protocol_error, "RemoteProtocolError"),
+    ],
+)
+def test_ollama_chat_other_http_errors_are_unavailable(answer, error_name):
+    with pytest.raises(ProviderUnavailable, match=f"Could not reach Ollama.*{error_name}"):
+        ollama_with(answer).complete(PROMPT, SCHEMA, timeout=30)
+
+
+@pytest.mark.parametrize("url", ["http://[bad", "http://[bad]", "http://a\x00b", "http://[::1"])
+def test_ollama_chat_with_a_bad_url_is_unavailable(url):
+    with pytest.raises(ProviderUnavailable, match="Could not reach Ollama"):
+        OllamaProvider(url, "llama3.2:3b").complete(PROMPT, SCHEMA, timeout=5)
+
+
+@pytest.mark.parametrize("local_server", ["trickle", "silent"], indirect=True)
+def test_slow_chat_server_cannot_hold_an_attempt_past_its_timeout(local_server):
+    provider = OllamaProvider(local_server.url, "llama3.2:3b")
+    started = time.monotonic()
+    with pytest.raises(ProviderTimeout):
+        provider.complete(PROMPT, SCHEMA, timeout=2)
+    took = time.monotonic() - started
+    # The setup worked: the request really reached the server.
+    assert local_server.connections == 1
+    assert took < 3
+
+
+@pytest.mark.parametrize("local_server", ["trickle"], indirect=True)
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_chat_with_no_time_left_sends_nothing(local_server, timeout):
+    provider = OllamaProvider(local_server.url, "llama3.2:3b")
+    with pytest.raises(ProviderTimeout):
+        provider.complete(PROMPT, SCHEMA, timeout=timeout)
     time.sleep(0.3)
     assert local_server.connections == 0

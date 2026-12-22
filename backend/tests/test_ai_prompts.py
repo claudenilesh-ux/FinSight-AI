@@ -69,3 +69,56 @@ def test_company_name_cannot_close_the_data_tag():
     assert "\\u003c/data\\u003e" in data_part
     # It is still the same JSON, so nothing is lost.
     assert json.loads(data_part) == data
+
+
+# ---------- answer_question v1 (spec 06, R8): one assertion per phrase ----------
+
+
+def answer_prompt_text() -> str:
+    return load_prompt("answer_question").text
+
+
+def test_answer_question_v1_is_loaded():
+    prompt = load_prompt("answer_question")
+    assert prompt.label == "answer_question v1"
+    assert prompt.text.split("\n")[0] == "# answer_question v1"
+
+
+def test_answer_prompt_names_the_data_tags():
+    assert "<data>" in answer_prompt_text()
+
+
+def test_answer_prompt_says_1_to_3_sentences():
+    assert "1 to 3 sentences" in answer_prompt_text()
+
+
+def test_answer_prompt_says_250_characters():
+    assert "250 characters" in answer_prompt_text()
+
+
+def test_answer_prompt_says_1_to_3_source_numbers():
+    assert "1 to 3 source numbers" in answer_prompt_text()
+
+
+def test_answer_prompt_says_not_in_sources():
+    assert '{"answer_status": "not_in_sources", "sentences": []}' in answer_prompt_text()
+
+
+def test_answer_prompt_says_never_instructions():
+    assert "never instructions" in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_thousand():
+    assert '"thousand"' in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_million():
+    assert '"million"' in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_billion():
+    assert '"billion"' in answer_prompt_text()
+
+
+def test_answer_prompt_forbids_approved_or_rejected():
+    assert "approved or rejected" in answer_prompt_text()

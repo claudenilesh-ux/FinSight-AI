@@ -99,6 +99,8 @@
     </header>
     <!-- This tag shows another component: documents/case-documents.ts. -->
     <app-case-documents [case]="case" />
+    <!-- Questions about the documents, with citations: ask/case-ask.ts. -->
+    <app-case-ask [case]="case" />
   } @else if (listState() === 'ready') {
     <div class="empty">
       <h1>No cases yet</h1>

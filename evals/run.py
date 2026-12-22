@@ -1,7 +1,8 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Six suites: correctness, edge_cases, end_to_end, jobs, explanations and retrieval.
-For the real local model: evals/run.py --provider ollama
+Seven suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval and ask.
+For the real local model: evals/run.py --provider ollama (explanations)
+and evals/run.py ask --provider ollama (questions with citations, spec 06)
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 See evals/README.md.
@@ -32,6 +33,7 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.exc import OperationalError
 
+import ask
 import end_to_end
 import explanations
 import job_stories
@@ -471,6 +473,44 @@ def run_retrieval() -> list[bool]:
     return results
 
 
+# The ask suite (spec 06). One API and one worker in the mock's "normal" mode index
+# cases A, B, C and E and run the main rows. Then one API per other mock mode runs on
+# the same database, with no worker. With provider "ollama" (Nilesh's computer) only
+# the main rows run, against the real model, and the rows that need the mock's exact
+# text are skipped.
+def run_ask(provider: str = "mock") -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    state = ask.AskState(provider)
+    main_env = {}
+    if provider == "ollama":
+        main_env = {"LLM_PROVIDER": "ollama"}
+
+    main_log = LOG_FOLDER / "ask-api-normal.log"
+    with running_api(main_env, timeout=120, api_log_path=main_log) as api:
+        state.read_api_log = main_log.read_text
+        database_url = api.lab.database_url
+        results = run_rows(ask.NORMAL_ROWS, api, state)
+
+    if provider == "mock":
+        for mode, extra_env, rows in ask.MODE_ROWS:
+            print(f"  ({mode})")
+            log_path = LOG_FOLDER / f"ask-api-{mode}.log"
+            env = {"LLM_MOCK_MODE": mode, **extra_env}
+            try:
+                with JobLab(database_url).extra_api(env, log_path=log_path) as api:
+                    state.read_api_log = log_path.read_text
+                    results = results + run_rows(rows, api, state)
+            except RuntimeError as error:
+                # An API that does not start (for example an unknown mode) fails its rows.
+                print(f"  FAIL  the {mode} API did not start: {error} (see {log_path})")
+                results = results + [False] * len(rows)
+
+    print("        Ask scores:")
+    for name, value in state.scores.items():
+        print(f"          {name}: {value}")
+    return results
+
+
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
 def run_ollama() -> bool:
     with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
@@ -487,7 +527,7 @@ def run_suites(names: list[str]) -> bool:
     scores = {}
     api_suites = []
     for suite in names:
-        if suite not in ("explanations", "jobs", "retrieval"):
+        if suite not in ("explanations", "jobs", "retrieval", "ask"):
             api_suites.append(suite)
     if api_suites:
         with running_api() as api:
@@ -506,6 +546,9 @@ def run_suites(names: list[str]) -> bool:
     if "retrieval" in names:
         print("\nretrieval")
         scores["retrieval"] = run_retrieval()
+    if "ask" in names:
+        print("\nask")
+        scores["ask"] = run_ask()
 
     print("\nScores")
     everything_passed = True
@@ -564,10 +607,20 @@ def read_embedding_choice(arguments: list[str]) -> list[str]:
 
 
 def main() -> None:
-    all_suites = ["correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval"]
+    all_suites = [
+        "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
+    ]  # fmt: skip
     chosen = read_embedding_choice(sys.argv[1:])
     if chosen == ["serve"]:
         serve()
+        return
+    if chosen == ["ask", "--provider", "ollama"]:
+        results = run_ask("ollama")
+        print(f"\nask with Ollama: {sum(results)} of {len(results)}")
+        if not results or not all(results):
+            print("FAIL")
+            raise SystemExit(1)
+        print("PASS")
         return
     if chosen == ["--provider", "ollama"]:
         if not run_ollama():

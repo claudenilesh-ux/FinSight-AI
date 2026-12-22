@@ -997,3 +997,35 @@ def test_a_503_still_logs_one_search_line(indexed_case, caplog, use_embedder, no
             search_lines.append(record.getMessage())
     assert len(search_lines) == 1
     assert "outcome=ModelUnavailableError" in search_lines[0]
+
+
+# ---------- clean_question: the one rule for search and ask questions (spec 06, R1) ----------
+
+
+def test_clean_question_returns_the_stripped_question():
+    from validations.search import clean_question
+
+    assert clean_question("  Which bank?  ") == "Which bank?"
+
+
+@pytest.mark.parametrize(
+    ("question", "message"),
+    [
+        ("", "The question must contain a letter or a digit."),
+        ("???", "The question must contain a letter or a digit."),
+        ("a" * 501, "The question can have at most 500 characters."),
+        ("cash\x00flow", "The question must not contain a NUL character."),
+    ],
+)
+def test_clean_question_raises_the_same_messages_as_before(question, message):
+    from validations.search import clean_question
+
+    with pytest.raises(ValueError) as error:
+        clean_question(question)
+    assert str(error.value) == message
+
+
+def test_clean_question_accepts_500_characters():
+    from validations.search import clean_question
+
+    assert clean_question("a" * 500) == "a" * 500

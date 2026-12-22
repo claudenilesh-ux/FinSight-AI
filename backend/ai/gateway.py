@@ -14,6 +14,9 @@
 # Later AI features (questions, agents, memo) reuse this, so they all get the same
 # provider switch, prompt files, retries, limits and logging.
 #
+# Answers to questions (spec 06) use the same function with their own check: its
+# problems are named in the repair note, and a token budget limits how many attempts start.
+#
 # Embeddings (spec 05) go through here too: embed_texts() turns up to 16 texts into
 # vectors, with the same kind of budget (3 attempts within a deadline), a check of
 # every vector, and one log line per attempt.
@@ -49,10 +52,15 @@ WAITS_BEFORE_RETRY = [1, 2]
 OK = "ok"
 INVALID_OUTPUT = "invalid_output"
 NUMBER_CHECK_FAILED = "number_check_failed"
+# Answers to questions (spec 06): the answer check found problems.
+ANSWER_CHECK_FAILED = "answer_check_failed"
 TIMEOUT = "timeout"
 ERROR = "error"
 # Embeddings only: the vectors have another size than DIMENSIONS. Never retried.
 WRONG_SIZE = "wrong_size"
+
+# The most problems named in one repair note or log line (spec 06, R14).
+MOST_PROBLEMS_NAMED = 5
 
 # The most texts one embed_texts() call may embed (spec 05, R5).
 MOST_TEXTS_PER_CALL = 16
@@ -76,23 +84,34 @@ class GatewayResult:
     prompt_version: str  # such as "explain_ratio v1"
     tokens_in: int  # all attempts added up
     tokens_out: int
+    # How many attempts were made. generate() always sets it; 0 is only a default.
+    attempts: int = 0
 
 
 class ModelOutputError(Exception):
     """The model answered, but no answer was usable.
-    problem is INVALID_OUTPUT (wrong shape), NUMBER_CHECK_FAILED (the check failed)
-    or, for embeddings, WRONG_SIZE. For WRONG_SIZE, size is the size the model gave
-    and detail says it in a sentence."""
+    problem is INVALID_OUTPUT (wrong shape), NUMBER_CHECK_FAILED or ANSWER_CHECK_FAILED
+    (the check failed) or, for embeddings, WRONG_SIZE. For WRONG_SIZE, size is the size
+    the model gave and detail says it in a sentence. attempts is how many attempts were
+    made (0 when not set, as in embed_texts)."""
 
-    def __init__(self, problem: str, detail: str = "", size: int | None = None):
+    def __init__(
+        self, problem: str, detail: str = "", size: int | None = None, attempts: int = 0
+    ):
         super().__init__(f"The model did not give a usable answer: {problem}")
         self.problem = problem
         self.detail = detail
         self.size = size
+        self.attempts = attempts
 
 
 class ModelUnavailableError(Exception):
-    """The model could not be reached, was too slow, or refused the request."""
+    """The model could not be reached, was too slow, or refused the request.
+    attempts is how many attempts were made (0 when not set, as in embed_texts)."""
+
+    def __init__(self, message: str = "", attempts: int = 0):
+        super().__init__(message)
+        self.attempts = attempts
 
 
 # What happened in one attempt.
@@ -107,8 +126,10 @@ class Attempt:
     detail: str = ""
     # True for a 4xx answer: trying again would not help.
     refused: bool = False
-    # The numbers that failed the check, as the model wrote them.
+    # The numbers that failed the number check, as the model wrote them.
     bad_numbers: list[str] | None = None
+    # The problems the answer check found (spec 06). Never document text.
+    problems: list[str] | None = None
     # The most characters allowed, when the answer was too long. None otherwise.
     too_long_limit: int | None = None
 
@@ -133,7 +154,13 @@ def find_too_long_limit(error: ValidationError) -> int | None:
     return limit
 
 
+# The first MOST_PROBLEMS_NAMED problems, joined by "; ".
+def first_problems(problems: list[str]) -> str:
+    return "; ".join(problems[:MOST_PROBLEMS_NAMED])
+
+
 # One attempt: ask the provider, then check the answer.
+# check_result is the attempt's result when the check finds problems.
 def try_once(
     provider: Provider,
     prompt_text: str,
@@ -141,6 +168,7 @@ def try_once(
     check: Callable | None,
     timeout: float,
     number: int,
+    check_result: str = NUMBER_CHECK_FAILED,
 ) -> Attempt:
     schema = output_model.model_json_schema()
     try:
@@ -151,6 +179,12 @@ def try_once(
         return Attempt(ERROR, provider.model, detail=str(error))
     except ProviderRefused as error:
         return Attempt(ERROR, provider.model, detail=str(error), refused=True)
+    except Exception as error:
+        # Anything else the provider raised: a bug or an error it did not expect.
+        # It is logged and retried like a model that is down (as try_embed_once does).
+        # Only the type is named: its message could hold text.
+        detail = f"unexpected error: {type(error).__name__}"
+        return Attempt(ERROR, provider.model, detail=detail)
 
     attempt = Attempt(OK, answer.model, tokens_in=answer.tokens_in, tokens_out=answer.tokens_out)
 
@@ -165,9 +199,15 @@ def try_once(
 
     if check is not None:
         problems = check(output)
+        if problems and check_result == ANSWER_CHECK_FAILED:
+            # The problems name rules, sentence and source numbers, never document text.
+            attempt.result = ANSWER_CHECK_FAILED
+            attempt.detail = "broke these rules: " + first_problems(problems)
+            attempt.problems = problems
+            return attempt
         if problems:
             # The problems name the numbers that are not allowed, never the text.
-            attempt.result = NUMBER_CHECK_FAILED
+            attempt.result = check_result
             attempt.detail = "not in the data: " + ", ".join(problems)
             attempt.bad_numbers = problems
             return attempt
@@ -178,9 +218,15 @@ def try_once(
 
 # The note added to the prompt after a bad answer. It holds no document text:
 # only a fixed sentence, the length limit after a too long answer, and, after a
-# failed check, the numbers the model invented.
+# failed check, the numbers the model invented or the rules the answer broke.
 # After a timeout or an error there is no note: the answer was not wrong, it was missing.
 def repair_note(attempt: Attempt) -> str:
+    if attempt.result == ANSWER_CHECK_FAILED:
+        return (
+            "Your last answer could not be used: it broke these rules: "
+            f"{first_problems(attempt.problems)}. Answer again with only the JSON, "
+            "and use only facts and numbers from the sources."
+        )
     if attempt.result == INVALID_OUTPUT and attempt.too_long_limit is not None:
         problem = f"it was longer than {attempt.too_long_limit} characters"
     elif attempt.result == INVALID_OUTPUT:
@@ -238,6 +284,10 @@ def log_attempt(
 #   check          a function that gets the answer and returns a list of problems
 #   version        a prompt version; without it the highest version is used
 #   provider       only given by the routes (from get_provider) and by tests
+#   check_result   the result of an attempt whose check found problems:
+#                  NUMBER_CHECK_FAILED (explanations) or ANSWER_CHECK_FAILED (answers)
+#   token_budget   the most tokens (in and out, all attempts) before no new attempt
+#                  starts. It is checked after an attempt, so one attempt can go over it.
 def generate(
     prompt_name: str,
     data: dict,
@@ -247,6 +297,8 @@ def generate(
     check: Callable | None = None,
     version: int | None = None,
     provider: Provider | None = None,
+    check_result: str = NUMBER_CHECK_FAILED,
+    token_budget: int | None = None,
 ) -> GatewayResult:
     if provider is None:
         provider = get_provider()
@@ -260,6 +312,7 @@ def generate(
     tokens_in = 0
     tokens_out = 0
     last_result = None
+    attempts_made = 0
 
     for number in range(1, MAX_ATTEMPTS + 1):
         # Wait before trying again, but only if there is time left after the wait.
@@ -275,10 +328,13 @@ def generate(
             break
 
         started = now()
-        attempt = try_once(provider, attempt_prompt, output_model, check, timeout, number)
+        attempt = try_once(
+            provider, attempt_prompt, output_model, check, timeout, number, check_result
+        )
         latency_ms = round((now() - started) * 1000)
         log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)
 
+        attempts_made = number
         tokens_in = tokens_in + attempt.tokens_in
         tokens_out = tokens_out + attempt.tokens_out
         last_result = attempt.result
@@ -290,18 +346,26 @@ def generate(
                 prompt_version=prompt.label,
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
+                attempts=attempts_made,
             )
         if attempt.refused:
             # A 4xx answer would be the same next time, so stop now.
-            raise ModelUnavailableError(attempt.detail)
+            raise ModelUnavailableError(attempt.detail, attempts=attempts_made)
+
+        # The token budget is checked after the attempt: no new attempt starts once
+        # the attempts so far used it up.
+        if token_budget is not None and tokens_in + tokens_out >= token_budget:
+            break
 
         # Always built from the original prompt, so notes never pile up.
         attempt_prompt = prompt_for_next_attempt(prompt_text, attempt)
 
-    # Out of attempts or out of time. Say what the last problem was.
-    if last_result in (INVALID_OUTPUT, NUMBER_CHECK_FAILED):
-        raise ModelOutputError(last_result)
-    raise ModelUnavailableError(f"The last attempt ended with: {last_result}")
+    # Out of attempts, time or tokens. Say what the last problem was.
+    if last_result in (INVALID_OUTPUT, NUMBER_CHECK_FAILED, ANSWER_CHECK_FAILED):
+        raise ModelOutputError(last_result, attempts=attempts_made)
+    raise ModelUnavailableError(
+        f"The last attempt ended with: {last_result}", attempts=attempts_made
+    )
 
 
 # ---------- Embeddings (spec 05) ----------

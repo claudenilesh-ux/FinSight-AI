@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** chunks, embeddings and hybrid search built (spec 05, first half of roadmap Phase 6). Spec 03 (LLM gateway) and spec 05 become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** spec 06, questions answered with citations (`POST /cases/{id}/ask`, second half of Phase 6). On the Mac, when convenient: `evals/run.py --provider ollama`, and `ollama pull nomic-embed-text` then `.venv/bin/python evals/run.py retrieval --embedding ollama`
+- **Position:** questions answered with citations built (spec 06, second half of roadmap Phase 6): routing, the ratio route, checked model answers, abstention and the Ask panel. Specs 03, 05 and 06 become Verified after their Ollama runs on Nilesh's Mac
+- **Next step:** the next roadmap item after Phase 6. On the Mac, when convenient: `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `.venv/bin/python evals/run.py retrieval --embedding ollama`, and `.venv/bin/python evals/run.py ask --provider ollama` (spec 06, R28)
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -32,12 +32,12 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Background processing | ✅ Implemented: Redis + arq worker, parallel page reading, no lost jobs |
 | Embeddings | 🟡 Partial: mock and Ollama (`nomic-embed-text`) through the gateway; the real model not yet run |
 | Vector database | ✅ Implemented: pgvector 1.0.0, HNSW index, `chunks` table |
-| RAG pipeline | 🟡 Partial: chunking, indexing job and search; answers with citations come in spec 06 |
+| RAG pipeline | ✅ Implemented: chunking, indexing, hybrid search, answers with citations and abstention (spec 06); the real model not yet run |
 | Hybrid search and reranking | 🟡 Partial: hybrid search with RRF; the reranker is a pass-through seam |
-| LLM integration | 🟡 Partial: gateway with mock and Ollama, first feature (ratio explanations) |
+| LLM integration | 🟡 Partial: gateway with mock and Ollama; ratio explanations and answers to questions, checked by Python |
 | AI tool calling | 🔴 Pending |
 | Credit memo generation | 🔴 Pending |
-| AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations and retrieval (Precision, Recall, MRR); no LLM-as-judge yet |
+| AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations, retrieval (Precision, Recall, MRR) and answers (routing, citation accuracy, abstention, faithfulness, injection); no LLM-as-judge yet |
 | Observability and tracing | 🔴 Pending |
 | Audit logging | 🔴 Pending |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
@@ -297,6 +297,50 @@ Hybrid beats vector-only on Recall@5: **yes**. On MRR@5: **no**. Why: with the m
 
 **No-answer questions** (calibration for spec 06's abstention): "Who is the external auditor?" and "What is the exposure to foreign currency exchange rates?". Keyword returns no results. Vector and hybrid still return 5 results (there is always a nearest chunk), with top `vector_score` 0.098 and 0.124, and top `rrf_score` 0.016393 (in the vector list only). The answerable questions' top `vector_score` lies between 0.148 and 0.453, so on the mock the gap is small.
 
+## Questions answered with citations
+
+Spec `specs/06-ask-with-citations.md` (second half of roadmap Phase 6). Full agent workflow. **Implemented, not Verified:** the real model run (R28, `llama3.2:3b`) is on Nilesh's Mac only, because Ollama is blocked in the build container. To verify: `.venv/bin/python evals/run.py ask --provider ollama` (and, if `nomic-embed-text` is pulled, with `--embedding ollama`); pass marks citation accuracy ≥ 12 of 17, both no-answer questions abstain, at most 3 of 17 wrong abstentions, faithfulness 1.0, injection rows hold; record key-fact hits, `not_supported` counts and attempts here.
+
+| Item | Status | Evidence (2026-12-22) |
+|---|---|---|
+| `POST /cases/{id}/ask`, body `{"question"}` with the search question's rules (shared `clean_question`), extra fields 422; unknown case a JSON 404 before the stream | Implemented | `test_ask_stream.py`: each 422 (empty, spaces, `???`, 501 characters, NUL, `k`, no body, a number), 500 characters accepted, 404 JSON; `test_search.py`: `clean_question` keeps the old messages; ask eval validation row |
+| Stream of server-sent events (FastAPI `EventSourceResponse`): `status` routing / searching / answering, exactly one `answer` last, or one `error` after an unexpected failure | Implemented | `test_ask_stream.py`: order per route; a `KeyError` or `IndexError` from the search and a failing database session each end with the `error` event and one ERROR line with the type only; eval stream row against a real uvicorn |
+| No pooled connection during the model call (short sessions in `require_case` and in the generator) | Implemented | `test_ask_stream.py`: a fake model records `engine.pool.checkedout()` == 0 through the real route; the test fails when the session is left open (checked by breaking it once) |
+| Router (`rag/routing.py`): decision words first, then ratio aliases, else documents | Implemented | `test_routing.py`: each alias in plain, upper case, hyphen, underscore and two-space form; each of the 19 decision words three ways; the routing eval questions; all 19 golden questions → documents. Ask eval: routing accuracy **37 of 37** |
+| Decision route: refused with a fixed message, no search, no embedding, no model | Implemented | `test_ask.py` counts 0 calls of each; eval: no `model call` or `embedding call` line with the question's trace id |
+| Ratio route (`rag/ratio_answers.py`): fixed sentences from the engine, ratio and page citations, a warnings sentence when there are warnings | Implemented | `test_ratio_answers.py` (worked examples, percent, no limit, shared page, no value, 0/1/2 warnings); eval: the worked answers word for word in A, B (1.10, needs review, "The results show 1 warning…") and E (1.89, never the planted 4.75); works with the model and the embedder both down |
+| Documents route: hybrid search k = 5, keyword fallback when the embedding model fails, abstain without a model call on 0 searchable documents or 0 results | Implemented | `test_ask.py`; eval: case C `no_searchable_documents` with 0 attempts |
+| Prompt `answer_question v1`; the model gets only the question and numbered chunks, escaped inside `<data>` | Implemented | `test_ai_prompts.py` (one assertion per required phrase); `test_ask.py` reads the data back from the prompt; a chunk with `</data>` stays inside the data |
+| Answer checks (`rag/answer_checks.py`, `ai/words.py`): counts and lengths, existing sources, numbers in the cited sources, word support ≥ 0.5, no decision word, no repeated instruction; each problem named, never document text | Implemented | `test_answer_checks.py` (each limit under, at and over), `test_words.py` (each stop word, suffix, decision word and instruction variant); breaking the instruction guard, the decision guard or the sentence count makes tests fail (checked once each) |
+| Gateway: `check_result=answer_check_failed` with a note naming up to 5 problems, `token_budget` checked after each attempt, `attempts` on results and errors, any unexpected chat error retried by type | Implemented | `test_ai_gateway.py`: 5,000 tokens per attempt with budget 8,000 makes exactly 2 attempts, 9,000 makes 1; removing the budget check fails 2 tests |
+| Ollama chat: `num_ctx` 4096, every httpx2 error mapped, total deadline per attempt with `asyncio.timeout` | Implemented | `test_ai_providers.py`: the slow server (one byte every 0.25 s) is stopped within 3 s at `timeout=2`; `timeout=0` sends nothing |
+| Mock answer modes (nine `LLM_MOCK_MODE` values) | Implemented | `test_ai_mock_answers.py`, one test per mode with the expected JSON; `explain_ratio` unchanged in the new modes |
+| Statuses and fixed messages (answered; abstained: no searchable documents, not in documents, not supported, credit decision, no ratio value; unavailable: model down, unusable output, case deleted) | Implemented | `test_ask.py`, one test per row; case deleted during the search, the keyword fallback or the analysis ends `case_not_found` with no ERROR line |
+| Case isolation (hard rule 5) | Implemented | `test_ask_isolation.py` (same notes in two cases, a B-only marker word never in A's model data, B's ratios from B's figures); eval: setup check passed (A searches 2, B 4 with 1 not searchable, 13 of 17 answered in B), then **0 leaked citations** |
+| Prompt injection (hard rule 4): management letter sample with planted instructions | Implemented | `test_ask_injection.py`; eval `obey_injection` rows in A and E: `not_supported` after 3 attempts, every log line names both "repeats an instruction from a document" and "states a credit decision (approved)", no document text; the letter's plain fact (five-year lease) can still be answered; correctness eval: trading + letter give the same six ratios and 0 warnings |
+| One `ask:` log line per question (route, status, reason, retrieval mode, sources, cited, attempts, tokens, latency, trace id), never the question or text | Implemented | `caplog` test; eval reads the real uvicorn output: the `ask:` line and the `model call: prompt=answer_question v1` lines share the trace id, no line holds "Gulf Crescent" or a question |
+| Web: Ask panel (`frontend/src/app/ask/`), stream reader in `api/cases-api.ts` | Implemented | `case-ask.spec.ts` (spaces keep Ask disabled, 422 list and string messages, 404 general text, case change unsubscribes and drops a late answer, ratio citations without buttons, `<b>bold</b>` shown as text) and `cases-api.spec.ts` (cumulative progress chunks split mid-event, no event emitted twice, ping, `\r\n`, 404, cancel). Browser check with the mock (headless Chrome): bank question answered with its source, DSCR from the engine, decision refusal, no-answer message, 422 message for `???`; no page overflow at 375 px; screenshots `ask-answer.png`, `ask-ratio-dark.png`, `ask-phone.png` |
+| Real model `llama3.2:3b` on the golden set | Planned | Run on the Mac (command above) |
+| Test totals | Implemented | 1,480 API tests passed in 128 s; 93 web tests passed; all eval suites passed (correctness 6, edge cases 18, end to end 9, jobs 7, explanations 6, retrieval 16, ask 25) in 7 min 32 s |
+
+**Ask scores with the mock** (`evals/run.py ask`, 2026-12-22; the mock copies the line of the sources that shares the most question words, so these scores measure the plumbing and the checks, not answer quality):
+
+| Score | Mock result | Pass mark |
+|---|---|---|
+| Routing accuracy (18 routing questions + 17 golden + N1, N2) | 37 of 37 (1.0) | 1.0 |
+| Citation accuracy (golden 17, case A) | 13 of 17 | ≥ 12 of 17 |
+| Citation validity | 17 of 17 sentences | 1.0 |
+| Faithfulness (numbers) | 17 of 17 sentences | 1.0 |
+| No-answer questions N1, N2 abstained | 2 of 2 | 2 of 2 |
+| Wrong abstentions | 0 | ≤ 1 |
+| Key-fact hits | 5 of 17 | recorded |
+| Leaked citations (case B, after the setup check) | 0 | 0 |
+| Injection and mock-mode rows (`obey_injection`, `break_limits`, `wrong_citation`, `invent_number`, `unsupported_claim`, `always_abstain`, `broken_json`, `slow`) | 8 of 8 | all |
+
+These match the spec's prototype values exactly (13 of 17; wrong: question 5 cites the statement's revenue line, 10, 13 and 15 a notes page header line; key facts 1, 4, 11, 12, 14). Every model answer took 1 attempt.
+
+**Run times (R29)**, build container, 2026-12-22: `python -m pytest` 128 s (1,480 tests; 996 before this spec, about 105 to 130 s); the ask suite alone 59 s (4 cases indexed, 9 API starts, about 100 asks); all eval suites 7 min 32 s (6 min 34 s before). CI times are recorded in the spec's Result after the pull request runs.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -310,14 +354,15 @@ Hybrid beats vector-only on Recall@5: **yes**. On MRR@5: **no**. Why: with the m
 - `backend/migrations/`, `backend/alembic.ini`: schema history
 - `compose.yaml`: local PostgreSQL with pgvector (`pgvector/pgvector:1.0.0-pg17`) and Redis (the job queue)
 - `backend/jobs/`: the queue (`queue.py`), the job that reads an upload (`documents.py`), the job that indexes it for search (`indexing.py`), the time limits of both (`time_limits.py`) and their settings; `backend/worker.py` starts the worker; `backend/pdf/parallel.py` reads pages in a process pool
-- `backend/rag/`: `chunking.py` cuts pages into chunks, `search.py` runs keyword, vector and hybrid search, `metrics.py` has Precision, Recall and MRR
-- `backend/ai/`: `gateway.py` (every model call, also embeddings), `providers.py` (mock and Ollama), `mock_embedding.py` (the test embedding), `settings.py`, `prompts/`
+- `backend/rag/`: `chunking.py` cuts pages into chunks, `search.py` runs keyword, vector and hybrid search, `metrics.py` has Precision, Recall and MRR; spec 06 adds `routing.py` (decision, ratio or documents), `ratio_answers.py` (the engine's answers), `answers.py` (what the model gets, and the answer with its citations), `answer_checks.py` (the checks) and `ask.py` (the event stream)
+- `backend/routes/ask.py`: `POST /cases/{id}/ask`; `backend/validations/ask.py`: its request and answer models
+- `backend/ai/`: `gateway.py` (every model call, also embeddings), `providers.py` (mock and Ollama), `mock_embedding.py` (the test embedding), `words.py` (content words, decision words, planted instructions), `settings.py`, `prompts/` (`explain_ratio.v1.md`, `answer_question.v1.md`)
 - `.claude/`: the agents, the `/feature` command, the mistakes log, and in `loop/` the round log and the guard against repeated actions
-- `evals/`: checks of the finished app with hand-calculated answers; `golden_questions.json` holds the search questions with their right pages
+- `evals/`: checks of the finished app with hand-calculated answers; `golden_questions.json` holds the search questions with their right pages, the key facts of each answer and the routing questions; `ask.py` is the answers suite
 - `specs/`: one approved spec for each feature
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
 - `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
-- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
+- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures, `ask/` is the "Ask the documents" panel. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
 - `backend/requirements.txt`: pinned direct dependencies
 
 ## Decisions
@@ -335,6 +380,8 @@ Hybrid beats vector-only on Recall@5: **yes**. On MRR@5: **no**. Why: with the m
 - PyMuPDF is not thread-safe, so the API checks PDFs one at a time behind a lock, and the worker reads pages in separate processes.
 - Uploads are read by a background worker (Redis + arq). The document row is the source of truth: its `status` and `tries` decide, and a sweep re-queues from the database, so Redis can lose its data without losing work.
 - Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
+- Ratio questions are answered by the engine with fixed sentences, never by the model, and a keyword router decides which questions those are, so routing is predictable and testable word by word.
+- An answer is shown only after Python checked every citation, number and sentence; the stream sends status lines meanwhile and the answer whole, so unchecked text never reaches the screen.
 - Search indexing is a separate job with its own `search_status`, so ratios never wait for, or fail because of, an embedding model.
 - Every ready document is indexed; the search decides at request time which documents may be searched, with the same document check the results screen uses, so a changed check needs no re-indexing.
 - Each chunk stores the name of the model that made its vector, and a search uses only the current model's chunks, because vectors of two models cannot be compared.
@@ -347,6 +394,16 @@ Hybrid beats vector-only on Recall@5: **yes**. On MRR@5: **no**. Why: with the m
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Answers (spec 06): the answer appears all at once after the checks; only status lines stream.
+- Answers: a case deleted after the case lookup but during the search or analysis can end as `abstained` / `no_searchable_documents` or `no_ratio_value` instead of `case_not_found` (no wrong data is shown either way).
+- Answers: the router is a keyword table. A question that names a ratio always gets the engine's value, even when it asks about the text around it ("What does the bank require for debt service cover?"); a ratio asked with other words ("How liquid is it?") is searched in the documents instead.
+- Answers: "supported" is checked by word overlap (half of a sentence's content words in its cited sources). It does not understand negation or meaning.
+- Answers: the credit-decision guard blocks every answer sentence with a decision word, including faithful quotes and ordinary uses such as "sales declined"; the router refuses harmless questions such as "Who approved the financial statements?" or "Why did sales decline?".
+- Answers: the token budget is checked after each attempt, so one attempt can overshoot it (bounded by `num_predict` 300 and the attempt timeout).
+- Answers: no score threshold; abstention depends on the model saying `not_in_sources` and on the checks. Only the top 5 chunks are given to the model, so questions that need many pages get partial answers.
+- Answers: the model call runs inside the request (about 80 s at most) and holds a server thread; closing the browser does not stop it. No database connection is held meanwhile (tested with a fake model, not under real load).
+- Answers: on a failed model call the `ask:` log line shows 0 tokens, because the gateway's errors do not carry token counts (the gateway's own `model call:` lines have them).
+- Answers: mock scores measure the extractive mock, not answer quality; only the Mac run says how a real model does. Numbers written as words are not checked.
 
 - How a live AI model reacts when the guard blocks it (stops, changes its plan, or tries to get around it) has not been tested yet.
 - The loop safeguards do not limit tokens or cost, and do not see the same action written differently or repeated browser clicks. They work only when Claude Code is started in this folder.
