@@ -399,7 +399,7 @@ Restyle of the whole web app; no API or calculation change. Light path (no spec)
 | Small animations (tabs, panel, ratio markers, progress lines), all off with "reduce motion" | Verified | Browser: 32 running animations over three tabs normally, 0 with "reduce motion" |
 | Phone (375 px), tablet (820 px) and desktop without page overflow | Verified | Playwright check of the page width |
 | A failed load is always shown: the case list on a phone, and a part whose code cannot be downloaded | Verified | `app.spec.ts`; browser with blocked requests (PR 11 review) |
-| Test totals | Verified | 158 web tests pass; production build without budget warnings |
+| Test totals | Verified | 161 web tests pass; production build without budget warnings |
 
 Performance, production build, median of 7 loads with a slow connection (150 ms, 200 kB/s) and a 4 times slower processor:
 
@@ -409,9 +409,17 @@ Performance, production build, median of 7 loads with a slow connection (150 ms,
 | Layout shift | 0.084 | 0 |
 | Start-up code and styles (compressed) | 89.0 kB | 81.6 kB |
 | Page height of an open case | 4,930 px | 2,370 px |
-| Ratios on screen (varies between runs) | 2,191 ms | 2,011 ms |
-| Largest content on screen (**worse**) | 1,204 ms | 1,616 ms |
 | All code, styles and font, including parts loaded later (**worse**) | 101 kB | 138 kB |
+
+Follow-up: `index.html` now asks for the newest case's documents and results while the code is still loading, so the ratios no longer wait for it. The three versions loaded in turn, median of 9 loads each, same slow connection and processor:
+
+| Measure | Before the redesign | Redesign | With the follow-up |
+|---|---|---|---|
+| Company name on screen | 1,220 ms | 1,188 ms | 1,196 ms |
+| Ratios on screen | 1,806 ms | 2,127 ms | 1,511 ms |
+| Largest content on screen | 1,220 ms | 1,708 ms | 1,428 ms |
+
+The largest content is not the same thing in each version: before the redesign it was the company name, now it is a line of the ratios, which needs the results from the API. The first comparison of the redesign (median of 7, separate runs) wrongly showed the ratios as slightly faster.
 
 ## Multi-agent credit review
 
@@ -526,8 +534,8 @@ Both mock runs score 1.0 on numbers and citations, and their overview and ratios
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
-- Interface: the first request for the case list is repeated in `index.html` as a preload, so its address must be changed together with `PAGE_SIZE` in `app.ts`.
-- Interface: the largest content appears later than before (1.6 s against 1.2 s on a slow connection), and the font adds 20 kB.
+- Interface: if the newest case has no documents, `index.html` asks for its results without need: one small extra request.
+- Interface: the font adds 20 kB.
 - Multi-agent review: the "Running: <agents>" line was not seen in the real app with the mock, because a mock review ends in about 1.3 s and the panel polls every 2 s; the web unit tests cover it (verifier V1).
 - Multi-agent review: `test_the_runs_prompt_version_is_always_the_writers` takes about 14 s against the 20 s per-test limit; shorten its setup if CI gets slower, never raise the limit (verifier V2).
 - Multi-agent review: the critic does not check the run's deadline (it is plain Python and fast) (verifier V3).

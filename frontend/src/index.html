@@ -9,9 +9,6 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <!-- Ask for the font early, so the text does not change its look after the page opens. -->
     <link rel="preload" href="fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin />
-    <!-- Ask for the first page of cases together with the code, not after it. Angular picks the
-         answer up. The address must be the same as in app.ts (PAGE_SIZE + 1) and cases-api.ts. -->
-    <link rel="preload" href="/api/cases?limit=21&offset=0" as="fetch" crossorigin />
     <!-- Use the saved theme before anything is drawn, so a dark screen never flashes white.
          The switch itself is in app/theme/theme-switch.ts. -->
     <script>
@@ -21,6 +18,39 @@
           document.documentElement.dataset.theme = theme;
         }
       } catch {}
+    </script>
+    <!-- Ask for the first data while the code is still on its way, so the results are there when
+         the app starts. api/cases-api.ts picks up the list. If anything here fails, the app
+         simply asks again itself. -->
+    <script>
+      // Ask for something early. The app's own request for the same address gets this answer.
+      function askEarly(address) {
+        const link = document.createElement('link');
+        link.rel = 'preload';
+        link.as = 'fetch';
+        link.crossOrigin = 'anonymous';
+        link.href = address;
+        document.head.append(link);
+      }
+
+      async function loadFirstCases(address) {
+        const response = await fetch(address);
+        if (!response.ok) {
+          throw new Error('The cases could not be loaded early.');
+        }
+        const cases = await response.json();
+        // The app opens the newest case, so its documents and results are needed next.
+        if (cases.length > 0) {
+          askEarly(`/api/cases/${cases[0].id}/documents`);
+          askEarly(`/api/cases/${cases[0].id}/analysis`);
+        }
+        return cases;
+      }
+
+      const address = '/api/cases?limit=21&offset=0';
+      window.earlyCases = { address: address, answer: loadFirstCases(address) };
+      // The app handles a failed answer. This line only keeps the browser from reporting it twice.
+      window.earlyCases.answer.catch(() => {});
     </script>
   </head>
   <body>
