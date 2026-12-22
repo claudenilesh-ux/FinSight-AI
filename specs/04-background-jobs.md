@@ -1,6 +1,6 @@
 # 04: Background processing of uploaded PDFs
 
-- **Status:** Approved (2026-12-21)
+- **Status:** Merged (2026-12-22)
 - **Roadmap item:** Phase 5, background jobs and parallel processing
 - **Branch:** `feat/04-background-jobs`
 
@@ -131,4 +131,42 @@ Expected values are worked out by hand, before the code. The runner starts its o
 
 ## Result
 
-Filled in at the end.
+- **Pull request:** https://github.com/claudenilesh-ux/FinSight-AI/pull/6
+- **Tests:** 556 API tests, 72 web tests; evals correctness 4/4, edge cases 18/18, end to end 9/9, jobs 7/7, explanations 6/6 (the jobs suite was written first and seen failing, 0 of 7).
+- **Benchmark:** a 50-page file is read 2.5 to 4.3 times faster in the 4-process pool than one page after another.
+- **Verifier:** found 17 problems over its rounds, all fixed, including a 4,000-file fuzz test of damaged PDFs through the quick check and the pool.
+- **Judge:** PASS on R1 to R20; its one finding (a library error came back from the pool without the PdfLibraryError wrapper) was fixed.
+- **Review (`/code-review`):** six rounds, 18 findings. 17 were fixed; R-6 (a stopped worker counts a try) was answered on the PR as by design (R9b, R9c). The 12-round limit stopped the log once; Nilesh chose one more review round and to merge after fixing what it found. R-18 (rare library errors told "try again" instead of "damaged") was fixed and checked by tests and evals, without a further review.
+- **Known gaps:** see the tracker.
+
+| Round | Step | Details | Answer |
+|---|---|---|---|
+| 1 | verifier | Open: v-1 pool-replaced-before-submit, v-2 readme-and-ci, v-3 workflow-changes-bundled, v-4 thread-read-holds-lock, v-5 poll-stops-after-error; Fixed: none; New: v-1 pool-replaced-before-submit, v-2 readme-and-ci, v-3 workflow-changes-bundled, v-4 thread-read-holds-lock, v-5 poll-stops-after-error; Returned: none | CONTINUE (4 rounds left) |
+| 2 | verifier | Open: v-6 replace-window-runtimeerror, v-7 spec-edge-text; Fixed: v-1 pool-replaced-before-submit, v-2 readme-and-ci, v-3 workflow-changes-bundled, v-4 thread-read-holds-lock, v-5 poll-stops-after-error; New: v-6 replace-window-runtimeerror, v-7 spec-edge-text; Returned: none | CONTINUE (4 rounds left) |
+| - | verifier | Open: none; Fixed: v-6 replace-window-runtimeerror, v-7 spec-edge-text; New: none; Returned: none | CONTINUE (verifier is clean) |
+| 3 | judge | Open: eval-c1 dubai-star-three-files-case-missing; Fixed: none; New: eval-c1 dubai-star-three-files-case-missing; Returned: none | CONTINUE (4 rounds left) |
+| - | verifier | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: eval-c1 dubai-star-three-files-case-missing; New: none; Returned: none | CONTINUE (judge is clean) |
+| 4 | review | Open: r-1 replace-pool-cancel-leaves-stopped-pool, r-2 page-error-not-damaged, r-3 failed-document-silent, r-4 bad-redis-url-500; Fixed: none; New: r-1 replace-pool-cancel-leaves-stopped-pool, r-2 page-error-not-damaged, r-3 failed-document-silent, r-4 bad-redis-url-500; Returned: none | CONTINUE (4 rounds left) |
+| 5 | verifier | Open: r-4 bad-redis-url-500; Fixed: none; New: none; Returned: none | CONTINUE (4 rounds left) |
+| - | verifier | Open: none; Fixed: r-4 bad-redis-url-500; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (judge is clean) |
+| 6 | review | Open: r-5 arq-timeout-margin, r-7 analysis-status-race, r-8 timeout-counts-queue-wait; Fixed: r-1 replace-pool-cancel-leaves-stopped-pool, r-2 page-error-not-damaged, r-3 failed-document-silent, r-4 bad-redis-url-500; New: r-5 arq-timeout-margin, r-7 analysis-status-race, r-8 timeout-counts-queue-wait; Returned: none | CONTINUE (4 rounds left) |
+| - | verifier | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (judge is clean) |
+| 7 | review | Open: r-10 pages-refetch-every-poll, r-11 save-db-error-counts-try, r-12 arq-max-tries-drops-job, r-13 fail-db-error-drops-job; Fixed: r-5 arq-timeout-margin, r-7 analysis-status-race, r-8 timeout-counts-queue-wait; New: r-10 pages-refetch-every-poll, r-11 save-db-error-counts-try, r-12 arq-max-tries-drops-job, r-13 fail-db-error-drops-job; Returned: none | CONTINUE (3 rounds left) |
+| - | verifier | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (judge is clean) |
+| 8 | review | Open: r-14 backstop-two-warmups; Fixed: r-10 pages-refetch-every-poll, r-11 save-db-error-counts-try, r-12 arq-max-tries-drops-job, r-13 fail-db-error-drops-job; New: r-14 backstop-two-warmups; Returned: none | CONTINUE (2 rounds left) |
+| - | verifier | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (verifier is clean) |
+| - | judge | Open: none; Fixed: none; New: none; Returned: none | CONTINUE (judge is clean) |
+| 9 | review | Open: r-15 health-timeout-overridden-by-url, r-16 mupdf-system-error-marked-damaged, r-17 try-counted-before-turn; Fixed: r-14 backstop-two-warmups; New: r-15 health-timeout-overridden-by-url, r-16 mupdf-system-error-marked-damaged, r-17 try-counted-before-turn; Returned: none | CONTINUE (1 round left) |
+| 10 | verifier | Open: r5-v1 runtime-error-code7-500, r5-v2 turn-timeout-test-gap, r5-v3 check-in-pool-test-gap, r5-v4 spec-lines-stale; Fixed: none; New: r5-v1 runtime-error-code7-500, r5-v2 turn-timeout-test-gap, r5-v3 check-in-pool-test-gap, r5-v4 spec-lines-stale; Returned: none | CONTINUE (2 rounds left) |
+| 11 | verifier | Open: r6-v1 indexerror-not-damaged, r6-v2 pool-runtime-error-test-gap; Fixed: r5-v1 runtime-error-code7-500, r5-v2 turn-timeout-test-gap, r5-v3 check-in-pool-test-gap, r5-v4 spec-lines-stale; New: r6-v1 indexerror-not-damaged, r6-v2 pool-runtime-error-test-gap; Returned: none | CONTINUE (1 round left) |
+| 12 | judge | Open: j-1 plain-runtime-error-not-pdf-library-error; Fixed: none; New: j-1 plain-runtime-error-not-pdf-library-error; Returned: none | STOP: BUDGET |
+| - | resume | Nilesh chose one more review round, then merge (2026-12-22) | CONTINUE (5 rounds left) |
+| 1 | judge | Open: j-1 plain-runtime-error-not-pdf-library-error; Fixed: none; New: none; Returned: none | CONTINUE (4 rounds left) |
+| - | judge | Open: none; Fixed: j-1 plain-runtime-error-not-pdf-library-error; New: none; Returned: none | CONTINUE (judge is clean) |
+| 2 | review | Open: r-18 unknown-library-errors-not-damaged; Fixed: r-15 health-timeout-overridden-by-url, r-16 mupdf-system-error-marked-damaged, r-17 try-counted-before-turn; New: r-18 unknown-library-errors-not-damaged; Returned: none | CONTINUE (4 rounds left) |
+| - | stop | R-18 fixed in aa331f2 and checked (556 API, 72 web tests, 44/44 evals); merged without a further review, as Nilesh chose on 2026-12-22 (one more review, fix only what it finds, then merge) | STOP: BLOCKED |
+STOP: BLOCKED
