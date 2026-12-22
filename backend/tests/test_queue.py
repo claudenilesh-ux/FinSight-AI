@@ -33,13 +33,15 @@ from jobs.queue import (
     FakeQueue,
     RedisQueue,
     enqueue_document,
+    enqueue_review_resume,
     enqueue_review_run,
     get_queue,
     job_id_for,
     queue_is_reachable,
     review_job_id_for,
+    review_resume_job_id_for,
 )
-from jobs.review import run_review_job
+from jobs.review import run_review_job, sweep_review_runs
 from jobs.settings import JobSettings, SettingsError, read_job_settings
 from jobs.time_limits import worker_lock_seconds
 from main import app
@@ -230,11 +232,13 @@ def test_worker_settings():
 
 
 def test_every_sweep_runs_every_minute():
-    [sweep, index_sweep, agent_sweep] = worker.WorkerSettings.cron_jobs
+    # Four sweeps; the fourth resumes reviews whose worker died (spec 08b, R11).
+    [sweep, index_sweep, agent_sweep, review_sweep] = worker.WorkerSettings.cron_jobs
     assert sweep.coroutine is sweep_documents
     assert index_sweep.coroutine is sweep_search_index
     assert agent_sweep.coroutine is sweep_agent_runs
-    for cron_job in [sweep, index_sweep, agent_sweep]:
+    assert review_sweep.coroutine is sweep_review_runs
+    for cron_job in [sweep, index_sweep, agent_sweep, review_sweep]:
         assert cron_job.second == 0
         assert cron_job.minute is None
 
@@ -263,7 +267,8 @@ def test_arqs_lock_on_a_running_job_covers_the_whole_job():
 
 
 class StartupFakes:
-    """Replaces the slow parts of startup: no real pool and no real sweep."""
+    """Replaces the slow parts of startup: no real pool and no real sweep (the review
+    sweep too, spec 08b M17)."""
 
     def __init__(self, monkeypatch, sweep_fails: bool = False, pool_fails: bool = False):
         self.sweeps = 0
@@ -272,7 +277,15 @@ class StartupFakes:
         monkeypatch.setattr(worker, "new_pool", self.new_pool)
         monkeypatch.setattr(worker, "sweep_documents", self.sweep)
         monkeypatch.setattr(worker, "sweep_search_index", self.index_sweep)
+        monkeypatch.setattr(worker, "sweep_review_runs", self.review_sweep)
         self.index_sweeps = 0
+        self.review_sweeps = 0
+
+    async def review_sweep(self, ctx):
+        self.review_sweeps = self.review_sweeps + 1
+        if self.sweep_fails:
+            raise redis.ConnectionError("down")
+        return 0
 
     async def index_sweep(self, ctx):
         self.index_sweeps = self.index_sweeps + 1
@@ -303,6 +316,7 @@ def test_startup_creates_the_pool_and_sweeps(monkeypatch):
     assert isinstance(ctx["indexing"], IndexingTurn)
     assert fakes.sweeps == 1
     assert fakes.index_sweeps == 1
+    assert fakes.review_sweeps == 1
 
     # The "jobs" logger shows info lines in the real worker's output.
     job_logger = logging.getLogger("jobs")
@@ -340,6 +354,17 @@ def test_a_failed_startup_sweep_does_not_stop_the_worker(monkeypatch):
     assert fakes.sweeps == 1
     # The index sweep still runs after a failed documents sweep.
     assert fakes.index_sweeps == 1
+    # And the review sweep after them (spec 08b).
+    assert fakes.review_sweeps == 1
+
+
+def test_a_failed_startup_review_sweep_is_logged_by_its_type(monkeypatch, caplog):
+    fakes = StartupFakes(monkeypatch, sweep_fails=True)
+    monkeypatch.setattr(logging.getLogger("jobs"), "propagate", True)
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        asyncio.run(worker.startup({}))
+    assert fakes.review_sweeps == 1
+    assert "The startup review sweep failed: ConnectionError" in caplog.text
 
 
 def test_a_processing_delay_logs_a_warning(monkeypatch, caplog):
@@ -413,6 +438,86 @@ def test_a_review_with_redis_down_is_not_queued(monkeypatch):
     started = time.monotonic()
     assert enqueue_review_run(uuid4()) is False
     assert time.monotonic() - started < 2
+
+
+# ---------- The resume job of a review (spec 08b, R12) ----------
+
+
+def test_the_resume_job_id_names_the_run_and_the_claim():
+    run_id = uuid4()
+    assert review_resume_job_id_for(run_id, 2) == f"review-run:{run_id}:claim-2"
+    # The first job's id is unchanged.
+    assert review_job_id_for(run_id) == f"review-run:{run_id}"
+
+
+def test_the_fake_queue_writes_down_review_resumes_apart():
+    queue = FakeQueue()
+    run_id = uuid4()
+    assert queue.enqueue_review_resume(run_id, 1) is True
+    assert queue.enqueued_resumes == [(run_id, 1)]
+    assert queue.enqueued_reviews == []
+    queue.reachable = False
+    assert queue.enqueue_review_resume(uuid4(), 2) is False
+    assert queue.enqueued_resumes == [(run_id, 1)]
+
+
+def test_a_resume_with_redis_down_is_not_queued(monkeypatch, caplog):
+    monkeypatch.setenv("REDIS_URL", CLOSED_PORT_URL)
+    monkeypatch.setattr(logging.getLogger("jobs"), "propagate", True)
+    run_id = uuid4()
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="jobs"):
+        assert enqueue_review_resume(run_id, 1) is False
+    assert time.monotonic() - started < 2
+    # One warning. After the worker's startup tests caplog can see the same record
+    # twice (through two handlers), so the record objects are counted.
+    records = []
+    for record in caplog.records:
+        if record not in records:
+            records.append(record)
+    assert len(records) == 1
+    message = records[0].getMessage()
+    # Only the run id and the type of the error.
+    assert message.startswith(f"Could not queue agent run {run_id}: ")
+    error_name = message.split(": ")[-1]
+    assert error_name.isidentifier(), message
+
+
+def test_enqueue_puts_one_resume_job_per_claim_on_redis(test_redis):
+    run_id = uuid4()
+    assert enqueue_review_resume(run_id, 1) is True
+    # The same claim again: still one job. A new claim: a new job.
+    assert enqueue_review_resume(run_id, 1) is True
+    assert RedisQueue().enqueue_review_resume(run_id, 2) is True
+    job_ids = sorted(test_redis.zrange("arq:queue", 0, -1))
+    assert job_ids == [
+        f"review-run:{run_id}:claim-1".encode(),
+        f"review-run:{run_id}:claim-2".encode(),
+    ]
+
+    async def read_job(job_id):
+        connection = await create_pool(api_redis_settings())
+        try:
+            return await Job(job_id, connection).info()
+        finally:
+            await connection.aclose()
+
+    info = asyncio.run(read_job(f"review-run:{run_id}:claim-1"))
+    assert info.function == RUN_REVIEW
+    # Exactly the run id (a string) and the claim number (an int): never a token (S1).
+    assert info.args == (str(run_id), 1)
+    assert type(info.args[1]) is int
+    assert info.kwargs == {}
+    words = f"review-run:{run_id}:claim-1 {info.args}"
+    assert uuids_in(words) == [str(run_id), str(run_id)]
+
+
+# Every UUID written in the text.
+def uuids_in(words: str) -> list[str]:
+    import re
+
+    pattern = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    return re.findall(pattern, words)
 
 
 def test_get_queue_gives_the_real_queue():

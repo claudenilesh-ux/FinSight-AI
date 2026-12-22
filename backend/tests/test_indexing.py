@@ -1075,10 +1075,11 @@ def test_the_sweep_queues_stuck_indexing_documents(monkeypatch):
 @pytest.mark.parametrize(
     "agent_timeout, threshold",
     [
-        # The jobs eval's settings: 2 x (max(130, 210, 180) + 10) = 440 seconds.
-        (30, 440),
-        # The default agent timeout: its 450 s wins, 2 x (450 + 10) = 920 seconds.
-        (300, 920),
+        # The jobs eval's settings: the review's 30 + 60 + 30 + 30 + 120 + 30 = 300 s
+        # wins (spec 08b), 2 x (max(130, 210, 180, 300) + 10) = 620 seconds.
+        (30, 620),
+        # The default agent timeout: the review's 570 s wins, 2 x (570 + 10) = 1160 seconds.
+        (300, 1160),
     ],
 )
 def test_the_stuck_threshold_follows_the_worker_lock(monkeypatch, agent_timeout, threshold):
@@ -1182,14 +1183,15 @@ def lock_of_a_real_worker(settings: JobSettings) -> float:
 @pytest.mark.parametrize(
     "job_timeout, index_timeout, agent_timeout, expected",
     [
-        # The defaults: the index job's 750 s wins over 570 and the agent's 450.
+        # The defaults: the index job's 750 s wins over 570, the agent's 450 and the
+        # review's 570.
         (120, 600, 300, 760),
-        # The reading job's 570 s wins over 210 and 450.
+        # The reading job's 570 s and the review's 570 s win over 210 and 450.
         (120, 60, 300, 580),
-        # The jobs eval's settings: max(130, 210, 180) + 10.
-        (10, 60, 30, 220),
-        # Why the eval sets AGENT_TIMEOUT_SECONDS=30: at 300 the agent's 450 s wins.
-        (10, 60, 300, 460),
+        # The jobs eval's settings: the review's 300 s wins, max(130, 210, 180, 300) + 10.
+        (10, 60, 30, 310),
+        # Why the eval sets AGENT_TIMEOUT_SECONDS=30: at 300 the review's 570 s wins.
+        (10, 60, 300, 580),
     ],
 )
 def test_arqs_lock_is_worker_lock_seconds(monkeypatch, job_timeout, index_timeout, agent_timeout, expected):

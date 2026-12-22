@@ -53,6 +53,13 @@ def review_job_id_for(run_id: UUID | str) -> str:
     return f"review-run:{run_id}"
 
 
+# The resume job of a review run claimed by the sweep (spec 08b, R12): one job id per
+# claim, so arq never takes a resume for a retry of the dead job. Only the run id and
+# the claim number: never the lease token (S1), which arq would write in its log.
+def review_resume_job_id_for(run_id: UUID | str, claim: int) -> str:
+    return f"review-run:{run_id}:claim-{claim}"
+
+
 # Redis settings for the API: try once, and wait at most 1 second for a connection.
 def api_redis_settings() -> RedisSettings:
     settings = RedisSettings.from_dsn(read_redis_url())
@@ -105,11 +112,18 @@ def enqueue_document(document_id: UUID) -> bool:
 
 # Open a short-lived connection, put one run's job on the queue, close the connection.
 #   function_name  RUN_AGENT or RUN_REVIEW
-#   job_id         agent_job_id_for(run_id) or review_job_id_for(run_id)
-async def put_run_job(function_name: str, run_id: UUID, job_id: str, settings: RedisSettings):
+#   job_id         agent_job_id_for(run_id), review_job_id_for(run_id) or
+#                  review_resume_job_id_for(run_id, claim)
+#   claim          None for a first job; the claim number of a review resume (spec 08b)
+async def put_run_job(
+    function_name: str, run_id: UUID, job_id: str, settings: RedisSettings, claim=None
+):
     connection = await create_pool(settings)
     try:
-        await connection.enqueue_job(function_name, str(run_id), _job_id=job_id)
+        if claim is None:
+            await connection.enqueue_job(function_name, str(run_id), _job_id=job_id)
+        else:
+            await connection.enqueue_job(function_name, str(run_id), claim, _job_id=job_id)
     finally:
         await connection.aclose()
 
@@ -117,7 +131,7 @@ async def put_run_job(function_name: str, run_id: UUID, job_id: str, settings: R
 # Queue the job of one run (spec 07 R1, spec 08a R1). Returns False when Redis cannot
 # be reached; the route then ends the run with "queue_unavailable" and answers 503.
 # Sync, like enqueue_document, for the same reason.
-def enqueue_run_job(function_name: str, run_id: UUID, job_id: str) -> bool:
+def enqueue_run_job(function_name: str, run_id: UUID, job_id: str, claim=None) -> bool:
     # Step 1: read REDIS_URL and build the connection settings.
     try:
         settings = api_redis_settings()
@@ -129,7 +143,7 @@ def enqueue_run_job(function_name: str, run_id: UUID, job_id: str) -> bool:
         return False
 
     # Step 2: connect and put the job on the queue, within the deadline.
-    job = put_run_job(function_name, run_id, job_id, settings)
+    job = put_run_job(function_name, run_id, job_id, settings, claim)
     try:
         asyncio.run(asyncio.wait_for(job, ENQUEUE_DEADLINE_SECONDS))
     except (OSError, redis.RedisError, TimeoutError) as error:
@@ -146,6 +160,13 @@ def enqueue_agent_run(run_id: UUID) -> bool:
 # Queue the review's job for one review run (spec 08a).
 def enqueue_review_run(run_id: UUID) -> bool:
     return enqueue_run_job(RUN_REVIEW, run_id, review_job_id_for(run_id))
+
+
+# Queue the resume job of a review run the sweep claimed (spec 08b, R12). The job gets
+# the run id and the claim number (an int), never a lease token (S1).
+def enqueue_review_resume(run_id: UUID, claim: int) -> bool:
+    job_id = review_resume_job_id_for(run_id, claim)
+    return enqueue_run_job(RUN_REVIEW, run_id, job_id, claim)
 
 
 # The Redis client for the health check, with at most 3 seconds for each wait.
@@ -201,6 +222,9 @@ class RedisQueue:
     def enqueue_review_run(self, run_id: UUID) -> bool:
         return enqueue_review_run(run_id)
 
+    def enqueue_review_resume(self, run_id: UUID, claim: int) -> bool:
+        return enqueue_review_resume(run_id, claim)
+
     def queue_is_reachable(self) -> bool:
         return queue_is_reachable()
 
@@ -213,6 +237,8 @@ class FakeQueue:
         # Single runs (run_agent) and review runs (run_review), each in its own list.
         self.enqueued_runs: list[UUID] = []
         self.enqueued_reviews: list[UUID] = []
+        # Review resumes queued by the review sweep: (run id, claim number) (spec 08b).
+        self.enqueued_resumes: list[tuple[UUID, int]] = []
         # A test sets this to False to act as if Redis were down.
         self.reachable = True
 
@@ -232,6 +258,12 @@ class FakeQueue:
         if not self.reachable:
             return False
         self.enqueued_reviews.append(run_id)
+        return True
+
+    def enqueue_review_resume(self, run_id: UUID, claim: int) -> bool:
+        if not self.reachable:
+            return False
+        self.enqueued_resumes.append((run_id, claim))
         return True
 
     def queue_is_reachable(self) -> bool:
