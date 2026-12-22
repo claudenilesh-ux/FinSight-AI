@@ -26,6 +26,13 @@ class Document(BaseModel):
     processed_at: datetime | None
     # How many times the worker has started reading this file.
     tries: int
+    # Search index (spec 05). "waiting" and "indexing" mean the chunks are not saved yet.
+    # Ratios never wait for this.
+    search_status: Literal["waiting", "indexing", "indexed", "failed"]
+    # Why indexing failed. Empty unless search_status is "failed".
+    search_error: str | None
+    # How many chunks were saved. Empty until the document is indexed.
+    chunk_count: int | None
 
 
 # The text of one page.

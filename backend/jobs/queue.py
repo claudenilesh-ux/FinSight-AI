@@ -20,6 +20,8 @@ logger = logging.getLogger("jobs")
 
 # The name of the job function in jobs/documents.py.
 PROCESS_DOCUMENT = "process_document"
+# The name of the search index job in jobs/indexing.py (spec 05).
+INDEX_DOCUMENT = "index_document"
 # The API gives up on Redis after this long, so an upload still answers quickly.
 ENQUEUE_DEADLINE_SECONDS = 1.5
 # The health check waits at most this long for Redis.
@@ -30,6 +32,11 @@ HEALTH_TIMEOUT_SECONDS = 3
 # so arq keeps only one job for it.
 def job_id_for(document_id: UUID | str) -> str:
     return f"process-document:{document_id}"
+
+
+# The same for the search index job: one job id per document.
+def index_job_id_for(document_id: UUID | str) -> str:
+    return f"index-document:{document_id}"
 
 
 # Redis settings for the API: try once, and wait at most 1 second for a connection.

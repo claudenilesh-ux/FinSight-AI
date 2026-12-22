@@ -13,20 +13,28 @@
 #
 # Later AI features (questions, agents, memo) reuse this, so they all get the same
 # provider switch, prompt files, retries, limits and logging.
+#
+# Embeddings (spec 05) go through here too: embed_texts() turns up to 16 texts into
+# vectors, with the same kind of budget (3 attempts within a deadline), a check of
+# every vector, and one log line per attempt.
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from pydantic import BaseModel, ValidationError
 
+from ai.mock_embedding import DIMENSIONS
 from ai.prompts import build_prompt, load_prompt
 from ai.providers import (
+    Embedder,
     Provider,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
+    get_embedder,
     get_provider,
 )
 from ai.settings import read_settings
@@ -43,6 +51,13 @@ INVALID_OUTPUT = "invalid_output"
 NUMBER_CHECK_FAILED = "number_check_failed"
 TIMEOUT = "timeout"
 ERROR = "error"
+# Embeddings only: the vectors have another size than DIMENSIONS. Never retried.
+WRONG_SIZE = "wrong_size"
+
+# The most texts one embed_texts() call may embed (spec 05, R5).
+MOST_TEXTS_PER_CALL = 16
+# What the texts are for: pieces of a document to store, or a question to search with.
+EMBEDDING_PURPOSES = ["document", "query"]
 
 
 # Tests replace these two, so they do not really wait.
@@ -65,11 +80,15 @@ class GatewayResult:
 
 class ModelOutputError(Exception):
     """The model answered, but no answer was usable.
-    problem is INVALID_OUTPUT (wrong shape) or NUMBER_CHECK_FAILED (the check failed)."""
+    problem is INVALID_OUTPUT (wrong shape), NUMBER_CHECK_FAILED (the check failed)
+    or, for embeddings, WRONG_SIZE. For WRONG_SIZE, size is the size the model gave
+    and detail says it in a sentence."""
 
-    def __init__(self, problem: str):
+    def __init__(self, problem: str, detail: str = "", size: int | None = None):
         super().__init__(f"The model did not give a usable answer: {problem}")
         self.problem = problem
+        self.detail = detail
+        self.size = size
 
 
 class ModelUnavailableError(Exception):
@@ -282,4 +301,234 @@ def generate(
     # Out of attempts or out of time. Say what the last problem was.
     if last_result in (INVALID_OUTPUT, NUMBER_CHECK_FAILED):
         raise ModelOutputError(last_result)
+    raise ModelUnavailableError(f"The last attempt ended with: {last_result}")
+
+
+# ---------- Embeddings (spec 05) ----------
+
+
+@dataclass
+class EmbeddingResult:
+    vectors: list[list[float]]  # one vector of DIMENSIONS numbers per text, in order
+    model: str
+    tokens_in: int  # all attempts added up
+
+
+# What happened in one embedding attempt.
+@dataclass
+class EmbeddingAttempt:
+    result: str
+    model: str
+    vectors: list | None = None
+    tokens_in: int = 0
+    # A short reason for the log. Never the texts or the vectors.
+    detail: str = ""
+    # True for a 4xx answer: trying again would not help.
+    refused: bool = False
+    # The size the model gave, when it was the wrong size.
+    wrong_size: int | None = None
+
+
+def wrong_size_detail(size: int) -> str:
+    return f"The embedding model gave {size} numbers; {DIMENSIONS} are needed."
+
+
+# The largest value pgvector can store: it keeps each number as a 32-bit float.
+FLOAT32_MAX = 3.4028234663852886e38
+
+
+# True if the number is one pgvector can store: a real number (not text),
+# not NaN or infinity, and no bigger than FLOAT32_MAX either way.
+def storable_number(number) -> bool:
+    if isinstance(number, bool):
+        return False
+    if not isinstance(number, (int, float)):
+        return False
+    try:
+        if not math.isfinite(number):
+            return False
+        if abs(number) > FLOAT32_MAX:
+            return False
+    except (OverflowError, TypeError):
+        # A whole number too big even for a Python float (like 10**400).
+        return False
+    return True
+
+
+# True if every number of the vector can be stored (see storable_number).
+def all_finite_numbers(vector: list) -> bool:
+    for number in vector:
+        if not storable_number(number):
+            return False
+    return True
+
+
+def all_zero(vector: list) -> bool:
+    for number in vector:
+        if number != 0:
+            return False
+    return True
+
+
+# Checks the vectors and fills in the attempt's result (spec 05, R6).
+# Usable only with one vector per text, each of DIMENSIONS finite numbers no bigger
+# than FLOAT32_MAX, not all zero.
+def check_vectors(attempt: EmbeddingAttempt, vectors, text_count: int) -> None:
+    if not isinstance(vectors, list):
+        attempt.result = INVALID_OUTPUT
+        attempt.detail = "the vectors are not a list"
+        return
+    if len(vectors) != text_count:
+        attempt.result = INVALID_OUTPUT
+        attempt.detail = f"{len(vectors)} vectors for {text_count} texts"
+        return
+    for vector in vectors:
+        if not isinstance(vector, list):
+            attempt.result = INVALID_OUTPUT
+            attempt.detail = "a vector is not a list"
+            return
+        if len(vector) != DIMENSIONS:
+            attempt.result = WRONG_SIZE
+            attempt.detail = wrong_size_detail(len(vector))
+            attempt.wrong_size = len(vector)
+            return
+        if not all_finite_numbers(vector):
+            attempt.result = INVALID_OUTPUT
+            attempt.detail = "a vector has a value that is not a finite number of float32 size"
+            return
+        if all_zero(vector):
+            attempt.result = INVALID_OUTPUT
+            attempt.detail = "a vector is all zeros"
+            return
+    attempt.vectors = vectors
+
+
+# One embedding attempt: ask the provider, then check the vectors.
+def try_embed_once(
+    provider: Embedder, texts: list[str], purpose: str, timeout: float
+) -> EmbeddingAttempt:
+    try:
+        answer = provider.embed(texts, purpose, timeout)
+    except ProviderTimeout:
+        return EmbeddingAttempt(TIMEOUT, provider.model, detail=f"no answer within {timeout:.1f} s")
+    except ProviderUnavailable as error:
+        return EmbeddingAttempt(ERROR, provider.model, detail=str(error))
+    except ProviderRefused as error:
+        return EmbeddingAttempt(ERROR, provider.model, detail=str(error), refused=True)
+    except Exception as error:
+        # Anything else the provider raised: a bug or an error it did not expect.
+        # It is logged and retried like a model that is down, so a route answers
+        # 503 (never 500). Only the type is named: its message could hold text.
+        detail = f"unexpected error: {type(error).__name__}"
+        return EmbeddingAttempt(ERROR, provider.model, detail=detail)
+
+    attempt = EmbeddingAttempt(OK, answer.model, tokens_in=answer.tokens_in)
+    check_vectors(attempt, answer.vectors, len(texts))
+    return attempt
+
+
+# The prefix's name for the log: "search_document: " becomes "search_document",
+# and no prefix becomes "none". A change of prefix then shows like a prompt version.
+def prefix_name(prefix: str) -> str:
+    name = prefix.strip().removesuffix(":")
+    if name == "":
+        return "none"
+    return name
+
+
+def log_embedding_attempt(
+    attempt: EmbeddingAttempt,
+    number: int,
+    purpose: str,
+    provider: Embedder,
+    text_count: int,
+    latency_ms: int,
+    case_id: str,
+    trace_id: str,
+) -> None:
+    logger.info(
+        "embedding call: purpose=%s provider=%s model=%s input_prefix=%s inputs=%d "
+        "tokens_in=%d latency_ms=%d cost=0 case_id=%s trace_id=%s attempt=%d "
+        "result=%s detail=%s",
+        purpose,
+        provider.name,
+        attempt.model,
+        prefix_name(provider.input_prefix(purpose)),
+        text_count,
+        attempt.tokens_in,
+        latency_ms,
+        case_id,
+        trace_id,
+        number,
+        attempt.result,
+        attempt.detail,
+    )
+
+
+# Turns up to MOST_TEXTS_PER_CALL texts into vectors.
+#   purpose           "document" (pieces to store) or "query" (a question)
+#   case_id           for the log line
+#   trace_id          the request's trace id, or the index job's arq job id
+#   deadline_seconds  the most the whole call may take, all attempts together
+#   provider          only given by routes (from get_embedder), jobs and tests
+# At most 3 attempts, with waits of 1 s and 2 s. A refused request (4xx) and a
+# wrong vector size are not retried: the same request would give the same answer.
+def embed_texts(
+    texts: list[str],
+    purpose: str,
+    case_id: str,
+    trace_id: str,
+    deadline_seconds: float,
+    provider: Embedder | None = None,
+) -> EmbeddingResult:
+    if purpose not in EMBEDDING_PURPOSES:
+        raise ValueError(f"The purpose must be one of {', '.join(EMBEDDING_PURPOSES)}.")
+    if len(texts) > MOST_TEXTS_PER_CALL:
+        raise ValueError(f"At most {MOST_TEXTS_PER_CALL} texts per call, not {len(texts)}.")
+    if provider is None:
+        provider = get_embedder()
+    # Nothing to embed: no need to ask the model.
+    if len(texts) == 0:
+        return EmbeddingResult(vectors=[], model=provider.model, tokens_in=0)
+    settings = read_settings()
+
+    deadline = now() + deadline_seconds
+    tokens_in = 0
+    last_result = None
+
+    for number in range(1, MAX_ATTEMPTS + 1):
+        # Wait before trying again, but only if there is time left after the wait.
+        if number > 1:
+            wait_seconds = WAITS_BEFORE_RETRY[number - 2]
+            if now() + wait_seconds >= deadline:
+                break
+            wait(wait_seconds)
+
+        # Each attempt gets its own timeout, but never more than the time left.
+        timeout = min(settings.embed_timeout_seconds, deadline - now())
+        if timeout <= 0:
+            break
+
+        started = now()
+        attempt = try_embed_once(provider, texts, purpose, timeout)
+        latency_ms = round((now() - started) * 1000)
+        log_embedding_attempt(
+            attempt, number, purpose, provider, len(texts), latency_ms, case_id, trace_id
+        )
+
+        tokens_in = tokens_in + attempt.tokens_in
+        last_result = attempt.result
+
+        if attempt.result == OK:
+            return EmbeddingResult(vectors=attempt.vectors, model=attempt.model, tokens_in=tokens_in)
+        if attempt.result == WRONG_SIZE:
+            # The same model always gives the same size, so stop now.
+            raise ModelOutputError(WRONG_SIZE, detail=attempt.detail, size=attempt.wrong_size)
+        if attempt.refused:
+            # A 4xx answer would be the same next time, so stop now.
+            raise ModelUnavailableError(attempt.detail)
+
+    # Out of attempts or out of time. Say what the last problem was.
+    if last_result == INVALID_OUTPUT:
+        raise ModelOutputError(INVALID_OUTPUT)
     raise ModelUnavailableError(f"The last attempt ended with: {last_result}")

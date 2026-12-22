@@ -4,6 +4,13 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Check a value against the storage type's real limits (float32 maximum for pgvector), not only NaN and infinity, and catch the `OverflowError` of huge integers.** A 1e39 vector value passed the check and failed every save. Found by the GitHub review (2026-12-22).
+- **A database error caused by the data itself (`DataError`) counts a try; give the try back only when the database itself failed.** A refused vector gave its try back and retried forever. Found by the GitHub review (2026-12-22).
+- **Map a client library's base error class (`httpx2.HTTPError`) plus the errors outside it (`InvalidURL`), and give the gateway a last catch that logs the attempt.** `DecodingError` and a bad URL escaped as a 500 with no log line. Found by the GitHub review (2026-12-22).
+- **Test a heading pattern against real column-header rows (dates, years).** "31 December 2025 31 December 2024" was read as a numbered section heading. Found by the GitHub review (2026-12-22).
+- **Never break ties by a random UUID; use a stable key such as upload time, with the id only as the last resort.** Eval scores changed from run to run. Found by the verifier (2026-12-22).
+- **Never loosen a limit the spec sets to make a flaky test pass; keep the spec's number and make the failure message show the cause.** A 20 s check was raised to 40 s without changing the spec. Found by the judge (2026-12-22).
+- **In pytest, the last `caplog.set_level` call also sets the capture level, so set the lowest level last.** A gateway INFO line was missing from a test's capture. Found by a worker (2026-12-22).
 - **Count a retry only when the work really starts, not while a job waits for its turn.** A worker restart while files waited would have used up their tries and failed good files. Found by the GitHub review (2026-12-22).
 - **Make the queue's job timeout cover the whole job: the wait for a turn, every pool start, the read and the database work.** A too-short arq backstop failed the job with no retry. Found by the GitHub review (2026-12-22).
 - **Sort library errors by listing the few that mean "the computer failed" (out of memory, try later, abort); treat every other one as bad input.** The first list named bad-input errors, was too narrow, and sent damaged files to "try again". Found by the GitHub review (2026-12-22).

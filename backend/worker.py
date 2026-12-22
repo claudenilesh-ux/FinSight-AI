@@ -4,17 +4,23 @@
 #
 # It takes "read this PDF" jobs from Redis (put there by the API, jobs/queue.py),
 # reads the pages in a pool of processes (pdf/parallel.py) and saves them
-# (jobs/documents.py). Once a minute it re-queues documents whose job was lost.
+# (jobs/documents.py). Then it indexes each ready document for search
+# (jobs/indexing.py, spec 05). Once a minute it re-queues documents whose job was lost.
 
 import asyncio
 import logging
 from concurrent.futures import ProcessPoolExecutor
 
-from arq import cron
+from arq import cron, func
 from arq.connections import RedisSettings
 
-from jobs.documents import JOBS_AT_ONCE, SharedPool, arq_job_timeout, process_document, sweep_documents
-from jobs.settings import SettingsError, read_job_settings
+import ai.settings
+import jobs.settings
+from jobs.documents import SharedPool, process_document, sweep_documents
+from jobs.indexing import INDEX_ARQ_MOST_TRIES, IndexingTurn, index_document, sweep_search_index
+from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT
+from jobs.settings import JobSettings, read_job_settings
+from jobs.time_limits import JOBS_AT_ONCE, arq_index_timeout, arq_job_timeout
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
@@ -23,9 +29,14 @@ logger = logging.getLogger("jobs")
 ARQ_SAFETY_MOST_TRIES = 50
 
 # Check the settings when the worker starts: a wrong value stops it with a clear message.
+# The job settings and the AI settings (the embedding model, spec 05 R8) have two
+# different SettingsError classes, so both are caught.
 try:
     SETTINGS = read_job_settings()
-except SettingsError as error:
+    ai.settings.read_settings()
+except jobs.settings.SettingsError as error:
+    raise SystemExit(f"Worker settings in .env: {error}") from None
+except ai.settings.SettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None
 
 
@@ -40,6 +51,19 @@ def set_up_job_logging() -> None:
         job_logger.addHandler(handler)
     # Our handler prints the line; the root logger must not print it a second time.
     job_logger.propagate = False
+
+
+# Show the info lines of the ai package (one "embedding call" line per model call,
+# spec 05 R9) in the worker's output, the same way main.py does for the API.
+# The root logger has no handler under arq, so nothing is printed twice, and the
+# lines still go up to it, where tests read them with caplog.
+def set_up_ai_logging() -> None:
+    ai_logger = logging.getLogger("ai")
+    ai_logger.setLevel(logging.INFO)
+    if not ai_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s: %(name)s: %(message)s"))
+        ai_logger.addHandler(handler)
 
 
 # Start the page-reading pool, or return None when it does not start in time.
@@ -57,6 +81,7 @@ async def start_first_pool() -> ProcessPoolExecutor | None:
 # Runs once when the worker starts: logging, the process pool, then the first sweep.
 async def startup(ctx: dict) -> None:
     set_up_job_logging()
+    set_up_ai_logging()
     ctx["settings"] = SETTINGS
     if SETTINGS.processing_delay_seconds > 0:
         logger.warning(
@@ -66,6 +91,8 @@ async def startup(ctx: dict) -> None:
 
     # One shared object, because arq gives each job its own copy of ctx.
     ctx["shared_pool"] = SharedPool(await start_first_pool())
+    # The one indexing turn: only one job of this worker embeds at a time (spec 05, R11).
+    ctx["indexing"] = IndexingTurn()
 
     # Pick up documents uploaded while no worker ran (or while Redis was down).
     # A failed sweep must not stop the worker: the next one runs within a minute.
@@ -73,6 +100,11 @@ async def startup(ctx: dict) -> None:
         await sweep_documents(ctx)
     except Exception as error:
         logger.warning("The startup sweep failed: %s", type(error).__name__)
+    # Then documents that still need a search index.
+    try:
+        await sweep_search_index(ctx)
+    except Exception as error:
+        logger.warning("The startup index sweep failed: %s", type(error).__name__)
 
 
 # Runs once when the worker stops.
@@ -81,12 +113,31 @@ async def shutdown(ctx: dict) -> None:
         stop_pool(ctx["shared_pool"].pool)
 
 
-class WorkerSettings:
-    """What the arq command reads to start the worker (spec 04, R8)."""
+# The worker's job functions, built from the given settings (spec 05, R15).
+# arq's lock on a running job is the longest of these timeouts plus 10 seconds
+# (jobs/time_limits.py, worker_lock_seconds); both sweeps rely on that.
+def worker_functions(settings: JobSettings) -> list:
+    reading = func(
+        process_document,
+        name=PROCESS_DOCUMENT,
+        timeout=arq_job_timeout(settings.job_timeout_seconds),
+    )
+    # A high cap of its own: arq counts every busy-turn Retry as a try (R11).
+    indexing = func(
+        index_document,
+        name=INDEX_DOCUMENT,
+        timeout=arq_index_timeout(settings.index_timeout_seconds),
+        max_tries=INDEX_ARQ_MOST_TRIES,
+    )
+    return [reading, indexing]
 
-    functions = [process_document]
-    # Every minute, at second 0.
-    cron_jobs = [cron(sweep_documents, second=0)]
+
+class WorkerSettings:
+    """What the arq command reads to start the worker (spec 04 R8, spec 05 R15)."""
+
+    functions = worker_functions(SETTINGS)
+    # Both sweeps every minute, at second 0.
+    cron_jobs = [cron(sweep_documents, second=0), cron(sweep_search_index, second=0)]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(SETTINGS.redis_url)
@@ -102,7 +153,7 @@ class WorkerSettings:
     keep_result = 0
     # A job stopped by Ctrl+C or SIGTERM is run again.
     retry_jobs = True
-    # Only a backstop: the job has its own timeout. It covers everything one job may
-    # do: 4 x JOB_TIMEOUT_SECONDS + 2 x 30 + 30 seconds (jobs/documents.py, arq_job_timeout).
-    # arq's lock on a running job lasts 10 seconds longer.
+    # The timeout of the cron sweeps (each function above has its own). It is the
+    # reading job's timeout, 4 x JOB_TIMEOUT_SECONDS + 2 x 30 + 30 seconds
+    # (jobs/time_limits.py), so it never raises arq's lock above worker_lock_seconds.
     job_timeout = arq_job_timeout(SETTINGS.job_timeout_seconds)

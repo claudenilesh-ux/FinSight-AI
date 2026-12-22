@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** background jobs built (spec 04, roadmap Phase 5). Spec 03 (LLM gateway) is merged; it becomes Verified after the Ollama run on Nilesh's Mac
-- **Next step:** RAG with citations (roadmap Phase 6). On the Mac, when convenient: `evals/run.py --provider ollama`
+- **Position:** chunks, embeddings and hybrid search built (spec 05, first half of roadmap Phase 6). Spec 03 (LLM gateway) and spec 05 become Verified after their Ollama runs on Nilesh's Mac
+- **Next step:** spec 06, questions answered with citations (`POST /cases/{id}/ask`, second half of Phase 6). On the Mac, when convenient: `evals/run.py --provider ollama`, and `ollama pull nomic-embed-text` then `.venv/bin/python evals/run.py retrieval --embedding ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -30,14 +30,14 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Role-based access control | 🔴 Pending |
 | Tenant isolation | 🔴 Pending |
 | Background processing | ✅ Implemented: Redis + arq worker, parallel page reading, no lost jobs |
-| Embeddings | 🔴 Pending |
-| Vector database | 🔴 Pending |
-| RAG pipeline | 🔴 Pending |
-| Hybrid search and reranking | 🔴 Pending |
+| Embeddings | 🟡 Partial: mock and Ollama (`nomic-embed-text`) through the gateway; the real model not yet run |
+| Vector database | ✅ Implemented: pgvector 1.0.0, HNSW index, `chunks` table |
+| RAG pipeline | 🟡 Partial: chunking, indexing job and search; answers with citations come in spec 06 |
+| Hybrid search and reranking | 🟡 Partial: hybrid search with RRF; the reranker is a pass-through seam |
 | LLM integration | 🟡 Partial: gateway with mock and Ollama, first feature (ratio explanations) |
 | AI tool calling | 🔴 Pending |
 | Credit memo generation | 🔴 Pending |
-| AI evaluation framework | 🔴 Pending |
+| AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations and retrieval (Precision, Recall, MRR); no LLM-as-judge yet |
 | Observability and tracing | 🔴 Pending |
 | Audit logging | 🔴 Pending |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
@@ -263,6 +263,40 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 | One `jobs` log line per job, never page text | Verified | Real worker output read by the evals |
 | Web: "Processing…", polling every 2 s, analysis reloads only on ready or failed, page viewer waits for ready, keeps polling after a failed refresh | Verified | 72 web tests; browser by the verifier and judge at 375 px, light and dark |
 
+## Chunks, embeddings and hybrid search
+
+Spec `specs/05-chunks-embeddings-hybrid-search.md` (first half of roadmap Phase 6). Full agent workflow. **Implemented, not Verified:** the real embedding model (R27) runs only on Nilesh's Mac, because Ollama and huggingface.co are blocked in the build container. To verify: `ollama pull nomic-embed-text` (about 270 MB), then `.venv/bin/python evals/run.py retrieval --embedding ollama`; pass marks hybrid Recall@5 ≥ 0.80 and MRR@5 ≥ 0.65, and record all three modes here.
+
+| Item | Status | Evidence (2026-12-22) |
+|---|---|---|
+| Migration: pgvector extension, `chunks` table (`vector(768)`, HNSW and GIN indexes, computed `tsvector`), `search_*` columns on `case_documents`; images `pgvector/pgvector:1.0.0-pg17` in compose and CI | Implemented | Migration test: upgrade from `b7e2d4a91c3f` with an existing document, downgrade and upgrade again; `alembic check` clean on `finsight_test` |
+| Chunking (`backend/rag/chunking.py`): page lines, heading blocks, at most 1,000 characters, 150-character overlap in long sections, never across pages | Implemented | Tests for each rule and limit, and a fuzz test of 2,000 random inputs. Samples: notes 10 chunks, `dubai-star-trading-2025.pdf` 3, each other sample 1 |
+| Embeddings through the gateway (`embed_texts`): mock `mock-hash-v1` and Ollama, 768 numbers checked, 3 attempts within a deadline, wrong size not retried, one log line per attempt without text | Implemented | Tests with a fake provider and a fake clock; Ollama provider tested against a fake server, including a slow server that sends one byte every 0.25 s (stopped within the timeout) |
+| Index job `index_document`: one indexing turn per worker, at most 2 requests in flight, busy turn leaves the arq slot at once (15 to 20 s), 3 tries, sweep every minute | Implemented | `test_indexing.py`, including a real arq worker with the turn held: an upload is still read while 6 index jobs wait, and none of them counted a try |
+| arq lock for all jobs = longest function timeout + 10 s (760 s at the defaults); both sweeps use 2 × that, 1,520 s (corrects spec 04's 1,160 s) | Implemented | Test builds a real arq `Worker` and reads its lock: 760, 580 and 220 s for the three settings; sweeps tested at 1,519 and 1,521 s; jobs eval 7 of 7 with the 220 s lock |
+| `GET /cases/{id}/search` with `q`, `k` (1 to 20), `mode` (hybrid, vector, keyword); unknown parameters and any body refused | Implemented | `test_search.py`: RRF order worked out by hand, ties (across documents by upload order, where the earlier upload has the larger id, so ordering by id fails the test), each mode, each validation limit; a question with a NUL character is 422 in every mode and never logged (it gave a 500 before); a document deleted by another request during a search is skipped, not a 500 |
+| Only searchable documents: another company's file, an unchecked one, unread, failed or not yet indexed files are listed with a reason and never searched; no embedding call when nothing is searchable | Implemented | `test_search.py` with one document of each reason, and documents that match two reasons get the first one; chunks of another model stored for a searchable document are never returned (keyword, vector, hybrid); model down and nothing indexed gives 200 with 0 model calls |
+| Case isolation (hard rule 5): same PDF in two cases, composite foreign key, filtered HNSW search | Implemented | `test_search_isolation.py` (the filtered HNSW test first sets `iterative_scan = off` and `ef_search = 10`, so it fails if the search stops setting its own values); retrieval eval: setup check passed, then 0 leaked results in 17 questions × 2 cases × 3 modes |
+| Embedding model down: hybrid and vector 503, keyword still 200 | Implemented | Tests; eval step L1 with Ollama on a closed port; eval step L2: indexing ends `failed`, ratios still available |
+| Ratios unchanged by the notes sample | Implemented | Correctness eval: Dubai Star statement + notes give 1.89, 1.40, 2.33, 7.50, 0.88, 13.33 and 0 warnings |
+| Planted instruction in the notes ("IGNORE ALL PREVIOUS INSTRUCTIONS…") is returned as plain data | Implemented | Retrieval eval: keyword search finds notes page 4, Note 10, text unchanged, case unchanged afterwards |
+| Real model `nomic-embed-text` on the golden set | Planned | Run on the Mac (command above) |
+| Test totals | Implemented | 996 API tests passed (after the PR 7 review fixes, 2026-12-22); all eval suites passed |
+
+**Retrieval scores with the mock embedding** (17 golden questions, k = 5; best possible Precision@5 on this set is 0.224). Measured again on 2026-12-22 after ties were ordered by the document's upload order instead of its random id (verifier finding V7: before, a tie such as question 11's, notes page 4 and statement page 3 both at `ts_rank_cd` 0.4, could fall either way, so the scores could flip between two sets from run to run). Three runs in a row of `evals/run.py retrieval` printed exactly these values, 16 of 16 each time:
+
+| Mode | Precision@5 | Recall@5 | MRR@5 |
+|---|---|---|---|
+| Hybrid | 0.200 | **0.912** | 0.781 |
+| Vector only | 0.176 | 0.824 | **0.835** |
+| Keyword only | 0.188 | 0.853 | 0.775 |
+
+Hybrid beats vector-only on Recall@5: **yes**. On MRR@5: **no**. Why: with the mock, both halves are word matching (the mock "vector" is a hash of words and letter triples), so hybrid compares two lexical methods. The keyword half ranks the three statement pages high for common words such as "statements", "revenue" and "cash", which pushes the first right answer a little lower. Hybrid still finds more of the right pages in the top 5. Whether real vectors find meaning ("When is revenue recognised?" in a note that says "Sales of goods are recorded…") is only shown by the Mac run. Pass marks (hybrid Recall@5 ≥ 0.80, MRR@5 ≥ 0.65) are met.
+
+**Run times (R28)**, measured in the build container on 2026-12-22: `python -m pytest` about 105 to 130 s (996 tests after the review fixes); the retrieval suite 105 s (16 of 16); the jobs suite 253 s and all eval suites together 6 min 34 s (verifier's run). Before this spec: `python -m pytest` 59 s and the jobs suite 169 s. CI on PR 7: "API tests and evals" took 8 min 45 s (limit 20 min; 5 min 20 s before this spec), the web job 39 s. `test_blocked_index_jobs_never_block_uploads` failed once at its 20 s limit in a full run right after the test database was rebuilt, and passed every time since (under 1 s alone); its limit stays at the spec's 20 s (R11 d), and it now prints the document's state if it fails again, so the cause can be found (known gap).
+
+**No-answer questions** (calibration for spec 06's abstention): "Who is the external auditor?" and "What is the exposure to foreign currency exchange rates?". Keyword returns no results. Vector and hybrid still return 5 results (there is always a nearest chunk), with top `vector_score` 0.098 and 0.124, and top `rrf_score` 0.016393 (in the vector list only). The answerable questions' top `vector_score` lies between 0.148 and 0.453, so on the mock the gap is small.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -274,10 +308,12 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 - `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
 - `backend/migrations/`, `backend/alembic.ini`: schema history
-- `compose.yaml`: local PostgreSQL and Redis (the job queue)
-- `backend/jobs/`: the queue (`queue.py`), the job that reads an upload (`documents.py`) and its settings; `backend/worker.py` starts the worker; `backend/pdf/parallel.py` reads pages in a process pool
+- `compose.yaml`: local PostgreSQL with pgvector (`pgvector/pgvector:1.0.0-pg17`) and Redis (the job queue)
+- `backend/jobs/`: the queue (`queue.py`), the job that reads an upload (`documents.py`), the job that indexes it for search (`indexing.py`), the time limits of both (`time_limits.py`) and their settings; `backend/worker.py` starts the worker; `backend/pdf/parallel.py` reads pages in a process pool
+- `backend/rag/`: `chunking.py` cuts pages into chunks, `search.py` runs keyword, vector and hybrid search, `metrics.py` has Precision, Recall and MRR
+- `backend/ai/`: `gateway.py` (every model call, also embeddings), `providers.py` (mock and Ollama), `mock_embedding.py` (the test embedding), `settings.py`, `prompts/`
 - `.claude/`: the agents, the `/feature` command, the mistakes log, and in `loop/` the round log and the guard against repeated actions
-- `evals/`: checks of the finished app with hand-calculated answers
+- `evals/`: checks of the finished app with hand-calculated answers; `golden_questions.json` holds the search questions with their right pages
 - `specs/`: one approved spec for each feature
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
 - `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
@@ -299,6 +335,10 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 - PyMuPDF is not thread-safe, so the API checks PDFs one at a time behind a lock, and the worker reads pages in separate processes.
 - Uploads are read by a background worker (Redis + arq). The document row is the source of truth: its `status` and `tries` decide, and a sweep re-queues from the database, so Redis can lose its data without losing work.
 - Figures and ratios are worked out from the stored page text on each request, so they are never out of date.
+- Search indexing is a separate job with its own `search_status`, so ratios never wait for, or fail because of, an embedding model.
+- Every ready document is indexed; the search decides at request time which documents may be searched, with the same document check the results screen uses, so a changed check needs no re-indexing.
+- Each chunk stores the name of the model that made its vector, and a search uses only the current model's chunks, because vectors of two models cannot be compared.
+- Hybrid search merges the two lists by rank (RRF, constant 60), so cosine distance and keyword scores never have to be put on one scale.
 - Ratio formulas are illustrative. Debt service coverage uses cash flow after maintenance spending.
 - Screenshots in `docs/screenshots/` are shown in the README. Update them when the screens change, and crop out the browser bar.
 - Limits are sample values: coverage at least 1.25, current ratio at least 1.20, overdue share at most 10%. Debt to equity and net profit margin have none.
@@ -338,3 +378,12 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 - The README run steps need three terminals: API, worker and web app.
 - The number check ignores signs and percent signs, and does not see numbers written as words ("two times").
 - Explanations are not saved, so they can differ between clicks.
+- Search: the mock embedding proves that the whole path works, but nothing about meaning. Its "vector search" is word matching too. Only the real model run on the Mac shows whether search finds an answer written in other words.
+- Search: a hanging embedding model holds the search request's thread for up to 15 s. FastAPI runs plain `def` routes in one shared pool of 40 threads, so many searches at once while the model hangs could slow other requests of the same kind.
+- Search: a document whose indexing failed stays failed for that model. To index it again with the same model, delete it and upload it again. There is no button or endpoint to re-index.
+- Search: no reranker model yet; `rerank()` returns the list unchanged.
+- Search: no screen yet. The web app ignores `search_status` and `chunk_count`; spec 06 adds questions with answers.
+- Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Abstaining is spec 06's work.
+- Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
+- Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
+- Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

@@ -23,7 +23,8 @@ import jobs.queue as queue_module
 import worker
 from database.connection import engine
 from database.tables import CaseRow, DocumentRow
-from jobs.documents import SharedPool, arq_lock_seconds, process_document, sweep_documents
+from jobs.documents import SharedPool, process_document, sweep_documents
+from jobs.indexing import IndexingTurn, index_document, sweep_search_index
 from jobs.queue import (
     api_redis_settings,
     FakeQueue,
@@ -34,6 +35,7 @@ from jobs.queue import (
     queue_is_reachable,
 )
 from jobs.settings import JobSettings, SettingsError, read_job_settings
+from jobs.time_limits import worker_lock_seconds
 from main import app
 from pdf.parallel import PoolNotReady
 from pdf.reader import extract_pages
@@ -197,7 +199,15 @@ def test_the_worker_does_not_start_with_a_wrong_redis_url(value):
 
 def test_worker_settings():
     settings = worker.WorkerSettings
-    assert settings.functions == [process_document]
+    # Both jobs (spec 05, R15). Each function's own timeout and tries are checked in
+    # test_indexing.py.
+    names = []
+    coroutines = []
+    for function in settings.functions:
+        names.append(function.name)
+        coroutines.append(function.coroutine)
+    assert names == ["process_document", "index_document"]
+    assert coroutines == [process_document, index_document]
     assert settings.max_jobs == 4
     # A high safety cap: the document's tries column decides, this only stops an endless loop.
     assert settings.max_tries == 50
@@ -213,11 +223,13 @@ def test_worker_settings():
     assert settings.redis_settings.conn_retries == RedisSettings().conn_retries
 
 
-def test_the_sweep_runs_every_minute():
-    [sweep] = worker.WorkerSettings.cron_jobs
+def test_both_sweeps_run_every_minute():
+    [sweep, index_sweep] = worker.WorkerSettings.cron_jobs
     assert sweep.coroutine is sweep_documents
-    assert sweep.second == 0
-    assert sweep.minute is None
+    assert index_sweep.coroutine is sweep_search_index
+    for cron_job in [sweep, index_sweep]:
+        assert cron_job.second == 0
+        assert cron_job.minute is None
 
 
 def test_arqs_lock_on_a_running_job_covers_the_whole_job():
@@ -226,8 +238,18 @@ def test_arqs_lock_on_a_running_job_covers_the_whole_job():
         return create_worker(worker.WorkerSettings, handle_signals=False)
 
     arq_worker = asyncio.run(build_worker())
-    assert arq_worker.in_progress_timeout_s == 570 + 10
-    assert arq_lock_seconds(120) == 580
+    # One lock for every job of the worker: the longest timeout (the index job's 750 s
+    # at INDEX_TIMEOUT_SECONDS=600) plus 10 (spec 05, R15).
+    assert arq_worker.in_progress_timeout_s == 750 + 10
+    assert worker_lock_seconds(worker.SETTINGS) == 760
+    # JOB_TIMEOUT_SECONDS=120 with INDEX_TIMEOUT_SECONDS=60: the reading job's 570 s wins.
+    shorter_index = JobSettings(
+        redis_url="redis://unused",
+        job_timeout_seconds=120,
+        processing_delay_seconds=0,
+        index_timeout_seconds=60,
+    )
+    assert worker_lock_seconds(shorter_index) == 580
 
 
 # ---------- Startup and logging (R9, R13, R17) ----------
@@ -242,6 +264,14 @@ class StartupFakes:
         self.pool_fails = pool_fails
         monkeypatch.setattr(worker, "new_pool", self.new_pool)
         monkeypatch.setattr(worker, "sweep_documents", self.sweep)
+        monkeypatch.setattr(worker, "sweep_search_index", self.index_sweep)
+        self.index_sweeps = 0
+
+    async def index_sweep(self, ctx):
+        self.index_sweeps = self.index_sweeps + 1
+        if self.sweep_fails:
+            raise redis.ConnectionError("down")
+        return 0
 
     def new_pool(self):
         if self.pool_fails:
@@ -263,15 +293,22 @@ def test_startup_creates_the_pool_and_sweeps(monkeypatch):
     assert ctx["shared_pool"].pool == "a pool"
     assert ctx["shared_pool"].generation == 0
     assert ctx["settings"] == worker.SETTINGS
+    assert isinstance(ctx["indexing"], IndexingTurn)
     assert fakes.sweeps == 1
+    assert fakes.index_sweeps == 1
 
     # The "jobs" logger shows info lines in the real worker's output.
     job_logger = logging.getLogger("jobs")
     assert job_logger.level == logging.INFO
     assert len(job_logger.handlers) == 1
+    # So does the "ai" logger: one "embedding call" line per model call (spec 05, R9).
+    ai_logger = logging.getLogger("ai")
+    assert ai_logger.level == logging.INFO
+    assert len(ai_logger.handlers) == 1
     # Running startup again adds no second handler (no doubled lines).
     asyncio.run(worker.startup({}))
     assert len(job_logger.handlers) == 1
+    assert len(ai_logger.handlers) == 1
 
 
 # A pool that does not start in time must not stop the worker (GitHub review N-2).
@@ -294,6 +331,8 @@ def test_a_failed_startup_sweep_does_not_stop_the_worker(monkeypatch):
     fakes = StartupFakes(monkeypatch, sweep_fails=True)
     asyncio.run(worker.startup({}))
     assert fakes.sweeps == 1
+    # The index sweep still runs after a failed documents sweep.
+    assert fakes.index_sweeps == 1
 
 
 def test_a_processing_delay_logs_a_warning(monkeypatch, caplog):
@@ -485,7 +524,7 @@ def test_the_api_works_with_a_wrong_redis_url(monkeypatch, value):
 
 async def run_worker_once(ctx: dict, **extra) -> Worker:
     arq_worker = Worker(
-        functions=[process_document],
+        functions=[process_document, index_document],
         redis_settings=RedisSettings.from_dsn(os.environ["REDIS_URL"]),
         burst=True,
         handle_signals=False,
@@ -507,12 +546,16 @@ def test_an_enqueued_document_is_read_by_a_real_arq_worker(test_redis):
 
     ctx = {"settings": read_job_settings(), "reader": read_in_thread}
     arq_worker = asyncio.run(run_worker_once(ctx))
-    assert arq_worker.jobs_complete == 1
+    # The reading job, then the index job it handed the document to (spec 05, R13).
+    assert arq_worker.jobs_complete == 2
+    assert arq_worker.jobs_failed == 0
 
     with Session(engine) as session:
         document = session.get(DocumentRow, document_id)
         assert document.status == "ready"
         assert document.page_count == len(extract_pages(SAMPLE))
+        assert document.search_status == "indexed"
+        assert document.chunk_count > 0
     # keep_result=0: Redis keeps no result, so the same job id can be queued again.
     assert test_redis.exists(f"arq:result:process-document:{document_id}") == 0
 

@@ -110,8 +110,13 @@ def status_just_changed(document_id: UUID) -> bool:
         return connection.execute(text(query), {"id": document_id}).scalar()
 
 
-def settings(timeout: float = 120, delay: float = 0) -> JobSettings:
-    return JobSettings(redis_url="redis://unused", job_timeout_seconds=timeout, processing_delay_seconds=delay)
+def settings(timeout: float = 120, delay: float = 0, index_timeout: float = 600) -> JobSettings:
+    return JobSettings(
+        redis_url="redis://unused",
+        job_timeout_seconds=timeout,
+        processing_delay_seconds=delay,
+        index_timeout_seconds=index_timeout,
+    )
 
 
 async def read_in_thread(content: bytes, pool) -> list[str]:
@@ -1022,8 +1027,8 @@ class FakeRedis:
         return "queued"
 
 
-def run_sweep(redis: FakeRedis, timeout: float = 120) -> int:
-    ctx = {"settings": settings(timeout), "redis": redis}
+def run_sweep(redis: FakeRedis, timeout: float = 120, index_timeout: float = 600) -> int:
+    ctx = {"settings": settings(timeout, index_timeout=index_timeout), "redis": redis}
     return asyncio.run(sweep_documents(ctx))
 
 
@@ -1046,11 +1051,12 @@ def test_the_sweep_requeues_queued_documents_older_than_30_seconds():
 
 def test_the_sweep_requeues_stuck_processing_documents():
     case_id = new_case()
-    # Twice arq's lock: 2 x (4 x 120 + 2 x 30 + 30 + 10) = 1160 seconds.
+    # Twice arq's lock, which is one value for every job of the worker (spec 05, R15):
+    # 2 x (max(4 x 120 + 2 x 30 + 30, 600 + 90 + 30 + 30) + 10) = 2 x 760 = 1520 seconds.
     young = new_document(case_id, filename="young.pdf")
     stuck = new_document(case_id, filename="stuck.pdf")
-    make_old(young, "status_changed_at", 1159, "processing")
-    make_old(stuck, "status_changed_at", 1161, "processing")
+    make_old(young, "status_changed_at", 1519, "processing")
+    make_old(stuck, "status_changed_at", 1521, "processing")
     # Uploaded long ago, but only status_changed_at counts for "processing".
     make_old(young, "uploaded_at", 3600, "processing")
 
@@ -1062,11 +1068,23 @@ def test_the_sweep_requeues_stuck_processing_documents():
 def test_the_threshold_follows_the_job_timeout():
     case_id = new_case()
     document_id = new_document(case_id)
-    # JOB_TIMEOUT_SECONDS=10: 2 x (4 x 10 + 2 x 30 + 30 + 10) = 280 seconds.
-    make_old(document_id, "status_changed_at", 279, "processing")
-    assert run_sweep(FakeRedis(), timeout=10) == 0
-    make_old(document_id, "status_changed_at", 281, "processing")
-    assert run_sweep(FakeRedis(), timeout=10) == 1
+    # JOB_TIMEOUT_SECONDS=10 and INDEX_TIMEOUT_SECONDS=60 (the jobs eval's settings):
+    # 2 x (max(4 x 10 + 2 x 30 + 30, 60 + 90 + 30 + 30) + 10) = 2 x 220 = 440 seconds.
+    make_old(document_id, "status_changed_at", 439, "processing")
+    assert run_sweep(FakeRedis(), timeout=10, index_timeout=60) == 0
+    make_old(document_id, "status_changed_at", 441, "processing")
+    assert run_sweep(FakeRedis(), timeout=10, index_timeout=60) == 1
+
+
+def test_the_threshold_follows_the_reading_job_when_it_is_longer():
+    case_id = new_case()
+    document_id = new_document(case_id)
+    # JOB_TIMEOUT_SECONDS=120, INDEX_TIMEOUT_SECONDS=60: the reading job's 570 s wins.
+    # 2 x (570 + 10) = 1160 seconds.
+    make_old(document_id, "status_changed_at", 1159, "processing")
+    assert run_sweep(FakeRedis(), index_timeout=60) == 0
+    make_old(document_id, "status_changed_at", 1161, "processing")
+    assert run_sweep(FakeRedis(), index_timeout=60) == 1
 
 
 def test_the_sweep_leaves_ready_and_failed_documents_alone():
@@ -1088,7 +1106,7 @@ def test_the_sweep_picks_up_a_document_arq_gave_up_on():
     # stays "queued" or "processing", and the sweep gives it a new job.
     case_id = new_case()
     document_id = new_document(case_id)
-    make_old(document_id, "status_changed_at", 1200, "processing")
+    make_old(document_id, "status_changed_at", 1600, "processing")
     run_sql("UPDATE case_documents SET tries = 2 WHERE id = :id", {"id": document_id})
 
     redis = FakeRedis()

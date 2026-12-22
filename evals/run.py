@@ -1,7 +1,8 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Five suites: correctness, edge_cases, end_to_end, jobs and explanations.
+Six suites: correctness, edge_cases, end_to_end, jobs, explanations and retrieval.
 For the real local model: evals/run.py --provider ollama
+For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 See evals/README.md.
 """
@@ -34,6 +35,7 @@ from sqlalchemy.exc import OperationalError
 import end_to_end
 import explanations
 import job_stories
+import retrieval
 
 EVALS = Path(__file__).parent
 BACKEND = EVALS.parent / "backend"
@@ -41,6 +43,13 @@ SAMPLES = EVALS.parent / "samples"
 SERVE_PORT = 8100
 EVAL_REDIS_DB = 1
 SERVE_REDIS_DB = 2
+LOG_FOLDER = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-eval-workers"
+MOCK_EMBEDDING_MODEL = "mock-hash-v1"
+DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
+
+# The embedding model of every API and worker the evals start: "mock" unless
+# main() finds "--embedding ollama" (spec 05). It works like LLM_PROVIDER below.
+embedding_choice = "mock"
 
 
 # ---------- The database and the server ----------
@@ -104,19 +113,67 @@ def empty_redis(url: str) -> None:
         client.close()
 
 
+# Set the embedding model in a server's or worker's environment, whatever .env says.
+# With the mock, OLLAMA_EMBED_MODEL is dropped, so a value in .env cannot change anything.
+def set_embedding_env(env: dict) -> None:
+    if embedding_choice == "ollama":
+        env["EMBEDDING_PROVIDER"] = "ollama"
+    else:
+        env["EMBEDDING_PROVIDER"] = "mock"
+        env.pop("OLLAMA_EMBED_MODEL", None)
+
+
+# The model name the search answers must show: mock-hash-v1, or the Ollama model.
+def expected_embedding_model() -> str:
+    if embedding_choice == "ollama":
+        load_dotenv(EVALS.parent / ".env")
+        return os.environ.get("OLLAMA_EMBED_MODEL", DEFAULT_OLLAMA_EMBED_MODEL)
+    return MOCK_EMBEDDING_MODEL
+
+
+# The prefix name in the worker's "purpose=document" log line (spec 05, R7 and R9).
+def expected_document_prefix() -> str:
+    if expected_embedding_model().startswith("nomic-embed-text"):
+        return "search_document"
+    return "none"
+
+
 def server_command(port: int) -> list[str]:
     command = [sys.executable, "-m", "uvicorn", "main:app"]
     return command + ["--port", str(port), "--log-level", "warning"]
 
 
 # The evals use the mock language model unless extra_env says otherwise,
-# whatever the .env file says.
-def start_server(database_url: str, port: int, extra_env: dict) -> subprocess.Popen:
+# whatever the .env file says. With log_path, the server's output goes to that file,
+# so a suite can read its log lines; then the caller closes the file (server.log_file).
+def start_server(
+    database_url: str, port: int, extra_env: dict, log_path: Path | None = None
+) -> subprocess.Popen:
     env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal"}
     env["REDIS_URL"] = redis_url(EVAL_REDIS_DB)
+    set_embedding_env(env)
     env.update(extra_env)
     env["DATABASE_URL"] = database_url
-    return subprocess.Popen(server_command(port), cwd=BACKEND, env=env)
+    if log_path is None:
+        server = subprocess.Popen(server_command(port), cwd=BACKEND, env=env)
+        server.log_file = None
+        return server
+    # Unbuffered, so every line is in the file as soon as it is written.
+    env["PYTHONUNBUFFERED"] = "1"
+    log_file = open(log_path, "w")
+    server = subprocess.Popen(
+        server_command(port), cwd=BACKEND, env=env, stdout=log_file, stderr=subprocess.STDOUT
+    )
+    server.log_file = log_file
+    return server
+
+
+# Stop a server started by start_server, and close its log file if it has one.
+def stop_server(server: subprocess.Popen) -> None:
+    server.terminate()
+    server.wait()
+    if server.log_file is not None:
+        server.log_file.close()
 
 
 # A background worker (spec 04). Its output goes to a file, so the job stories can read
@@ -124,6 +181,7 @@ def start_server(database_url: str, port: int, extra_env: dict) -> subprocess.Po
 class Worker:
     def __init__(self, database_url: str, redis_address: str, extra_env: dict, log_path: Path):
         env = {**os.environ, "DATABASE_URL": database_url, "REDIS_URL": redis_address}
+        set_embedding_env(env)
         env.update(extra_env)
         self.log_path = log_path
         # "w" starts an empty log, so old runs never mix in.
@@ -154,7 +212,7 @@ class JobLab:
         self.database_url = database_url
         self.redis_url = redis_url(EVAL_REDIS_DB)
         self.workers = []
-        self.log_folder = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-eval-workers"
+        self.log_folder = LOG_FOLDER
         self.log_folder.mkdir(exist_ok=True)
 
     def start_worker(self, extra_env: dict | None = None) -> Worker:
@@ -168,16 +226,15 @@ class JobLab:
 
     # A second API on the same database with other settings, for example no Redis.
     @contextmanager
-    def extra_api(self, extra_env: dict):
+    def extra_api(self, extra_env: dict, log_path: Path | None = None):
         port = find_free_port()
-        server = start_server(self.database_url, port, extra_env)
+        server = start_server(self.database_url, port, extra_env, log_path)
         try:
             with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=30) as api:
                 wait_until_ready(api, server)
                 yield api
         finally:
-            server.terminate()
-            server.wait()
+            stop_server(server)
 
     def stop_all(self) -> None:
         for worker in self.workers:
@@ -185,27 +242,32 @@ class JobLab:
 
 
 # Start the API, wait until it answers, and stop it at the end.
-# A worker starts too, unless with_worker is False (the job stories start their own).
+# A worker starts too, with the same extra_env, unless with_worker is False
+# (the job stories start their own). With api_log_path, the API's output goes to that file.
 @contextmanager
-def running_api(extra_env: dict | None = None, timeout: int = 30, with_worker: bool = True):
+def running_api(
+    extra_env: dict | None = None,
+    timeout: int = 30,
+    with_worker: bool = True,
+    api_log_path: Path | None = None,
+):
     if extra_env is None:
         extra_env = {}
     database_url = prepare_database("finsight_eval")
     empty_redis(redis_url(EVAL_REDIS_DB))
     lab = JobLab(database_url)
     port = find_free_port()
-    server = start_server(database_url, port, extra_env)
+    server = start_server(database_url, port, extra_env, api_log_path)
     try:
         if with_worker:
-            lab.start_worker()
+            lab.start_worker(extra_env)
         with httpx2.Client(base_url=f"http://127.0.0.1:{port}", timeout=timeout) as api:
             wait_until_ready(api, server)
             api.lab = lab
             yield api
     finally:
         lab.stop_all()
-        server.terminate()
-        server.wait()
+        stop_server(server)
 
 
 def wait_until_ready(api, server: subprocess.Popen) -> None:
@@ -358,6 +420,57 @@ def run_explanations() -> list[bool]:
     return results
 
 
+def run_rows(rows: list, api, state) -> list[bool]:
+    results = []
+    for row in rows:
+        results.append(passed(row.__doc__ or row.__name__, row, api, state))
+    return results
+
+
+# The retrieval suite (spec 05). The order matters: the steps with the model on a closed
+# port (L1, L2) run last, after the first API and worker are stopped, so no worker with
+# a working model can take their jobs.
+def run_retrieval() -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    state = retrieval.RetrievalState(expected_embedding_model(), expected_document_prefix())
+
+    # 1. One API and one worker, with the mock model (or Ollama with --embedding ollama).
+    main_log = LOG_FOLDER / "retrieval-api.log"
+    with running_api(timeout=60, api_log_path=main_log) as api:
+        state.read_api_log = main_log.read_text
+        state.read_worker_log = api.lab.workers[0].log
+        database_url = api.lab.database_url
+        results = run_rows(retrieval.MAIN_ROWS, api, state)
+
+    if embedding_choice == "ollama":
+        print("  skip  L1 and L2: they test a model on a closed port; run them without --embedding")
+        return results
+
+    # A port that nobody listens on: every embedding call fails at once.
+    closed_model = {
+        "EMBEDDING_PROVIDER": "ollama",
+        "OLLAMA_URL": f"http://127.0.0.1:{find_free_port()}",
+    }
+
+    # 2. Step L1: an API alone on the same data. The model name is the mock's, so case A's
+    # stored chunks count as the current model's; the port is closed, so nothing answers.
+    l1_log = LOG_FOLDER / "retrieval-api-l1.log"
+    l1_env = {**closed_model, "OLLAMA_EMBED_MODEL": MOCK_EMBEDDING_MODEL}
+    with JobLab(database_url).extra_api(l1_env, log_path=l1_log) as api:
+        state.read_api_log = l1_log.read_text
+        results = results + run_rows(retrieval.L1_ROWS, api, state)
+
+    # 3. Step L2: a fresh database and Redis, a worker and an API with the default model
+    # name on the closed port, so indexing fails.
+    l2_log = LOG_FOLDER / "retrieval-api-l2.log"
+    l2_env = {**closed_model, "OLLAMA_EMBED_MODEL": DEFAULT_OLLAMA_EMBED_MODEL}
+    with running_api(l2_env, timeout=60, api_log_path=l2_log) as api:
+        state.read_api_log = l2_log.read_text
+        state.read_worker_log = api.lab.workers[0].log
+        results = results + run_rows(retrieval.L2_ROWS, api, state)
+    return results
+
+
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
 def run_ollama() -> bool:
     with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
@@ -374,7 +487,7 @@ def run_suites(names: list[str]) -> bool:
     scores = {}
     api_suites = []
     for suite in names:
-        if suite not in ("explanations", "jobs"):
+        if suite not in ("explanations", "jobs", "retrieval"):
             api_suites.append(suite)
     if api_suites:
         with running_api() as api:
@@ -390,6 +503,9 @@ def run_suites(names: list[str]) -> bool:
     if "explanations" in names:
         print("\nexplanations")
         scores["explanations"] = run_explanations()
+    if "retrieval" in names:
+        print("\nretrieval")
+        scores["retrieval"] = run_retrieval()
 
     print("\nScores")
     everything_passed = True
@@ -414,12 +530,11 @@ def serve() -> None:
     serve_redis = redis_url(SERVE_REDIS_DB)
     empty_redis(serve_redis)
     # Browser checks use the mock language model, whatever .env says.
-    env = {"LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal", "REDIS_URL": serve_redis}
-    server = subprocess.Popen(
-        server_command(SERVE_PORT),
-        cwd=BACKEND,
-        env={**os.environ, **env, "DATABASE_URL": database_url},
-    )
+    env = {**os.environ, "LLM_PROVIDER": "mock", "LLM_MOCK_MODE": "normal"}
+    env["REDIS_URL"] = serve_redis
+    set_embedding_env(env)
+    env["DATABASE_URL"] = database_url
+    server = subprocess.Popen(server_command(SERVE_PORT), cwd=BACKEND, env=env)
     log_path = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-serve-worker.log"
     worker = Worker(database_url, serve_redis, {}, log_path)
     print(f"API with the eval database: http://127.0.0.1:{SERVE_PORT}", flush=True)
@@ -436,9 +551,21 @@ def serve() -> None:
             server.wait()
 
 
+# Take "--embedding mock" or "--embedding ollama" out of the arguments and remember it.
+def read_embedding_choice(arguments: list[str]) -> list[str]:
+    global embedding_choice
+    if "--embedding" not in arguments:
+        return arguments
+    position = arguments.index("--embedding")
+    if position + 1 >= len(arguments) or arguments[position + 1] not in ("mock", "ollama"):
+        raise SystemExit("Use --embedding mock or --embedding ollama.")
+    embedding_choice = arguments[position + 1]
+    return arguments[:position] + arguments[position + 2:]
+
+
 def main() -> None:
-    all_suites = ["correctness", "edge_cases", "end_to_end", "jobs", "explanations"]
-    chosen = sys.argv[1:]
+    all_suites = ["correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval"]
+    chosen = read_embedding_choice(sys.argv[1:])
     if chosen == ["serve"]:
         serve()
         return

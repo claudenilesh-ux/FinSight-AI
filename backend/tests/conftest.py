@@ -19,6 +19,9 @@ load_dotenv()
 # replace get_provider (see test_explanations.py).
 os.environ["LLM_PROVIDER"] = "mock"
 os.environ["LLM_MOCK_MODE"] = "normal"
+# The same for the embedding model (spec 05): always the mock, with fixed limits.
+os.environ["EMBEDDING_PROVIDER"] = "mock"
+os.environ["EMBED_TIMEOUT_SECONDS"] = "30"
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.
@@ -29,6 +32,7 @@ os.environ["REDIS_URL"] = f"{redis_base}/3"
 # Fixed job settings, whatever .env says.
 os.environ["JOB_TIMEOUT_SECONDS"] = "120"
 os.environ["PROCESSING_DELAY_SECONDS"] = "0"
+os.environ["INDEX_TIMEOUT_SECONDS"] = "600"
 
 # Use the same database server, but a separate database called finsight_test.
 # Your real cases are never touched by the tests.
@@ -96,5 +100,27 @@ def process_now():
     def run_job(document_id) -> str:
         ctx = {"settings": read_job_settings(), "reader": read_in_thread}
         return asyncio.run(process_document(ctx, str(document_id)))
+
+    return run_job
+
+
+# index_now(document_id) runs the search index job at once, inside the test, with the
+# mock embedding model, and returns its result ("indexed", "failed", "gone" or "skipped").
+# There is no worker turn to take (no ctx["indexing"]), and the trace id is the job id
+# the worker would use. Route tests upload, call process_now, then index_now.
+@pytest.fixture
+def index_now():
+    from ai.providers import MockEmbedder
+    from jobs.indexing import index_document
+    from jobs.queue import index_job_id_for
+    from jobs.settings import read_job_settings
+
+    def run_job(document_id) -> str:
+        ctx = {
+            "settings": read_job_settings(),
+            "embedder": MockEmbedder(),
+            "job_id": index_job_id_for(document_id),
+        }
+        return asyncio.run(index_document(ctx, str(document_id)))
 
     return run_job

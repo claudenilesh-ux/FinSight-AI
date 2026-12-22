@@ -38,9 +38,11 @@ An upload answers at once and shows "Processing…" while a background worker re
 | `backend/routes/`       | API endpoints                                        |
 | `backend/validations/`  | Checks for incoming data, and the shape of responses |
 | `backend/pdf/`          | Reads PDFs (in parallel) and finds the figures       |
-| `backend/jobs/`         | Background jobs: the queue and reading an upload     |
+| `backend/jobs/`         | Background jobs: the queue, reading an upload and indexing it for search |
 | `backend/worker.py`     | Starts the background worker                         |
 | `backend/calculations/` | Loan payments and ratios                             |
+| `backend/rag/`          | Cuts pages into chunks and searches them (spec 05)   |
+| `backend/ai/`           | The one gateway for every model call, and the models |
 | `backend/database/`     | Database connection and tables                       |
 | `backend/migrations/`   | Database schema history                              |
 | `backend/tests/`        | API tests                                            |
@@ -51,6 +53,8 @@ An upload answers at once and shows "Processing…" while a background worker re
 ## Run locally
 
 Needs Python 3.13, Node 22 and Docker. First, copy `.env.example` to `.env` and choose a password.
+
+The database image is `pgvector/pgvector:1.0.0-pg17`: PostgreSQL 17 with the pgvector extension for vector search. The migration runs `CREATE EXTENSION vector`, which needs a **superuser**. The `finsight` user that `compose.yaml` creates is one. If you use your own PostgreSQL, run `CREATE EXTENSION vector;` once as a superuser before `alembic upgrade head`. If you already had the `postgres:17` image, `docker compose up -d --wait` replaces the container and keeps the data volume (the PostgreSQL version stays 17).
 
 ```bash
 python3 -m venv .venv
@@ -80,6 +84,31 @@ npm install
 npm start
 ```
 
-To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The three other `dubai-star-` files hold the same pages one by one. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree. For the loan, try 250000 over 36 months at 8%.
+To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The `dubai-star-balance-sheet`, `-profit-and-loss` and `-cash-flow` files hold the same pages one by one. `dubai-star-notes-2025.pdf` holds the notes to the statements (bank facilities, customers, related parties): upload it too to try search. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree. For the loan, try 250000 over 36 months at 8%.
 
 Run the API tests with `python -m pytest` in `backend`. They use a separate `finsight_test` database and Redis database 3. Run the web tests with `npm test` in `frontend`.
+
+## Search the documents of a case
+
+Once a file is read, the same worker also **indexes it for search**. It cuts every page into small pieces (chunks) of at most 1,000 characters, each with its page and section heading. It turns each chunk into a list of 768 numbers (an embedding), so that texts about the same thing get similar numbers. It stores both in the `chunks` table, next to a keyword index. The ratios never wait for this step: a file is `"ready"` as soon as its pages are read, and its `search_status` goes from `waiting` to `indexing` to `indexed` (or `failed`) afterwards.
+
+Then ask a question of one case:
+
+```bash
+curl "http://127.0.0.1:8000/cases/<case id>/search?q=Which%20bank%20provides%20the%20working%20capital%20facility%3F&k=5"
+```
+
+The answer lists the `k` best chunks (1 to 20, default 5) with file, page, section and text. **Hybrid search** (the default) runs two searches and merges them by rank (Reciprocal Rank Fusion): a keyword search (PostgreSQL full-text search) and a vector search (the chunks whose numbers are closest to the question's). Add `&mode=keyword` or `&mode=vector` to see each half alone. Only the case's own documents are searched, and only those the document check allows (not another company's file, not one that needs checking). The others are listed in `not_searchable` with a reason. There is no screen for search yet; spec 06 adds questions with answers.
+
+The embedding model is set in `.env`:
+
+| Key | Meaning |
+|---|---|
+| `EMBEDDING_PROVIDER` | `mock` (the default: word hashing, no network, used by tests and CI) or `ollama` |
+| `OLLAMA_EMBED_MODEL` | The Ollama model, default `nomic-embed-text` (run `ollama pull nomic-embed-text` first). It must give 768 numbers |
+| `EMBED_TIMEOUT_SECONDS` | The most one embedding attempt may take, default 30 |
+| `INDEX_TIMEOUT_SECONDS` | The most indexing one document may take in the worker, 60 to 1800, default 600 |
+
+If the embedding model is down, `mode=hybrid` and `mode=vector` answer 503 with a reason, and `mode=keyword` still works. A file whose indexing fails 3 times is marked `search_status "failed"`; its ratios are not affected. To try it again with the same model, delete the file and upload it again. After a change of model, the worker's sweep indexes every document again with the new model, failed ones too.
+
+The search evals (`.venv/bin/python evals/run.py retrieval`) measure how often the right page is found; see `evals/README.md`.
