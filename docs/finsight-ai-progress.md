@@ -804,6 +804,22 @@ The fix (branch `fix/gemini-memo-agents`):
 
 Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`); the rerun on the Mac shows whether it accepts the per-tool schemas.
 
+**Second real run (2026-12-23, `02bfefd`).** Google accepted the per-tool schemas (no 400), the citation-shape failures are gone, ask scored 18 of 18 and its isolation check ran with 0 leaked citations. Memos still rarely finish: 1 of 6 single runs (after 5 refused drafts) and 0 of 4 reviews. Both reviews of the first multi-agent run ended `critic_rounds`; in the second, the risk analyst read four pages and submitted no claim, so the review ended `finished_incomplete`. Many 429s failed in under a second.
+
+Part 2 of the fix (branch `fix/gemini-memo-agents-2`):
+- **Why a draft is refused, in the logs.** Every `agent step:` line ends with `problems=`: the refused step's problems as fixed codes (`unsupported:2,digits:1`, from `agents/problem_codes.py`), never the problem text, which can name what the model wrote. The `agent` and `multi_agent` evals print one `refused` line per refused step for a real-model run, so the next rerun shows which check the critic refuses on.
+- **The risk analyst quotes at least one line** when a page it read has one (prompt `risk_analyst v2`): with no quote the review cannot write "From the documents". An empty list is still allowed when no page it read has such a line (spec 07's case B). The checks are unchanged.
+- **Pacing and longer waits.** Each process asks Gemini at most once per `GEMINI_SECONDS_BETWEEN_CALLS` (default 4 s, shared by the analysts' threads); a 429 may now be waited out up to 60 s when the attempt has the time; every busy answer writes a `gemini busy:` line with its numbers.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Problem codes in step lines and the eval's `refused` lines | Implemented | `test_problem_codes.py` (one example per code); `test_agent_loop.py`, `test_review_loop.py` log tests |
+| Pacing, 60 s waits, `gemini busy:` lines, the pace setting | Implemented | `test_gemini_provider.py` |
+| `risk_analyst v2` | Implemented | `test_review_loop.py` (prompt version); real effect only on the Mac rerun |
+| Real-model rows of `agent` and `multi_agent` | Planned (Mac) | rerun with `--provider gemini`; read the `refused` lines |
+
+For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minute 429 (the default 30 s does not). The critic's own checks are unchanged: if the `refused` lines show one check refusing every Gemini draft, the next fix is to its prompt, not to the check.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -1067,5 +1083,6 @@ Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`)
 - Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
+- Gemini pacing is per process: the API and the worker each keep their own pace, so together they can ask twice as often.
 - Ask isolation with Gemini: its setup needs only 2 answered questions in case B (B's questions are about another company), so the leak check covers few citations; questions about B's own documents would make it stronger.
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

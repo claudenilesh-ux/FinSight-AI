@@ -47,7 +47,7 @@ from agent import (
     wait_for_run,
 )
 from ask import LETTER_FILE, NOTES_FILE, STATEMENT_FILE, searchable_ids
-from real_model import is_real_model
+from real_model import is_real_model, print_refused_steps
 
 AL_NOOR_FILES = agent.AL_NOOR_FILES
 
@@ -110,7 +110,7 @@ AGENT_PROMPTS = {
     "balance_sheet_analyst": "balance_sheet_analyst v1",
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
-    "risk_analyst": "risk_analyst v1",
+    "risk_analyst": "risk_analyst v2",
     "writer": "memo_writer v2",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
@@ -295,6 +295,7 @@ def finish(api, state: MultiAgentState, label: str, case_key: str, run_id: str) 
     }
     print(f"        {label}: {detail['status']} {detail['stop_reason']}, "
           f"{detail['steps_used']} steps, {detail['tokens_in'] + detail['tokens_out']} tokens")
+    print_refused_steps(state.provider, detail)
     return record
 
 

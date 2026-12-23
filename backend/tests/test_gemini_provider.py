@@ -24,7 +24,7 @@ from ai.providers import (
     main_provider,
     provider_label,
 )
-from ai.settings import read_settings
+from ai.settings import SettingsError, read_settings
 from agents.review_loop import MemoDraft
 from agents.tools import AgentAction, ReviewAction
 from observability import metrics
@@ -348,12 +348,23 @@ def test_a_429_without_a_usable_delay_waits_3_seconds(waits, first):
     assert len(seen) == 2
 
 
+def test_a_per_minute_429_is_waited_out_when_the_attempt_has_time(waits):
+    # A per-minute limit asks for up to a minute; 60 s is the longest wait.
+    seen = []
+    first = error_response(429, headers={"Retry-After": "45"})
+    provider = provider_with([first, ok()], seen)
+    answer = provider.complete("p", SCHEMA, timeout=90)
+    assert answer.text == GOOD_TEXT
+    assert waits == [45]
+    assert len(seen) == 2
+
+
 def test_a_429_asking_for_too_long_a_wait_fails_at_once(waits):
     seen = []
-    first = error_response(429, headers={"Retry-After": "31"})
+    first = error_response(429, headers={"Retry-After": "61"})
     provider = provider_with([first, ok()], seen)
     with pytest.raises(ProviderUnavailable) as caught:
-        provider.complete("p", SCHEMA, timeout=30)
+        provider.complete("p", SCHEMA, timeout=120)
     assert str(caught.value) == "Gemini rate limit (429)."
     assert waits == []
     assert len(seen) == 1
@@ -653,3 +664,123 @@ def test_a_short_wait_still_fits_with_a_backup(waits):
     answer = main.complete("p", SCHEMA, timeout=30)
     assert answer.text == GOOD_TEXT
     assert waits == [3]
+
+
+# ---------- Busy log lines and pacing (Gemini real runs, 2026-12-23) ----------
+
+
+def busy_lines(caplog) -> list[str]:
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("gemini busy:"):
+            lines.append(record.getMessage())
+    return lines
+
+
+def test_a_busy_answer_writes_a_line_with_its_numbers(waits, caplog):
+    caplog.set_level(logging.INFO, logger="ai.providers")
+    first = error_response(429, headers={"Retry-After": "45"})
+    provider = provider_with([first, ok()])
+    with pytest.raises(ProviderUnavailable):
+        provider.complete("p", SCHEMA, timeout=30)
+    lines = busy_lines(caplog)
+    assert len(lines) == 1
+    assert f"model={MODEL} status=429 asked_wait=45 wait=45 seconds_left=" in lines[0]
+    assert lines[0].endswith(" waits=False")
+    assert TEST_KEY not in lines[0]
+
+
+def test_a_503_line_says_it_waited(waits, caplog):
+    caplog.set_level(logging.INFO, logger="ai.providers")
+    provider = provider_with([error_response(503, "UNAVAILABLE"), ok()])
+    provider.complete("p", SCHEMA, timeout=30)
+    lines = busy_lines(caplog)
+    assert len(lines) == 1
+    assert "status=503 asked_wait=None wait=3 " in lines[0]
+    assert lines[0].endswith(" waits=True")
+
+
+@pytest.fixture
+def pace_clock(monkeypatch):
+    clock = {"now": 1000.0}
+
+    def fake_now():
+        return clock["now"]
+
+    def fake_wait(seconds):
+        clock.setdefault("waits", []).append(seconds)
+        clock["now"] = clock["now"] + seconds
+
+    monkeypatch.setattr(ai.providers, "now", fake_now)
+    monkeypatch.setattr(ai.providers, "rate_limit_wait", fake_wait)
+    monkeypatch.setitem(ai.providers.PACE, "next_request_at", 0.0)
+    return clock
+
+
+def paced_provider(gap: float, responses: list) -> GeminiProvider:
+    provider = provider_with(responses)
+    provider.seconds_between_calls = gap
+    return provider
+
+
+def test_requests_are_spaced_by_the_pace(pace_clock):
+    provider = paced_provider(4.0, [ok(), ok(), ok()])
+    provider.complete("p", SCHEMA, timeout=30)
+    provider.complete("p", SCHEMA, timeout=30)
+    provider.complete("p", SCHEMA, timeout=30)
+    # The first request goes at once; each next one waits for its turn.
+    assert pace_clock["waits"] == [4.0, 4.0]
+
+
+def test_no_pace_means_no_wait(pace_clock):
+    provider = paced_provider(0.0, [ok(), ok()])
+    provider.complete("p", SCHEMA, timeout=30)
+    provider.complete("p", SCHEMA, timeout=30)
+    assert "waits" not in pace_clock
+
+
+def test_two_providers_of_one_process_share_the_pace(pace_clock):
+    first = paced_provider(4.0, [ok()])
+    second = paced_provider(4.0, [ok()])
+    first.complete("p", SCHEMA, timeout=30)
+    second.complete("p", SCHEMA, timeout=30)
+    assert pace_clock["waits"] == [4.0]
+
+
+def test_a_turn_later_than_the_attempt_fails_as_a_timeout(pace_clock):
+    ai.providers.PACE["next_request_at"] = pace_clock["now"] + 50
+    provider = paced_provider(4.0, [ok()])
+    with pytest.raises(ProviderTimeout) as caught:
+        provider.complete("p", SCHEMA, timeout=30)
+    assert str(caught.value) == "No time was left to ask Gemini at its pace."
+
+
+def test_the_pace_wait_comes_off_the_request_time(pace_clock, monkeypatch):
+    ai.providers.PACE["next_request_at"] = pace_clock["now"] + 4
+    provider = paced_provider(4.0, [])
+    given = []
+
+    async def fake_post(body, timeout):
+        given.append(timeout)
+        return ok()
+
+    monkeypatch.setattr(provider, "post", fake_post)
+    provider.complete("p", SCHEMA, timeout=30)
+    assert given == [26.0]
+
+
+def test_the_pace_comes_from_the_settings(gemini_settings):
+    assert main_provider(read_settings()).seconds_between_calls == 4.0
+    gemini_settings.setenv("GEMINI_SECONDS_BETWEEN_CALLS", "0")
+    settings = read_settings()
+    assert main_provider(settings).seconds_between_calls == 0.0
+    assert backup_provider(settings).seconds_between_calls == 0.0
+
+
+@pytest.mark.parametrize("value", ["-1", "61", "nan", "inf", "fast"])
+def test_a_bad_pace_stops_with_a_message(gemini_settings, value):
+    gemini_settings.setenv("GEMINI_SECONDS_BETWEEN_CALLS", value)
+    with pytest.raises(SettingsError) as caught:
+        read_settings()
+    assert "GEMINI_SECONDS_BETWEEN_CALLS must be a number of seconds from 0 to 60" in str(caught.value)
+    assert TEST_KEY not in str(caught.value)

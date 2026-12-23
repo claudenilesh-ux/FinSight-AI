@@ -232,11 +232,13 @@ def review_prompt_text(name: str) -> str:
 
 
 # The writer's prompt is v2 since the PR 10 review (2026-12-22): it names previous_draft.
+# The risk analyst's is v2 since the second Gemini run (2026-12-23): it asks for at least
+# one quote when a page it read has one.
 REVIEW_PROMPT_VERSIONS = {
     "balance_sheet_analyst": 1,
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
-    "risk_analyst": 1,
+    "risk_analyst": 2,
     "memo_writer": 2,
 }
 
@@ -247,6 +249,13 @@ def test_review_prompt_is_its_current_version(name):
     prompt = load_prompt(name)
     assert prompt.label == f"{name} v{version}"
     assert prompt.text.split("\n")[0] == f"# {name} v{version}"
+
+
+def test_risk_analyst_v2_still_allows_an_empty_list_and_asks_for_a_quote():
+    text = review_prompt_text("risk_analyst")
+    assert "submit an empty list only when none of the pages you read has such a line" in text
+    assert "with no quote, no memo can be written" in text
+    assert load_prompt("risk_analyst", 1).label == "risk_analyst v1"
 
 
 def test_memo_writer_v1_is_still_readable():

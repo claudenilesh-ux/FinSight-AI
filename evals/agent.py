@@ -30,7 +30,7 @@ from ask import (
     wait_until_indexed,
 )
 from end_to_end import create_case, get_analysis, wait_for_documents
-from real_model import is_real_model
+from real_model import is_real_model, print_refused_steps
 
 AL_NOOR_FILES = [
     "1-balance-sheet.pdf",
@@ -293,6 +293,7 @@ def finish_and_record(api, state: AgentState, label: str, case_key: str, run_id:
     state.runs.append(record)
     print(f"        {label}: {detail['status']} {detail['stop_reason']}, "
           f"{detail['steps_used']} steps, {detail['tokens_in'] + detail['tokens_out']} tokens")
+    print_refused_steps(state.provider, detail)
     return record
 
 
