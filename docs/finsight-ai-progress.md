@@ -722,7 +722,7 @@ What it does, in plain words:
 | Explanations and questions use the cache; another case with the same file gets its own answer; document delete clears only its case (also with Redis down); "case_budget" reason for both routes | Implemented | `test_cache_api.py` |
 | `cache_budget` eval suite: 5 of 5 hits, identical answers, 0 cross-case hits, budget of 500 stops call 3 and not another case | Implemented | `evals/run.py cache_budget`: 3 of 3 rows |
 
-RESULTS_PLACEHOLDER
+**Results** (2026-12-23, mock): full backend suite **4,732 passed** (one earlier test, the fixed list of answer reasons, now names `case_budget`); full eval gate **PASS**, all 13 suites (the new `cache_budget` suite 3 of 3: 5 of 5 hits, identical answers, 0 cross-case hits, 2,070 tokens saved, the budget stops call 3), the 81 earlier metrics unchanged and the 8 new ones added to `evals/baseline.json` (89 in all).
 
 **Mac-only step** (does not block the merge): none needed; with `LLM_PROVIDER=ollama`, ask for the same explanation twice and see `model cache: result=hit` in the API log.
 
