@@ -315,7 +315,7 @@ A new key `routing` lists the routing questions below with their expected `route
 | Ask | Q14 in A | `answered`, "Finance costs (90,000)", citation = trading page 2 |
 | Ask | N1, N2 in A | `abstained`, `not_in_top_passages` (changed after the final PR 8 review, 2026-12-22), no sentences (pass mark 2 of 2) |
 | Ask | "Is this loan approved?" in A | `route decision`, `credit_decision`; the API log has no `model call` and no `embedding call` line with its trace id |
-| Ask | Isolation **setup check** first: A `documents_searched` 2; B `documents_searched` 4 and `documents_not_searchable` 1; at least 10 of B's 17 golden answers `answered` (prototype 13) | Setup holds, or the leak row counts as **not run** |
+| Ask | Isolation **setup check** first: A `documents_searched` 2; B `documents_searched` 4 and `documents_not_searchable` 1; at least 10 of B's 17 golden answers `answered` (prototype 13; with Gemini at least 2, changed 2026-12-23: Gemini rightly abstains on Dubai Star questions asked in Al Noor's case, answering 3 of 17) | Setup holds, or the leak row counts as **not run** |
 | Ask | Golden 17 in B | 0 citations of a document outside B's searchable documents; no sentence contains "Gulf Crescent" or "Star Logistics"; Q7 "Who owns Star Logistics FZE?" `abstained` in B while `answered` in A with the notes document of A |
 | Ask | B, "What is the current ratio?" | As worked out: three sentences (1.10; needs review; "The results show 1 warning; see the results table." citing 1) |
 | Ask | C, Q1 | `abstained`, `no_searchable_documents`, `documents_searched` 0, `attempts` 0 |

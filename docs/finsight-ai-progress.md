@@ -792,13 +792,15 @@ The fix (branch `fix/gemini-memo-agents`):
 - **One clear repair note for a citation.** Pydantic named three classes per wrong citation; the note now says once which three objects are allowed (fixed text, never the model's words). A bad `document_id` keeps its own detail.
 - **Waits when Gemini is busy.** A 429 or 503 is asked again after 3 s and then 8 s (or the 429's own delay) while the attempt has the time.
 - **Honest real-model scores.** The agent suite fails when no run completed, and the multi-agent suite fails when no review made a memo (both used to pass with no memo at all). Their labels name the real provider (`A gemini`), not "ollama".
-- **Isolation with a real model.** B's questions are Dubai Star's, and B holds Al Noor's documents, so a real model rightly abstains on most of them; the setup now needs 2 answered questions (was 10) before the leak check, which still checks every citation of all 17 answers.
+- **Isolation with a real model.** B's questions are Dubai Star's, and B holds Al Noor's documents, so a real model rightly abstains on most of them; with Gemini the setup now needs 2 answered questions (was 10; Ollama keeps 10) before the leak check, which still checks every citation of all 17 answers (spec 06 amended).
 
 | Item | Status | Evidence (2026-12-23) |
 |---|---|---|
 | Per-tool action schemas, the citation shapes in them, one class per review agent, checks unchanged, the citation repair note | Implemented | `test_action_schemas.py` (8 tests); `test_gemini_provider.py` checks every schema against Google's keywords |
 | 429 and 503 waits | Implemented | `test_gemini_provider.py` |
 | Real-model rows of `agent`, `multi_agent` and `ask` | Planned (Mac) | rerun `agent`, `multi_agent` and `ask` with `--provider gemini` |
+
+- **The backup keeps its time.** With a failover, Gemini's busy waits stop while half of the attempt's time is left, so a backup model still has time to answer (found by the PR review).
 
 Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`); the rerun on the Mac shows whether it accepts the per-tool schemas.
 
@@ -1065,4 +1067,5 @@ Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`)
 - Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
+- Ask isolation with Gemini: its setup needs only 2 answered questions in case B (B's questions are about another company), so the leak check covers few citations; questions about B's own documents would make it stronger.
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

@@ -13,7 +13,9 @@ from ai.explanations import ExplanationOutput
 from ai.gateway import ModelOutputError, generate
 from ai.judge import MemoJudgement, PairJudgement
 from ai.providers import (
+    FailoverProvider,
     GeminiProvider,
+    MockProvider,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
@@ -627,3 +629,27 @@ def test_content_refusals_never_open_the_breaker(gemini_settings):
     for _ in range(4):
         failover.complete("p", SCHEMA, timeout=10)
     assert failover.main_breaker.state == CLOSED
+
+
+# ---------- Busy waits and the failover (PR 28 review) ----------
+
+
+def test_a_gemini_main_model_leaves_half_the_attempt_for_the_backup(waits):
+    seen = []
+    busy = error_response(429, headers={"Retry-After": "20"})
+    main = provider_with([busy, ok()], seen)
+    FailoverProvider(main, MockProvider("normal"), 30, 30)
+    assert main.keep_for_backup_seconds == 15
+    # 20 s + 5 s + 15 s is more than the 30 s: no wait, the backup takes over at once.
+    with pytest.raises(ProviderUnavailable):
+        main.complete("p", SCHEMA, timeout=30)
+    assert waits == []
+    assert len(seen) == 1
+
+
+def test_a_short_wait_still_fits_with_a_backup(waits):
+    main = provider_with([error_response(503), ok()])
+    FailoverProvider(main, MockProvider("normal"), 30, 30)
+    answer = main.complete("p", SCHEMA, timeout=30)
+    assert answer.text == GOOD_TEXT
+    assert waits == [3]

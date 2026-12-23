@@ -1597,6 +1597,9 @@ class GeminiProvider(Provider):
         # breaker's label, of log lines and of error texts.
         self.api_key_header = {"x-goog-api-key": api_key}
         self.transport = transport
+        # Seconds of the attempt the busy waits never use. A FailoverProvider sets it, so
+        # its backup still has time to answer (found by the PR 28 review).
+        self.keep_for_backup_seconds = 0.0
 
     # Without the key, so printing the provider never shows it.
     def __repr__(self) -> str:
@@ -1687,7 +1690,7 @@ class GeminiProvider(Provider):
             if delay > MOST_RATE_LIMIT_WAIT:
                 break
             time_left = timeout - (now() - started)
-            if time_left < delay + RATE_LIMIT_MARGIN:
+            if time_left < delay + RATE_LIMIT_MARGIN + self.keep_for_backup_seconds:
                 break
             rate_limit_wait(delay)
             time_left = timeout - (now() - started)
@@ -1964,6 +1967,10 @@ class FailoverProvider(Provider):
         self.full_timeout_seconds = full_timeout_seconds
         self.main_label = provider_label(main)
         self.backup_label = provider_label(backup)
+        # A busy Gemini as the main model waits only while half of an attempt is left
+        # for the backup.
+        if isinstance(main, GeminiProvider):
+            main.keep_for_backup_seconds = full_timeout_seconds / 2
         self.main_breaker = breaker_for(self.main_label, cooldown_seconds)
         self.backup_breaker = breaker_for(self.backup_label, cooldown_seconds)
 
