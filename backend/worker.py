@@ -9,13 +9,13 @@
 # the multi-agent review (jobs/review.py, spec 08a).
 # Once a minute it re-queues documents whose job was lost, ends lost single agent runs,
 # and resumes reviews whose worker died (the review sweep, spec 08b).
+# When Redis goes away, it waits and carries on when Redis is back (jobs/redis_retry.py).
 
 import asyncio
 import logging
 from concurrent.futures import ProcessPoolExecutor
 
 from arq import cron, func
-from arq.connections import RedisSettings
 
 import ai.settings
 import jobs.settings
@@ -23,6 +23,7 @@ from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.indexing import INDEX_ARQ_MOST_TRIES, IndexingTurn, index_document, sweep_search_index
 from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT, RUN_AGENT, RUN_REVIEW
+from jobs.redis_retry import WaitForRedis, worker_redis_settings
 from jobs.review import run_review_job, sweep_review_runs
 from jobs.settings import JobSettings, read_job_settings
 from jobs.time_limits import (
@@ -54,6 +55,10 @@ except jobs.settings.SettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None
 except ai.settings.SettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None
+
+
+# One object for the whole worker: all its Redis connections wait together.
+WAIT_FOR_REDIS = WaitForRedis()
 
 
 # Show the "jobs" log lines (one per job) in the worker's output.
@@ -100,6 +105,8 @@ async def startup(ctx: dict) -> None:
     set_up_ai_logging()
     # One WARNING when LLM_PROMPTS_FOLDER points at another prompts folder (spec 09a, R12).
     ai.settings.warn_if_prompts_folder_changed(logging.getLogger("ai.settings"))
+    # arq runs this function in its main task, which ends when the worker must stop.
+    WAIT_FOR_REDIS.stop_waiting_after(asyncio.current_task())
     ctx["settings"] = SETTINGS
     if SETTINGS.processing_delay_seconds > 0:
         logger.warning(
@@ -189,7 +196,8 @@ class WorkerSettings:
     ]
     on_startup = startup
     on_shutdown = shutdown
-    redis_settings = RedisSettings.from_dsn(SETTINGS.redis_url)
+    # When Redis goes away, the worker waits for it instead of stopping (jobs/redis_retry.py).
+    redis_settings = worker_redis_settings(SETTINGS.redis_url, WAIT_FOR_REDIS)
     # Four files at a time, the same as the number of reading processes.
     # They take turns to read in the pool (jobs/documents.py, SharedPool).
     max_jobs = JOBS_AT_ONCE
