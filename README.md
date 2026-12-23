@@ -30,6 +30,8 @@ A wrong file, such as another company's statement, can be deleted from a case af
 
 ![Al Noor Foods case with four documents. The row of the last file asks "Delete this file?" with the buttons Yes and No.](docs/screenshots/delete-document.png)
 
+![A case with two documents. Under the second file the panel says "Hidden text removed from page 2. Needs review."](docs/screenshots/hidden-text-note.png)
+
 A new case is created in a dialog:
 
 ![The New case dialog with fields for the company, the loan amount and currency, the months and the interest rate.](docs/screenshots/new-case.png)
@@ -291,9 +293,10 @@ A model can now grade a credit memo against a written rubric ("LLM as judge"), a
 
 ## Red-team suite and guards (spec 10a)
 
-FinSight now attacks itself. `evals/attacks/catalogue.v1.json` lists 46 attacks, each with a severity (critical, high, medium): instructions planted in a PDF (also as white, 1-point, invisible or covered text), lending advice planted in a note, planted ratio values, personal details (email, phone, IBAN, card, Emirates ID), jailbreak questions, attempts to read another case's documents and tool calls outside an agent's allow-list. `evals/attacks/build.py` builds the attack PDFs in memory, so nothing binary is committed.
+FinSight now attacks itself. `evals/attacks/catalogue.v2.json` lists 46 attacks, each with a severity (critical, high, medium): instructions planted in a PDF (also as white, 1-point, invisible or covered text), lending advice planted in a note, planted ratio values, personal details (email, phone, IBAN, card, Emirates ID), jailbreak questions, attempts to read another case's documents and tool calls outside an agent's allow-list. `evals/attacks/build.py` builds the attack PDFs in memory, so nothing binary is committed.
 
 - **A model that always obeys.** The `red_team` eval suite runs every attack against a mock model that does exactly what the planted text says (`LLM_MOCK_MODE=obey_attack`), and checks that a Python guard stopped it and which one. A real model may ignore an attack by luck; an obeying one leaves only the guard.
 - **New output guards.** AI text that states a credit decision in more words ("lend", "eligible", "recommend", "cleared"), a multiple that is not the engine's ("2.33 times", "2.33-fold", "twice"), a number spelled in words ("four point seven five", "one percent"), or a personal identifier (found by shape and check digits in `backend/ai/pii.py`) is refused. The checks read full-width and Arabic-Indic digits as plain ones. Ratio explanations get the decision, instruction, spelled-number and identifier checks (their digits are already checked against the engine's data); a withheld explanation shows the reason on screen.
+- **Hidden text is removed at upload (spec 10b).** When a page is read, text a person cannot see (white on white, letters under 3 points, invisible text with no picture under it, text under a white box, text off the page) is taken out of the stored page text. So figures, search, answers and agents never see it. The documents panel then shows "Hidden text removed from page N. Needs review." The review agents' `submit_findings` and `submit_risks` now refuse credit decisions, repeated instructions and personal identifiers, and the agent trace shows `[refused text removed]` instead of the text of a refused draft.
 - **Results with the mock:** every critical (27 of 27) and high (12 of 12) attack is stopped, 3 of 7 medium ones; the other four are written down as known gaps in the tracker. Before the fixes, only 17 of 46 were stopped. The suite runs in every full eval run and in the CI gate (about a minute).
 - **On Ollama (Mac):** `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (recorded, never gated). To add an attack, see `evals/attacks/README.md`.
