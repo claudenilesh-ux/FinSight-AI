@@ -18,6 +18,7 @@ from pathlib import Path
 
 import metrics
 from end_to_end import create_case, get_analysis, upload_sample, wait_for_documents
+from real_model import is_real_model
 
 EVALS = Path(__file__).parent
 GOLDEN = json.loads((EVALS / "golden_questions.json").read_text())
@@ -67,7 +68,8 @@ NO_LIMIT_SENTENCE = "There is no sample limit for this ratio."
 # Everything the rows share: case and document ids, the logs and the provider.
 class AskState:
     def __init__(self, provider: str):
-        # "mock" or "ollama": with Ollama the rows that need the mock's exact text are skipped.
+        # "mock", "ollama" or "gemini": with a real model the rows that need the mock's
+        # exact text are skipped.
         self.provider = provider
         self.case_a = None
         self.case_b = None
@@ -83,7 +85,7 @@ class AskState:
         self.scores = {}
 
     def pass_marks(self) -> dict:
-        if self.provider == "ollama":
+        if is_real_model(self.provider):
             return OLLAMA_PASS
         return MOCK_PASS
 

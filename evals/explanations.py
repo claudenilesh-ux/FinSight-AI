@@ -5,7 +5,7 @@
 #   normal_...   the mock writes a sentence from the numbers it was given
 #   invent_...   the mock always adds a number it was not given
 #   broken_...   the mock never answers valid JSON
-# ollama_score() runs against a real local model (only with --provider ollama).
+# real_model_score() runs against a real model (only with --provider ollama or gemini).
 
 import metrics
 from end_to_end import create_case, upload_sample, wait_for_documents
@@ -127,7 +127,7 @@ def broken_json_is_unavailable(api):
 # ---- Real local model (Nilesh's Mac) ----
 
 
-def ollama_score(api) -> dict:
+def real_model_score(api) -> dict:
     """Explain every ratio with a value for both companies and count the results."""
     counts = {"ok": 0, "withheld": 0, "unavailable": 0}
     for case_id in (dubai_star_case(api), al_noor_case(api)):

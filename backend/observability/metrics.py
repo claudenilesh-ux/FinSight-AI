@@ -20,6 +20,8 @@ from prometheus_client import (
 )
 from prometheus_client.core import GaugeMetricFamily
 
+from ai.pricing import cost_of
+
 logger = logging.getLogger("observability.metrics")
 
 # How long things take, in seconds. The library's default buckets stop at 10 s, and an
@@ -180,12 +182,13 @@ def count_model_call(
     MODEL_COST.labels(model_word).inc(cost_in_dollars(provider, tokens_in, tokens_out))
 
 
+# The cost as a float, because Prometheus counters are floats. The amount itself is a
+# Decimal from ai/pricing.py (spec 11e): Gemini uses its price settings, every other
+# provider (mock, Ollama, a test's fake model) costs 0.
 def cost_in_dollars(provider: str, tokens_in: int, tokens_out: int) -> float:
     if provider in FREE_PROVIDERS:
         return 0.0
-    # No paid provider exists (hard rule 1), so every other name (such as a test's
-    # fake model) costs 0 too. A paid provider adds its prices here when approved.
-    return 0.0
+    return float(cost_of(provider, tokens_in, tokens_out))
 
 
 def count_failover(reason: str) -> None:

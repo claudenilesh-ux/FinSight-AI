@@ -46,8 +46,8 @@ import judge_runner  # noqa: E402
 import metrics  # noqa: E402
 from ai.judge import CRITERIA, criterion_passes  # noqa: E402
 from ai.prompts import load_prompt  # noqa: E402
-from ai.providers import MockProvider, OllamaProvider  # noqa: E402
-from ai.settings import read_settings  # noqa: E402
+from ai.providers import MockProvider  # noqa: E402
+from real_model import is_real_model, real_model_provider  # noqa: E402
 
 SUITE = "judge"
 GOLD_FILE = Path(__file__).resolve().parent / "gold" / "memo_judgements.json"
@@ -153,10 +153,9 @@ class JudgeState:
 def make_provider(provider_name: str):
     if provider_name == "mock":
         return MockProvider("normal")
-    if provider_name == "ollama":
-        settings = read_settings()
-        return OllamaProvider(settings.ollama_url, settings.ollama_model)
-    raise ValueError(f"The judge suite runs with mock or ollama, not {provider_name!r}.")
+    if is_real_model(provider_name):
+        return real_model_provider(provider_name)
+    raise ValueError(f"The judge suite runs with mock, ollama or gemini, not {provider_name!r}.")
 
 
 # ---------- Small helpers ----------
@@ -788,6 +787,10 @@ def print_self_preference_table(result) -> None:
 def print_self_preference(state: JudgeState) -> None:
     if state.is_mock():
         print("self-preference: not measured (mock run)")
+        return
+    # The study compares two Ollama models (out of scope for Gemini, spec 11e).
+    if state.provider_name == "gemini":
+        print("self-preference: not measured (Gemini run)")
         return
     value = os.environ.get("JUDGE_SELF_PREFERENCE_MODELS", "").strip()
     if value == "":

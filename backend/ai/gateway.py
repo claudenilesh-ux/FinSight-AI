@@ -35,6 +35,7 @@ from pydantic import BaseModel, ValidationError
 
 from ai import cache as answer_cache
 from ai.mock_embedding import DIMENSIONS
+from ai.pricing import cost_of, cost_words
 from ai.prompts import build_prompt, load_prompt
 from ai.providers import (
     Embedder,
@@ -350,13 +351,14 @@ def log_attempt(
         provider_name = provider.name
     logger.info(
         "model call: prompt=%s provider=%s model=%s tokens_in=%d tokens_out=%d "
-        "latency_ms=%d cost=0 case_id=%s trace_id=%s attempt=%d result=%s detail=%s",
+        "latency_ms=%d cost=%s case_id=%s trace_id=%s attempt=%d result=%s detail=%s",
         prompt_label,
         provider_name,
         attempt.model,
         attempt.tokens_in,
         attempt.tokens_out,
         latency_ms,
+        cost_words(cost_of(provider_name, attempt.tokens_in, attempt.tokens_out)),
         case_id,
         trace_id,
         number,

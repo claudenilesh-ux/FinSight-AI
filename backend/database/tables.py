@@ -604,7 +604,9 @@ class EvalRunRow(Base):
             "git_commit IS NULL OR git_commit ~ '^[0-9a-f]{40}$'",
             name="ck_eval_runs_git_commit",
         ),
-        CheckConstraint("provider IN ('mock', 'ollama')", name="ck_eval_runs_provider"),
+        CheckConstraint(
+            "provider IN ('mock', 'ollama', 'gemini')", name="ck_eval_runs_provider"
+        ),
         CheckConstraint("cardinality(suites) > 0", name="ck_eval_runs_suites"),
         CheckConstraint(
             "rows_passed >= 0 AND rows_passed <= rows_total", name="ck_eval_runs_rows"

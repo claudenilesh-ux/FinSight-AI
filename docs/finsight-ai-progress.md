@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** model failover with a circuit breaker (spec 11a, **Implemented, not Verified** until its pull request merges; roadmap Phase 11, first part; see "Model failover and circuit breaker"). Before it: hidden text at upload, guarded submit tools and a redacted trace (spec 10b, merged as PR 21) and the red-team suite (spec 10a, merged as PR 17), which finished Phase 10 apart from its recorded known gaps. Specs 03, 05, 06, 07, 08a, 08b, 09b and 10a become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** finish spec 11b (answer cache and daily budget per case, see "Answer cache and daily budget per case"), then 11c (OpenTelemetry, Prometheus, Grafana board). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
+- **Position:** Gemini as a language model provider (spec 11e, **Implemented, not Verified** until its real-model evals run on Nilesh's Mac; see "Gemini as a language model provider"). Before it: metrics and a Grafana board (spec 11c, PR 25), the answer cache and daily budget (spec 11b, PRs 23 and 24) and model failover (spec 11a, PR 22). Before it: hidden text at upload, guarded submit tools and a redacted trace (spec 10b, merged as PR 21) and the red-team suite (spec 10a, merged as PR 17), which finished Phase 10 apart from its recorded known gaps. Specs 03, 05, 06, 07, 08a, 08b, 09b and 10a become Verified after their Ollama runs on Nilesh's Mac
+- **Next step:** spec 11d (tracing with OpenTelemetry and Jaeger), then the MCP server and Phase 12. On the Mac: put `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env`, then run the Gemini evals one suite at a time (see "Gemini as a language model provider"). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -757,6 +757,32 @@ Verifier (one round): FAIL on 2 missing deliverables (this screenshot, the eval 
 
 **Mac-only step** (does not block the merge): set `GRAFANA_ADMIN_PASSWORD` in `.env`, `docker compose --profile observability up -d --wait`, run the API and the worker, use the app, open http://localhost:3000.
 
+## Gemini as a language model provider
+
+Spec `specs/11e-gemini-provider.md` (roadmap Phase 11; Nilesh asked for Gemini on 2026-12-23, which approves it under hard rule 1). Faster process (two spec checks: 7 serious findings fixed in the spec). **Implemented, not Verified** until the real-model evals run on the Mac; the cloud build has no key and never calls Gemini.
+
+What it does, in plain words:
+- **A third provider.** `GeminiProvider` in `backend/ai/providers.py` calls Google's `generateContent` API, as the main or the backup model, behind the same gateway, checks, retries, failover, cache and budget. Off unless `LLM_PROVIDER` or `LLM_FALLBACK_PROVIDER` is `gemini`.
+- **The key stays secret.** Sent only in the `x-goog-api-key` header, never in the URL; `Settings` and the provider print without it; errors name only the kind of error, the status code and Google's status word, never the body's message (it can repeat the prompt).
+- **Sending JSON schemas Gemini understands.** `inline_schema` replaces Pydantic's `$defs` and `$ref` with copies, turns `const` into a one-value `enum` and leaves out formats Gemini does not know; every output model of the app is checked against Google's keyword list.
+- **Rate limits.** A 429 that says how long to wait (at most 30 s) is waited out once when the attempt has the time; otherwise the gateway retries and the failover takes over.
+- **Cost.** `ai/pricing.py` works out a `Decimal` cost from `GEMINI_PRICE_IN/OUT_PER_MILLION` (0 on the free tier) for the `model call:` line and the cost metric.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Settings: key rules (missing, short, long, space, non-ASCII, tab), model names, URL (https, loopback http, no query, fragment, user or bad port), prices (`nan`, `inf`, `1e3`, signs, Unicode digits refused), Gemini main and backup must differ; the key in no message or repr | Implemented | `test_gemini_settings.py` (47 tests) |
+| Request shape (path, header, seed, `maxOutputTokens`, `MINIMAL` thinking, no temperature), answers, refusals, errors, 429 waits, schema inlining for all seven output models, providers from the settings | Implemented | `test_gemini_provider.py`, with `httpx2.MockTransport` |
+| Through the gateway: `model call:` line with `provider=gemini`, tokens and cost; the cost metric grows by the same amount; the key in no log record (every logger at DEBUG), exception or metric label | Implemented | `test_gemini_provider.py` |
+| Migration: `ck_eval_runs_provider` allows `gemini`; downgrade renames such runs to `ollama` | Implemented | `test_migration_gemini.py`; `alembic check` clean on `finsight_test` |
+| Evals: `--provider gemini` in every form of `--provider ollama`, the word passed to every suite, red team attacks and workers; gate refused; self-preference skipped; mock suites stay mock with `LLM_PROVIDER=gemini` in the environment, with or without a key | Implemented | `evals/tests/test_gemini_evals.py` (24 tests) |
+| Real-model evals with Gemini | Planned (Mac) | see below |
+
+Verifier (one round): **PASS**. It ran a fake Gemini server on this computer and called it through the real transport with every logger at DEBUG: the key appeared nowhere; the request, the thought-part skipping, the cost (`cost=0.000200`) and a 429 waited out once were as specified. Its four small findings are fixed: an empty `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` or `GEMINI_URL` now means the default; keys next to a `$ref` are changed like any other (a `format` or `const` there crashed); `default` and `examples` are left out of the schema; eval workers start with the mock unless a suite names a model.
+
+**Results** (2026-12-23, mock): full backend suite passed (4,492, plus the 775 tests that failed only because `finsight_test` hit PostgreSQL's 1,600-column limit, re-run after rebuilding it); `evals/tests` 376, `.claude/loop` 63; eval gate **PASS**, 95 metrics unchanged.
+
+**Mac-only steps** (Nilesh, one at a time, the key's quota is shared): in `.env` set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=<key>`; then `.venv/bin/python evals/run.py --provider gemini` (at least 10 of 12 explanations `ok`), then `ask`, `agent`, `multi_agent`, `red_team` and `judge` with `--provider gemini` (each suite's real-model marks). Whether Google accepts every FinSight schema is first known from these runs.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -775,7 +801,7 @@ Verifier (one round): FAIL on 2 missing deliverables (this screenshot, the eval 
 - `backend/agents/` (spec 07): `loop.py` (the agent loop and its stop reasons), `safeguards.py` (budgets, progress, repeated calls), `tools.py` (the tools and their argument models), `prompt_data.py` (what the model gets, and its size), `claims.py` (the claim check and rendering), `store.py` (runs, steps, memos); `backend/jobs/agent.py` runs it in the worker; `backend/routes/agent_runs.py` and `routes/memos.py` the endpoints; `backend/validations/agent.py` and `validations/memos.py` their models; `backend/ai/prompts/agent_step.v1.md` the prompt
 - `backend/agents/` (spec 08a): `review_agents.py` (agent names, labels, tools and limits), `review_graph.py` (the LangGraph graph and `invoke_graph`), `review_loop.py` (one bounded tool agent, the writer and the critic node), `review_prompts.py` (each agent's prompt data), `critic.py` (the critic's checks), `review_store.py` (`agent_tasks`, steps and totals); `backend/jobs/review.py` runs it in the worker; `backend/routes/review_runs.py` starts it; `backend/ai/prompts/` holds the five review prompts
 - `backend/agents/review_checkpoints.py` (spec 08b): the guarded LangGraph checkpointer and its connection; `agents/review_store.py` gains the lease; `jobs/review.py` gains the resume job and the review sweep
-- `backend/ai/`: `gateway.py` (every model call, also embeddings), `providers.py` (mock and Ollama), `mock_embedding.py` (the test embedding), `words.py` (content words, decision words, planted instructions), `settings.py`, `prompts/` (`explain_ratio.v1.md`, `answer_question.v1.md`)
+- `backend/ai/`: `gateway.py` (every model call, also embeddings), `providers.py` (mock, Ollama and Gemini), `pricing.py` (the cost of a call), `mock_embedding.py` (the test embedding), `words.py` (content words, decision words, planted instructions), `settings.py`, `prompts/` (`explain_ratio.v1.md`, `answer_question.v1.md`)
 - `.claude/`: the agents, the `/feature` command, the mistakes log, and in `loop/` the round log and the guard against repeated actions
 - Spec 09b: `backend/ai/judge.py` (judge data, output models, checks, pass rule, the calls), `backend/ai/mock_judge.py` (the mock's fixed rules), `backend/ai/prompts/judge_memo.v1.md`, `judge_pair.v1.md`, `rewrite_memo.v1.md`; `evals/judge.py` (the suite's rows), `evals/judge_runner.py`, `evals/judge_metrics.py`, `evals/build_gold.py`, `evals/label_gold.py`, `evals/gold/memo_judgements.json`; `docs/memo-rubric.md`
 - Spec 10a: `evals/attacks/catalogue.v2.json` (version 1 in spec 10a, renamed in spec 10b; 46 attacks with severity, delivery, payload and expected guard), `evals/attacks/build.py` (attack PDFs built in memory, with a self-check that every directive is read back whole and inside the prompt cuts), `evals/attacks/README.md` (severity rubric, how to add an attack), `evals/red_team.py` (rows RT0 to RT10, outcomes, metrics); `backend/ai/pii.py` (personal identifiers by shape and check digits); `backend/ai/words.py` gains the answer-only decision words and the number words; the mock mode `obey_attack` is in `backend/ai/providers.py`
@@ -833,6 +859,11 @@ Verifier (one round): FAIL on 2 missing deliverables (this screenshot, the eval 
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
+- Gemini (spec 11e, review of PR 27): a content refusal (`SAFETY` and similar) never counts against Gemini's circuit breaker, so one case's document cannot switch Gemini off for other cases; with a backup set, that call still goes to the backup.
+- Gemini (spec 11e): a `SAFETY` or `RECITATION` refusal reports tokens, but the refusal drops them, so cost and budget under-count such calls.
+- Gemini (spec 11e): a `GEMINI_MODEL` that does not support `thinkingLevel` `MINIMAL` (some Pro models) is refused with 400 on every call, not retried.
+- Gemini (spec 11e): one price pair is shared by a Gemini main and a Gemini backup; embeddings stay mock or Ollama; the judge's self-preference study stays Ollama only.
 - Metrics (spec 11c): a streamed answer (`/ask`) is timed until its first byte, not until the stream ends.
 - Metrics (spec 11c): a job stopped by a worker shutdown is counted as `timeout` (both raise `CancelledError`).
 - Metrics (spec 11c): embedding calls have no metrics yet (only their log lines).
