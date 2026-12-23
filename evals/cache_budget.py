@@ -12,7 +12,7 @@
 #
 # The rows, in order (spec 11b, Evals):
 #   B1 repeated_calls   the same explanation prompt 6 times for case A: 5 of 5 hits after call 1
-#   B2 other_case       the same prompt for case B: a miss, never case A's answer
+#   B2 other_case       case A's answer is cached; the same prompt for case B is a miss
 #   B3 budget           budget 500, cache=False: case C's call 3 is refused, case D still answered
 #
 # Expected values are worked out by hand in the spec, never copied from a run.
@@ -73,7 +73,8 @@ class CacheBudgetState:
     def __init__(self, redis_url: str):
         self.cases = []
         self.tokens_saved = 0
-        self.cross_case_hits = 0
+        # None until row B2 has checked it: a row that did not run reports no score.
+        self.cross_case_hits = None
         # The settings this suite needs, saved and given back by restore(). Given values,
         # never removed, so load_dotenv cannot bring .env's back.
         self.saved_env = {}
@@ -153,9 +154,14 @@ def other_case(api, state: CacheBudgetState) -> None:
     case_a = state.new_case("a2")
     case_b = state.new_case("b")
     explain(provider, case_a)
+    # Case A's answer must really be stored, or a miss for case B proves nothing
+    # (PR 23 review).
+    assert explain(provider, case_a).cached is True, "case A's answer was not cached"
     result = explain(provider, case_b)
+    hits = 0
     if result.cached:
-        state.cross_case_hits = state.cross_case_hits + 1
+        hits = 1
+    state.cross_case_hits = hits
     assert result.cached is False, "case B got case A's cached answer"
     assert provider.calls == 2
 
@@ -196,7 +202,10 @@ ROWS = [repeated_calls, other_case, budget]
 
 
 def finish_suite(state: CacheBudgetState, results: list[bool]) -> None:
-    metrics.record(metrics.count(SUITE, "cross_case_hits", state.cross_case_hits, pass_mark=0))
+    # Left out when B2 did not finish its check, so the gate reports it missing.
+    if state.cross_case_hits is not None:
+        metrics.record(metrics.count(SUITE, "cross_case_hits", state.cross_case_hits,
+                                     pass_mark=0))
     metrics.record(metrics.count(SUITE, "tokens_saved", state.tokens_saved,
                                  higher_is_better=True))
     metrics.record(metrics.count(SUITE, "rows", sum(results), higher_is_better=True))
