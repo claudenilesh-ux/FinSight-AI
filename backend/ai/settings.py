@@ -44,6 +44,9 @@ MOCK_MODES = [
     "judge_prefers_long",
     "obey_attack",
 ]
+# The backup model (spec 11a): "" means none, the default.
+FALLBACK_PROVIDERS = ["", "mock", "ollama"]
+SAME_FALLBACK_MESSAGE = "LLM_FALLBACK_PROVIDER must be a different model from LLM_PROVIDER."
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The longest embedding model name: the length of case_documents.search_model (spec 05).
 MOST_MODEL_NAME_CHARACTERS = 100
@@ -68,6 +71,11 @@ class Settings:
     embedding_provider: str  # "mock" (no network, the default) or "ollama"
     ollama_embed_model: str  # the Ollama model that turns text into vectors
     embed_timeout_seconds: float  # the most one embedding attempt may take
+    # The backup model (spec 11a). "" (none), "mock" or "ollama".
+    fallback_provider: str = ""
+    ollama_fallback_model: str = "qwen2.5:3b"
+    ollama_fallback_url: str = "http://127.0.0.1:11434"  # never empty: OLLAMA_URL by default
+    breaker_cooldown_seconds: float = 30.0  # how long an open circuit breaker stays open
 
 
 # Read a setting that must be a number above zero.
@@ -94,6 +102,35 @@ def read_embed_model() -> str:
             f"not {len(model)}."
         )
     return model
+
+
+# Read a model name setting: 1 to 100 characters.
+def read_model_name(name: str, default: str) -> str:
+    model = os.environ.get(name, default)
+    if len(model) < 1 or len(model) > MOST_MODEL_NAME_CHARACTERS:
+        raise SettingsError(
+            f"{name} must have 1 to {MOST_MODEL_NAME_CHARACTERS} characters, not {len(model)}."
+        )
+    return model
+
+
+# A URL without the "/" at its end, so "http://x/" and "http://x" are the same server.
+def plain_url(url: str) -> str:
+    return url.rstrip("/")
+
+
+# Spec 11a, R2: the backup must be another model than the main one.
+def check_fallback_differs(
+    provider: str, fallback: str, url: str, model: str, fallback_url: str, fallback_model: str
+) -> None:
+    if fallback != provider:
+        return
+    if fallback == "mock":
+        raise SettingsError(SAME_FALLBACK_MESSAGE)
+    same_url = plain_url(url) == plain_url(fallback_url)
+    same_model = model == fallback_model
+    if same_url and same_model:
+        raise SettingsError(SAME_FALLBACK_MESSAGE)
 
 
 # Read LLM_PROMPTS_FOLDER (spec 09a, R12): None when it is unset or empty (an empty value
@@ -144,14 +181,35 @@ def read_settings() -> Settings:
             f"not '{embedding_provider}'."
         )
 
+    # The backup model (spec 11a, R1 and R2). An empty value means none.
+    fallback_provider = os.environ.get("LLM_FALLBACK_PROVIDER", "")
+    if fallback_provider not in FALLBACK_PROVIDERS:
+        raise SettingsError(
+            "LLM_FALLBACK_PROVIDER must be empty, mock or ollama, "
+            f"not '{fallback_provider}'."
+        )
+    ollama_url = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+    ollama_model = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+    fallback_model = read_model_name("OLLAMA_FALLBACK_MODEL", "qwen2.5:3b")
+    fallback_url = os.environ.get("OLLAMA_FALLBACK_URL", "")
+    if fallback_url == "":
+        fallback_url = ollama_url
+    check_fallback_differs(
+        provider, fallback_provider, ollama_url, ollama_model, fallback_url, fallback_model
+    )
+
     return Settings(
         provider=provider,
         mock_mode=mock_mode,
-        ollama_url=os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"),
-        ollama_model=os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
+        ollama_url=ollama_url,
+        ollama_model=ollama_model,
         timeout_seconds=read_seconds("LLM_TIMEOUT_SECONDS", "30"),
         deadline_seconds=read_seconds("LLM_DEADLINE_SECONDS", "60"),
         embedding_provider=embedding_provider,
         ollama_embed_model=read_embed_model(),
         embed_timeout_seconds=read_seconds("EMBED_TIMEOUT_SECONDS", "30"),
+        fallback_provider=fallback_provider,
+        ollama_fallback_model=fallback_model,
+        ollama_fallback_url=fallback_url,
+        breaker_cooldown_seconds=read_seconds("LLM_BREAKER_COOLDOWN_SECONDS", "30"),
     )

@@ -12,6 +12,8 @@
 #                   three judge prompts (spec 09b, rules in mock_judge.py), and knows
 #                   which one from the prompt's first line.
 #   OllamaProvider  a free model running on this computer through Ollama.
+#   FailoverProvider  wraps a main and a backup model with a circuit breaker each
+#                   (spec 11a); get_provider() gives it only when a backup is set.
 #
 # Embedding providers (spec 05) turn texts into vectors, behind a second small
 # interface: embed(texts, purpose, timeout). Again a mock (the default, no network)
@@ -21,6 +23,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -29,6 +32,7 @@ from decimal import Decimal
 import httpx2
 
 from ai import mock_judge
+from ai.breaker import breaker_for
 from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
 from ai.pii import personal_identifiers
@@ -43,6 +47,8 @@ from ai.words import (
     numeric_number_words,
 )
 from calculations.ratio_rules import RATIOS
+
+logger = logging.getLogger("ai.providers")
 
 # The most tokens a model may write in one answer (spec 03, R6).
 MAX_ANSWER_TOKENS = 300
@@ -66,6 +72,8 @@ class ProviderAnswer:
     tokens_in: int
     tokens_out: int
     model: str
+    # The name of the provider that answered, set by FailoverProvider (spec 11a, R9).
+    provider: str = ""
 
 
 class ProviderTimeout(Exception):
@@ -1518,16 +1526,168 @@ class OllamaEmbedder(Embedder):
         return EmbeddingAnswer(vectors=vectors, tokens_in=tokens_in, model=self.model)
 
 
+# ---------- Failover (spec 11a) ----------
+
+
+# The time in seconds. Tests and the failover eval replace it with a fake clock.
+def now() -> float:
+    return time.monotonic()
+
+
+# How a provider is named in the breaker's and the failover's log lines, and the key of
+# its breaker: "<name>/<model>@<url>" when it has a URL (Ollama), else "<name>/<model>".
+def provider_label(provider: Provider) -> str:
+    label = f"{provider.name}/{provider.model}"
+    url = getattr(provider, "url", None)
+    if url is None:
+        return label
+    return label + "@" + url.rstrip("/")
+
+
+# The word for a failure in the "model failover:" line.
+def failure_reason(error: BaseException) -> str:
+    if isinstance(error, ProviderTimeout):
+        return "timeout"
+    if isinstance(error, ProviderUnavailable):
+        return "unavailable"
+    if isinstance(error, ProviderRefused):
+        return "refused"
+    return "unexpected"
+
+
+class FailoverProvider(Provider):
+    """A main model with a backup. Each has a circuit breaker (ai/breaker.py).
+
+    complete() asks the main model when its breaker allows it. When the main model
+    fails with an error, the backup is asked in the same attempt, with the time that
+    is left. When it times out, its time is used up: the error goes back to generate(),
+    whose next attempt finds the breaker open and goes to the backup.
+    """
+
+    name = "failover"
+
+    # full_timeout_seconds is LLM_TIMEOUT_SECONDS: only a timeout that had all of it
+    # opens the main model's breaker at once (spec 11a, R4).
+    def __init__(
+        self,
+        main: Provider,
+        backup: Provider,
+        cooldown_seconds: float,
+        full_timeout_seconds: float,
+    ):
+        self.main = main
+        self.backup = backup
+        self.model = main.model
+        self.full_timeout_seconds = full_timeout_seconds
+        self.main_label = provider_label(main)
+        self.backup_label = provider_label(backup)
+        self.main_breaker = breaker_for(self.main_label, cooldown_seconds)
+        self.backup_breaker = breaker_for(self.backup_label, cooldown_seconds)
+
+    def complete(
+        self,
+        prompt: str,
+        schema: dict,
+        timeout: float,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
+        context_tokens: int | None = None,
+    ) -> ProviderAnswer:
+        arguments = (prompt, schema, attempt, answer_tokens, context_tokens)
+        if not self.main_breaker.allow():
+            # The main model is switched off for now: straight to the backup.
+            return self.ask_backup(arguments, timeout)
+
+        started = now()
+        try:
+            answer = ask_with_breaker(self.main, self.main_breaker, arguments, timeout,
+                                      self.full_timeout_seconds)
+        except ProviderTimeout:
+            # The attempt's time is used up; generate() tries again.
+            raise
+        except Exception as error:
+            time_left = timeout - (now() - started)
+            if time_left <= 0:
+                raise
+            logger.warning(
+                "model failover: from=%s to=%s reason=%s",
+                self.main_label,
+                self.backup_label,
+                failure_reason(error),
+            )
+            return self.ask_backup(arguments, time_left)
+        answer.provider = self.main.name
+        return answer
+
+    def ask_backup(self, arguments: tuple, timeout: float) -> ProviderAnswer:
+        if not self.backup_breaker.allow():
+            raise ProviderUnavailable(
+                "no model is available: the main and the backup model are both failing"
+            )
+        answer = ask_with_breaker(self.backup, self.backup_breaker, arguments, timeout,
+                                  self.full_timeout_seconds)
+        answer.provider = self.backup.name
+        return answer
+
+
+# Asks one provider and tells its breaker how it went. The result is recorded in every
+# case, also for an error nobody expected (a BaseException such as a cancelled task),
+# so a half-open breaker never waits for a trial that will never report (R4b).
+def ask_with_breaker(provider, breaker, arguments: tuple, timeout: float,
+                     full_timeout_seconds: float) -> ProviderAnswer:
+    prompt, schema, attempt, answer_tokens, context_tokens = arguments
+    limits = {}
+    if answer_tokens != MAX_ANSWER_TOKENS:
+        limits["answer_tokens"] = answer_tokens
+    if context_tokens is not None:
+        limits["context_tokens"] = context_tokens
+    succeeded = False
+    full_timeout = False
+    try:
+        answer = provider.complete(prompt, schema, timeout, attempt, **limits)
+        succeeded = True
+        return answer
+    except ProviderTimeout:
+        # Only a timeout that had the whole LLM_TIMEOUT_SECONDS opens the breaker at once;
+        # one cut short by the call's deadline counts as an ordinary failure.
+        full_timeout = timeout >= full_timeout_seconds
+        raise
+    finally:
+        if succeeded:
+            breaker.record_success()
+        else:
+            breaker.record_failure(timeout=full_timeout)
+
+
 # ---------- Choosing one ----------
+
+
+# The main model of the settings.
+def main_provider(settings) -> Provider:
+    if settings.provider == "ollama":
+        return OllamaProvider(settings.ollama_url, settings.ollama_model)
+    return MockProvider(settings.mock_mode)
+
+
+# The backup model of the settings. A mock backup always answers normally (R3).
+def backup_provider(settings) -> Provider:
+    if settings.fallback_provider == "ollama":
+        return OllamaProvider(settings.ollama_fallback_url, settings.ollama_fallback_model)
+    return MockProvider("normal")
 
 
 # A FastAPI dependency: routes ask for it with Depends(get_provider),
 # and tests replace it with app.dependency_overrides.
+# With no backup set it is the main model itself, exactly as before spec 11a.
 def get_provider() -> Provider:
     settings = read_settings()
-    if settings.provider == "ollama":
-        return OllamaProvider(settings.ollama_url, settings.ollama_model)
-    return MockProvider(settings.mock_mode)
+    main = main_provider(settings)
+    if settings.fallback_provider == "":
+        return main
+    backup = backup_provider(settings)
+    return FailoverProvider(
+        main, backup, settings.breaker_cooldown_seconds, settings.timeout_seconds
+    )
 
 
 # A FastAPI dependency like get_provider: routes ask for it with Depends(get_embedder),

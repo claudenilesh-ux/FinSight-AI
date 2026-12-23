@@ -1,0 +1,135 @@
+# A circuit breaker for one model (spec 11a).
+#
+# Like the fuse in a house: after a few failures in a row it "opens" and stops sending
+# calls to a model that is down, so nobody waits 30 seconds per call for it. After a
+# cool-down it lets exactly one call through (the "trial"). If the trial works, it
+# "closes" again and every call goes to the model; if not, it opens for another cool-down.
+#
+#   closed     every call may go to the model
+#   open       no call may go to the model until the cool-down has passed
+#   half_open  exactly one call (the trial) may go; the others wait for its result
+#
+# One breaker per model, kept for the whole process in a small registry, so a new
+# FailoverProvider for each request still knows what earlier requests learned.
+# Each process (the API, each worker) has its own registry.
+
+import logging
+import threading
+import time
+
+logger = logging.getLogger("ai.providers")
+
+CLOSED = "closed"
+OPEN = "open"
+HALF_OPEN = "half_open"
+
+# Failures in a row that open the breaker. One full timeout opens it at once.
+FAILURES_TO_OPEN = 3
+
+
+class CircuitBreaker:
+    # label names the model in log lines, such as "ollama/llama3.2:3b@http://127.0.0.1:11434".
+    # clock gives the time in seconds; tests and the eval give a fake one.
+    def __init__(self, label: str, cooldown_seconds: float, clock=time.monotonic):
+        self.label = label
+        self.cooldown_seconds = cooldown_seconds
+        self.clock = clock
+        self.lock = threading.Lock()
+        self._state = CLOSED
+        self.failures = 0
+        self.opened_at = 0.0
+        # True while the one trial call of the half-open state is running.
+        self.trial_running = False
+
+    @property
+    def state(self) -> str:
+        with self.lock:
+            return self._state
+
+    # Says whether a call may go to the model now. In the half-open state, the first
+    # caller gets True and becomes the trial; every other caller gets False.
+    def allow(self) -> bool:
+        with self.lock:
+            if self._state == CLOSED:
+                return True
+            if self._state == OPEN:
+                waited = self.clock() - self.opened_at
+                if waited < self.cooldown_seconds:
+                    return False
+                self.change_state(HALF_OPEN)
+            # Half-open: only one trial at a time.
+            if self.trial_running:
+                return False
+            self.trial_running = True
+            return True
+
+    def record_success(self) -> None:
+        with self.lock:
+            self.failures = 0
+            self.trial_running = False
+            if self._state != CLOSED:
+                self.change_state(CLOSED)
+
+    # timeout is True only for a timeout that had the full LLM_TIMEOUT_SECONDS;
+    # such a timeout opens the breaker at once (spec 11a, R4).
+    def record_failure(self, timeout: bool) -> None:
+        with self.lock:
+            self.failures = self.failures + 1
+            if self._state == HALF_OPEN:
+                # The trial failed: open again for another cool-down.
+                self.trial_running = False
+                self.open_now()
+                return
+            if self._state == OPEN:
+                return
+            if timeout or self.failures >= FAILURES_TO_OPEN:
+                self.open_now()
+
+    # Only called while self.lock is held.
+    def open_now(self) -> None:
+        self.opened_at = self.clock()
+        self.change_state(OPEN)
+
+    # Only called while self.lock is held. One WARNING line per change (R10).
+    def change_state(self, new_state: str) -> None:
+        logger.warning(
+            "circuit breaker: model=%s from=%s to=%s failures=%d",
+            self.label,
+            self._state,
+            new_state,
+            self.failures,
+        )
+        self._state = new_state
+        if new_state == CLOSED:
+            self.failures = 0
+
+
+# ---------- The registry: one breaker per model, for the whole process ----------
+
+registry_lock = threading.Lock()
+breakers: dict[str, CircuitBreaker] = {}
+breaker_clock = time.monotonic
+
+
+# The breaker of this model. The cool-down is set when the breaker is first made.
+def breaker_for(label: str, cooldown_seconds: float) -> CircuitBreaker:
+    with registry_lock:
+        breaker = breakers.get(label)
+        if breaker is None:
+            breaker = CircuitBreaker(label, cooldown_seconds, breaker_clock)
+            breakers[label] = breaker
+        return breaker
+
+
+# For tests: forget every breaker.
+def reset_breakers() -> None:
+    with registry_lock:
+        breakers.clear()
+
+
+# For tests and the eval: forget every breaker, and give the new ones this clock.
+def set_breaker_clock(clock) -> None:
+    global breaker_clock
+    with registry_lock:
+        breakers.clear()
+        breaker_clock = clock
