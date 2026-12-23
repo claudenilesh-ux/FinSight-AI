@@ -369,7 +369,7 @@ it('shows the general text for a 422 whose body cannot be read', () => {
   expect(panel.querySelector('[role=alert]')!.textContent).toBe(GENERAL_ERROR);
 });
 
-it('shows the general text for a 404, a 500 and an error event', () => {
+it('shows the general text for a 404 and a 500, and the API sentence of an error event', () => {
   const { fixture, api, panel } = setUp();
   for (const status of [404, 500]) {
     askQuestion(fixture, panel, 'Which bank?');
@@ -383,7 +383,16 @@ it('shows the general text for a 404, a 500 and an error event', () => {
   // The old error is cleared when a new question starts.
   expect(panel.querySelector('[role=alert]')).toBeNull();
   push(fixture, api, { event: 'error', data: { detail: 'Something went wrong.' } });
-  expect(panel.querySelector('[role=alert]')!.textContent).toBe(GENERAL_ERROR);
+  expect(panel.querySelector('[role=alert]')!.textContent).toBe('Something went wrong.');
+});
+
+it('says to try again in a minute when the database is down', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  const detail = 'The database is not available right now. Please try again in a minute.';
+  api.streams[0].error(new HttpErrorResponse({ status: 503, error: { detail } }));
+  fixture.detectChanges();
+  expect(panel.querySelector('[role=alert]')!.textContent).toBe(detail);
 });
 
 it('clears the old answer at the start of every question', () => {

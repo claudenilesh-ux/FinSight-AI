@@ -8,7 +8,8 @@ from typing import Annotated
 from dotenv import load_dotenv
 from fastapi import Depends
 from sqlalchemy import Engine, create_engine, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -51,6 +52,17 @@ def database_is_reachable(engine_to_check: Engine = health_engine) -> bool:
         logger.warning("Database is not reachable: %s", error)
         return False
     return True
+
+
+# What a person sees when the database does not work. It does not say "nothing was saved":
+# when the connection breaks while the database confirms a save, we cannot know.
+DATABASE_DOWN = "The database is not available right now. Please try again in a minute."
+
+# The errors that mean "the database itself has a problem", so trying again can help:
+#   OperationalError   it cannot be reached, it stopped during our work, or it is overloaded
+#   PoolTimeoutError   all our connections stayed busy for 30 seconds
+# Other database errors, such as a wrong query, are bugs. They stay a general server error.
+DATABASE_DOWN_ERRORS = (OperationalError, PoolTimeoutError)
 
 
 # A session is one conversation with the database.

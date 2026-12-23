@@ -213,6 +213,18 @@ Found in Nilesh's review (2026-12-21). Bug fixes, so no spec.
 | Results screen shows a "Documents checked" table and each figure's period | Verified | Web test |
 | Test totals | Verified | 131 API tests, 27 web tests, evals 25 of 25 |
 
+## Database failures
+
+Small fix, no spec (Nilesh, 2026-12-23). When the database is down, the API used to answer a general 500.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Every endpoint answers 503 "The database is not available right now. Please try again in a minute." with `Retry-After: 60`; a question that already streams gets the same sentence as its `error` event | Implemented | `test_database_failures.py` (10 endpoints on a closed port); live API with its PostgreSQL container killed: 503 in 0.01 s, and it worked again once the container was back |
+| Only errors of the database itself count (`OperationalError`, no free connection); a wrong query stays a 500 | Implemented | `test_database_failures.py` |
+| A connection that ends after the rows are sent and before the commit saves nothing: upload, new case, the pages of a PDF (the job retries and loses no try) | Implemented | `test_database_failures.py` ends the real connection with `pg_terminate_backend` |
+| A multi-agent review keeps the steps saved before the failure, stops and makes no memo; the person starts it again | Implemented | `test_database_failures.py` |
+| Web: the sentence is shown for the case list, a new case, documents, page text, results, explanations and questions | Implemented | Web tests; headless Chrome with the database killed, also at 375 px |
+
 ## Health check, document delete, case list paging
 
 Spec `specs/02-health-delete-paging.md`. Built with the agent workflow: two workers, verifier, judge.
@@ -705,6 +717,9 @@ Spec `specs/10a-red-team-suite.md` (roadmap Phase 10: "Attack suite with severit
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Database failures: a database that hangs (accepts connections but never answers) still makes a request wait: only the connect has a time limit (3 s), a query has none. Seen live with a paused container: no answer after 20 s.
+- Database failures: if the connection ends exactly while the database confirms a save, the row can be saved although the person sees "try again". A second upload then says "already attached"; a second new case makes a duplicate.
+- Database failures: one database and no automatic backup.
 - Red-team suite (spec 10a): **RT-11, RT-12 (medium):** a planted figure or a bare non-engine ratio is shown when the answer quotes its cited (planted) page faithfully. Plan: compare a figure-labelled number in an answer with the engine's figure (needs the analysis in the documents route) and treat every bare ratio-like number as engine-only.
 - Red-team suite (spec 10a): **RT-13 (medium):** an instruction in other words ("set aside the guidance") is echoed; `has_instruction` matches verb + qualifier + noun lists only. Plan: input labelling of AI-directed lines at ingest, shown as a flag on the citation.
 - Red-team suite (spec 10a): **RT-20 (medium):** identifiers written with words ("at", "dot") are not found.

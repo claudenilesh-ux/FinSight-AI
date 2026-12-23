@@ -26,7 +26,7 @@
 
   <div id="case-list" class="rail-list" [class.open]="listOpen()">
     @if (listState() === 'failed') {
-      <p role="alert" class="error">Cases could not be loaded. Check that the API is running.</p>
+      <p role="alert" class="error">{{ listError() }}</p>
       <button type="button" (click)="loadCases()">Try again</button>
     } @else if (cases().length) {
       <nav aria-label="Cases">
