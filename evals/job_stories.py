@@ -14,6 +14,7 @@ import pymupdf
 from sqlalchemy import create_engine, text
 
 from end_to_end import create_case, find_by_name, get_analysis, upload_sample
+from redis_gate import RedisGate
 
 FIXED_ERROR = "Processing failed. Delete the file and upload it again."
 
@@ -76,6 +77,27 @@ def run_sql(lab, statement: str, values: dict) -> None:
             connection.execute(text(statement), values)
     finally:
         engine.dispose()
+
+
+# Wait until the document's search index has the wanted status.
+def wait_for_search_status(api, case_id: str, document_id: str, wanted: str, seconds: int) -> None:
+    deadline = time.monotonic() + seconds
+    while True:
+        status = get_document(api, case_id, document_id)["search_status"]
+        if status == wanted:
+            return
+        assert time.monotonic() < deadline, f"search_status is still {status!r} after {seconds} s"
+        time.sleep(0.2)
+
+
+# The document has exactly these pages, once each: a job that ran twice doubled nothing.
+def check_long_pdf_pages(api, case_id: str, document_id: str, page_count: int) -> None:
+    pages = api.get(f"/cases/{case_id}/documents/{document_id}/pages").json()
+    numbers = []
+    for page in pages:
+        numbers.append(page["page_number"])
+        assert f"Page {page['page_number']} of the test file" in page["text"]
+    assert numbers == list(range(1, page_count + 1))
 
 
 # The process ids of a worker's child processes (its page-reading pool).
@@ -263,6 +285,95 @@ def story_an_upload_while_redis_is_down_is_swept_up(api, lab):
     lab.start_worker()
     ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 20)
     assert ready["status"] == "ready", ready
+
+
+def story_redis_stops_in_the_middle_of_a_job(api, lab):
+    """Redis stops while a file is read: the file is still saved, and indexed once Redis and a worker are back."""
+    gate = RedisGate(lab.redis_url)
+    try:
+        first = lab.start_worker({"PROCESSING_DELAY_SECONDS": "4"}, gate.url)
+        case_id = create_case(api)
+        uploaded = upload_bytes(api, case_id, "long.pdf", make_long_pdf(20))
+        assert uploaded.status_code == 202, uploaded.text
+        document_id = uploaded.json()["id"]
+        wait_for_status(api, case_id, document_id, ("processing",), 20)
+        gate.close()
+
+        # The pages go to PostgreSQL, so the running job still finishes.
+        ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 20)
+        assert ready["status"] == "ready", ready
+        assert ready["tries"] == 1
+        check_long_pdf_pages(api, case_id, document_id, 20)
+        # Then the worker stops with an error: arq does not wait for Redis to come back.
+        # Someone has to start it again (tracker, Known gaps).
+        assert first.process.wait(timeout=20) != 0
+        # The search index job could not be queued.
+        assert get_document(api, case_id, document_id)["search_status"] == "waiting"
+
+        # Redis is back, with its data. The index sweep takes documents that wait longer
+        # than 30 s, so make this one older.
+        gate.open()
+        older = {"id": document_id, "age": timedelta(seconds=31)}
+        run_sql(
+            lab,
+            "UPDATE case_documents SET search_status_changed_at = search_status_changed_at - :age"
+            " WHERE id = :id",
+            older,
+        )
+        lab.start_worker(None, gate.url)
+        wait_for_search_status(api, case_id, document_id, "indexed", 20)
+        after = get_document(api, case_id, document_id)
+        assert after["status"] == "ready"
+        # The reading job was not run a second time.
+        assert after["tries"] == 1
+        check_long_pdf_pages(api, case_id, document_id, 20)
+    finally:
+        gate.close()
+
+
+def story_redis_loses_its_data_in_the_middle_of_a_job(api, lab):
+    """Redis stops and loses its data while two files are read: both are ready in the end, no page twice."""
+    gate = RedisGate(lab.redis_url)
+    try:
+        first = lab.start_worker({"PROCESSING_DELAY_SECONDS": "4"}, gate.url)
+        case_id = create_case(api)
+        document_ids = []
+        # Different lengths, because the same file twice is refused.
+        for page_count in (20, 21):
+            uploaded = upload_bytes(api, case_id, f"{page_count}.pdf", make_long_pdf(page_count))
+            assert uploaded.status_code == 202, uploaded.text
+            document_ids.append(uploaded.json()["id"])
+        for document_id in document_ids:
+            wait_for_status(api, case_id, document_id, ("processing",), 20)
+        gate.close()
+
+        # One file is read at a time. The worker saves the first and stops with an error,
+        # so the other is left half done. (Either file can be the first.)
+        assert first.process.wait(timeout=20) != 0
+        statuses = []
+        for document_id in document_ids:
+            statuses.append(get_document(api, case_id, document_id)["status"])
+        assert sorted(statuses) == ["processing", "ready"], statuses
+
+        # Redis comes back empty: the unfinished file has no job any more. Only PostgreSQL
+        # knows about it. The sweep takes it after 2 x the worker lock (1,520 s at the
+        # defaults, jobs/time_limits.py), so make it older than the longest possible wait.
+        lab.lose_redis_data()
+        gate.open()
+        older = {"age": timedelta(days=1)}
+        run_sql(
+            lab,
+            "UPDATE case_documents SET status_changed_at = status_changed_at - :age"
+            " WHERE status = 'processing'",
+            older,
+        )
+        lab.start_worker(None, gate.url)
+        for document_id, page_count in zip(document_ids, (20, 21)):
+            ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 30)
+            assert ready["status"] == "ready", ready
+            check_long_pdf_pages(api, case_id, document_id, page_count)
+    finally:
+        gate.close()
 
 
 def story_a_long_statement_is_read_in_full(api, lab):

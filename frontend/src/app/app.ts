@@ -9,6 +9,7 @@ import { NewCase } from './cases/new-case';
 import { CaseDocuments } from './documents/case-documents';
 import { CaseMemo } from './memo/case-memo';
 import { CasesApi, CreditCase } from './api/cases-api';
+import { failedMessage } from './api/try-again';
 import { ThemeSwitch } from './theme/theme-switch';
 
 // How many cases the list shows at a time.
@@ -41,6 +42,8 @@ export class App {
   // When we change it with set(), Angular updates the screen by itself.
   protected readonly cases = signal<CreditCase[]>([]);
   protected readonly listState = signal<'loading' | 'ready' | 'failed'>('loading');
+  // What to show when listState is 'failed'.
+  protected readonly listError = signal('');
   // How many newer cases come before the shown page. 0 is the first page.
   protected readonly offset = signal(0);
   // True when there is at least one case after the shown page.
@@ -99,7 +102,10 @@ export class App {
           this.listOpen.set(false);
         }
       },
-      error: () => {
+      error: (error: unknown) => {
+        this.listError.set(
+          failedMessage('Cases could not be loaded.', error, 'Check that the API is running.'),
+        );
         // We do not know what comes next, so "Older" must not skip ahead.
         this.hasOlder.set(false);
         this.listState.set('failed');

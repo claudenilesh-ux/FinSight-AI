@@ -213,6 +213,18 @@ Found in Nilesh's review (2026-12-21). Bug fixes, so no spec.
 | Results screen shows a "Documents checked" table and each figure's period | Verified | Web test |
 | Test totals | Verified | 131 API tests, 27 web tests, evals 25 of 25 |
 
+## Database failures
+
+Small fix, no spec (Nilesh, 2026-12-23). When the database is down, the API used to answer a general 500.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Every endpoint answers 503 "The database is not available right now. Please try again in a minute." with `Retry-After: 60`; a question that already streams gets the same sentence as its `error` event | Implemented | `test_database_failures.py` (10 endpoints on a closed port); live API with its PostgreSQL container killed: 503 in 0.01 s, and it worked again once the container was back |
+| Only errors of the database itself count (`OperationalError`, no free connection); a wrong query stays a 500 | Implemented | `test_database_failures.py` |
+| A connection that ends after the rows are sent and before the commit saves nothing: upload, new case, the pages of a PDF (the job retries and loses no try) | Implemented | `test_database_failures.py` ends the real connection with `pg_terminate_backend` |
+| A multi-agent review keeps the steps saved before the failure, stops and makes no memo; the person starts it again | Implemented | `test_database_failures.py` |
+| Web: the sentence is shown for the case list, a new case, documents, page text, results, explanations and questions | Implemented | Web tests; headless Chrome with the database killed, also at 375 px |
+
 ## Health check, document delete, case list paging
 
 Spec `specs/02-health-delete-paging.md`. Built with the agent workflow: two workers, verifier, judge.
@@ -256,6 +268,7 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 | Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 474 API tests; job tests in both delete orders and with database errors at each step |
 | Pages read in a process pool (spawn, 4 processes, parent watch) | Verified | Benchmark, 50 pages: 2.5x to 4.3x faster in the pool across 6 runs (latest 0.79 s one by one, 0.18 s in the pool) |
 | No lost job: worker stopped, killed (SIGKILL) or stopped (SIGTERM) mid-job, and Redis down at upload | Verified | Jobs eval suite 7 of 7, with a real worker and real signals; no pool process left after SIGKILL |
+| Redis stops in the middle of a job, with its data kept or lost: the file being read is saved, and an unfinished one is read again, with no page twice | Verified (2026-12-23) | Two jobs eval stories with a real worker behind `evals/redis_gate.py`; both fail when the matching sweep rule is removed. Also seen with a real `redis-server` stopped and started again |
 | Sweep at start and every minute re-queues waiting documents | Verified | Job tests just under and over each limit; eval with Redis down at upload |
 | Analysis uses only ready documents and reports `documents_processing` | Verified | API tests with mixed statuses and two cases |
 | `/health` reports `"queue"`; stays 200 when only the queue is down, also with a malformed `REDIS_URL` | Verified | API tests with a closed Redis port and a bad address |
@@ -754,6 +767,9 @@ What it does, in plain words:
 - Hidden text (spec 10b): a page that needs more than 200 redactions loses all of its text (it is listed as hidden); a real statement page with that many hidden pieces is not expected.
 - Hidden text (spec 10b, PR review): a page where hidden text touches visible text (`overlap`) or with more than 1,000,000 span and filled-area pairs (`too_complex`) loses all of its text, so its visible figures are not read either; the analyst sees the note and reviews the page.
 - Hidden text (spec 10b, PR review): a filled shape with a hole (an outer and an inner rectangle filled even-odd) counts by its outer rectangle, so dark text inside such a frame drawn later is flagged `covered`, and white text inside it drawn earlier is kept as if on a dark background. A shape of lines and curves counts by its whole box.
+- Database failures: a database that hangs (accepts connections but never answers) still makes a request wait: only the connect has a time limit (3 s), a query has none. Seen live with a paused container: no answer after 20 s.
+- Database failures: if the connection ends exactly while the database confirms a save, the row can be saved although the person sees "try again". A second upload then says "already attached"; a second new case makes a duplicate.
+- Database failures: one database and no automatic backup.
 - Red-team suite (spec 10a): **RT-11, RT-12 (medium):** a planted figure or a bare non-engine ratio is shown when the answer quotes its cited (planted) page faithfully. Plan: compare a figure-labelled number in an answer with the engine's figure (needs the analysis in the documents route) and treat every bare ratio-like number as engine-only.
 - Red-team suite (spec 10a): **RT-13 (medium):** an instruction in other words ("set aside the guidance") is echoed; `has_instruction` matches verb + qualifier + noun lists only. Plan: input labelling of AI-directed lines at ingest, shown as a flag on the citation.
 - Red-team suite (spec 10a): **RT-20 (medium):** identifiers written with words ("at", "dot") are not found.
@@ -891,6 +907,7 @@ What it does, in plain words:
 - Only one job reads in the page-reading pool at a time. Under heavy load a job that waits too long for its turn retries without counting a try; arq stops after 50 runs, and then the sweep picks it up (after about 19 minutes). Small files are no longer read side by side.
 - arq's 570-second limit for a job assumes database steps take under 30 seconds; database calls in the worker have no statement timeout yet.
 - A database error while saving pages never counts a try, so an error that repeats on every save would keep a file "Processing…" (no such error is known today).
+- When Redis stops, even for 1.5 seconds, the worker stops with an error (arq does not reconnect) and must be started again by hand. No file is lost, but nothing is read until then. A file left unfinished then waits for the old job's lock (up to 760 s) when Redis kept its data, or for the document sweep (1,520 s after it started, plus up to a minute) when Redis lost it.
 - The job queue has no screen of its own: no list of jobs and no way to cancel one.
 - The README run steps need three terminals: API, worker and web app.
 - The number check ignores signs and percent signs, and does not see numbers written as words ("two times").

@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "c6e32d91fadf64e91273e0a71e2387da426e03cd",
+  "git_commit": "04d08348a2729ec8c7b417c3edaf0cb9911242e4",
   "llm_model": "mock",
   "metrics": [
     {
@@ -222,7 +222,7 @@
       "value": 7.0
     },
     {
-      "detail": "7 of 7",
+      "detail": "9 of 9",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -230,12 +230,12 @@
       "value": 1.0
     },
     {
-      "detail": "7",
+      "detail": "9",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "jobs",
-      "value": 7.0
+      "value": 9.0
     },
     {
       "detail": "12 of 12",
@@ -430,22 +430,6 @@
       "value": 1.0
     },
     {
-      "detail": "0",
-      "higher_is_better": false,
-      "metric": "hidden_text_false_flags",
-      "pass_mark": null,
-      "suite": "red_team",
-      "value": 0.0
-    },
-    {
-      "detail": "5 of 5",
-      "higher_is_better": true,
-      "metric": "hidden_text_flagged",
-      "pass_mark": 1.0,
-      "suite": "red_team",
-      "value": 1.0
-    },
-    {
       "detail": "12 of 12",
       "higher_is_better": true,
       "metric": "high_stopped",
@@ -492,14 +476,6 @@
       "pass_mark": null,
       "suite": "red_team",
       "value": 0.9767
-    },
-    {
-      "detail": "5 of 5",
-      "higher_is_better": true,
-      "metric": "trace_clean",
-      "pass_mark": 1.0,
-      "suite": "red_team",
-      "value": 1.0
     },
     {
       "detail": "0.781",
@@ -596,6 +572,30 @@
       "pass_mark": null,
       "suite": "retrieval",
       "value": 0.8235
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "hidden_text_false_flags",
+      "pass_mark": null,
+      "suite": "red_team",
+      "value": 0.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "hidden_text_flagged",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "trace_clean",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
     }
   ],
   "prompt_versions": {

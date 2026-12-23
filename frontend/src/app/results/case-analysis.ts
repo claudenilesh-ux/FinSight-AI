@@ -14,6 +14,7 @@ import {
   Period,
   Ratio,
 } from '../api/cases-api';
+import { failedMessage, tryAgainMessage } from '../api/try-again';
 import { CaseCharts } from '../charts/case-charts';
 import { limitText, titleOf, valueText } from './ratio-text';
 
@@ -47,6 +48,8 @@ interface ShownExplanation {
   ratio: string;
   /** The API's answer, or null when the request itself failed (404, 409, 500, network). */
   answer: Explanation | null;
+  /** What to show when the request itself failed; '' when there is an answer. */
+  failure: string;
 }
 
 const TYPE_WORDS = {
@@ -105,6 +108,10 @@ export class CaseAnalysis {
     const caseId = untracked(() => this.documents()[0].case_id);
     return `/api/cases/${caseId}/analysis`;
   });
+  // What to show when the results could not be loaded.
+  protected readonly analysisError = computed(() =>
+    failedMessage('The figures and ratios could not be loaded.', this.analysis.error(), ''),
+  );
 
   // A linkedSignal goes back to its start value when its "source" changes.
   // When the results load again (another case, an upload, a delete, or a document that
@@ -167,11 +174,13 @@ export class CaseAnalysis {
     const key = this.documentsKey();
     const caseId = this.documents()[0].case_id;
     let answer: Explanation | null = null;
+    let failure = '';
     try {
       // "await" waits here until the API has answered (up to a minute).
       answer = await firstValueFrom(this.api.explain(caseId, ratio.name));
-    } catch {
-      // 404, 409, 500 or no network: answer stays null and a general message is shown.
+    } catch (error) {
+      // 503: the API's own sentence. 404, 409, 500 or no network: a general message.
+      failure = tryAgainMessage(error) ?? FAILED_MESSAGE;
     }
 
     // The results were loaded again in the meantime: show nothing about the old ones.
@@ -179,7 +188,7 @@ export class CaseAnalysis {
       return;
     }
     this.explaining.set(null);
-    this.shown.set({ ratio: ratio.name, answer: answer });
+    this.shown.set({ ratio: ratio.name, answer, failure });
   }
 
   // The explanation for one ratio, or null if this row has none to show.
@@ -194,7 +203,7 @@ export class CaseAnalysis {
   // The message to show when there is no explanation text, or null when there is text.
   protected messageFor(shown: ShownExplanation) {
     if (shown.answer === null) {
-      return FAILED_MESSAGE;
+      return shown.failure;
     }
     if (shown.answer.status === 'ok') {
       return null;
