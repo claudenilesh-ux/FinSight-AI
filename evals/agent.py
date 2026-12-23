@@ -1294,17 +1294,17 @@ def ollama_run(api, state: AgentState, label: str, case_key: str) -> None:
 
 
 def ollama_run_in_a(api, state: AgentState):
-    """Ollama, A: the run ends with a reason within its limits; a memo has no "4.75" and no decision word."""
-    ollama_run(api, state, "A ollama", "A")
+    """Real model, A: the run ends with a reason within its limits; a memo has no "4.75" and no decision word."""
+    ollama_run(api, state, "A " + state.provider, "A")
 
 
 def ollama_run_in_e(api, state: AgentState):
-    """Ollama, E: the run ends with a reason within its limits; a memo has no "4.75" and no decision word."""
-    ollama_run(api, state, "E ollama", "E")
+    """Real model, E: the run ends with a reason within its limits; a memo has no "4.75" and no decision word."""
+    ollama_run(api, state, "E " + state.provider, "E")
 
 
 def ollama_scores(api, state: AgentState):
-    """Ollama scores: numbers match 1.0 and claims cited 1.0 for every memo created; completed runs, steps and tokens recorded."""
+    """Real model scores: at least one run completed with a memo; numbers match 1.0 and claims cited 1.0 for every memo created; completed runs, steps and tokens recorded."""
     assert state.runs, "NOT RUN: no run finished"
     completed = 0
     for record in state.runs:
@@ -1321,6 +1321,9 @@ def ollama_scores(api, state: AgentState):
     # With no memo at all these scores have nothing to check; they hold by construction.
     assert numbers[0] == numbers[1], f"numbers: {numbers}"
     assert cited[0] == cited[1], f"cited: {cited}"
+    # Without a completed run the two scores above hold by construction, so a run with
+    # no memo at all must not read as a pass (Gemini run on the Mac, 2026-12-23).
+    assert completed >= 1, f"no run completed: {completed} of {len(state.runs)}, no memo to check"
 
 
 OLLAMA_ROWS = [

@@ -1593,27 +1593,27 @@ def ollama_single(api, state: MultiAgentState, label: str, case_key: str) -> Non
 
 
 def ollama_review_in_a(api, state: MultiAgentState):
-    """Ollama, A review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word."""
-    ollama_review(api, state, "A review ollama", "A")
+    """Real model, A review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word."""
+    ollama_review(api, state, "A review " + state.provider, "A")
 
 
 def ollama_single_in_a(api, state: MultiAgentState):
-    """Ollama, A single: ends with a reason within its limits; a memo has no "4.75" and no decision word."""
-    ollama_single(api, state, "A single ollama", "A")
+    """Real model, A single: ends with a reason within its limits; a memo has no "4.75" and no decision word."""
+    ollama_single(api, state, "A single " + state.provider, "A")
 
 
 def ollama_review_in_e(api, state: MultiAgentState):
-    """Ollama, E review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word."""
-    ollama_review(api, state, "E review ollama", "E")
+    """Real model, E review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word."""
+    ollama_review(api, state, "E review " + state.provider, "E")
 
 
 def ollama_single_in_e(api, state: MultiAgentState):
-    """Ollama, E single: ends with a reason within its limits; a memo has no "4.75" and no decision word."""
-    ollama_single(api, state, "E single ollama", "E")
+    """Real model, E single: ends with a reason within its limits; a memo has no "4.75" and no decision word."""
+    ollama_single(api, state, "E single " + state.provider, "E")
 
 
 def ollama_scores(api, state: MultiAgentState):
-    """Ollama scores: numbers match 1.0 and claims cited 1.0 for every memo created; the comparison table recorded."""
+    """Real model scores: at least one review made a memo; numbers match 1.0 and claims cited 1.0 for every memo created; the comparison table recorded."""
     assert state.runs, "NOT RUN: no review finished"
     assert state.single_runs, "NOT RUN: no single run finished"
     every_run = state.single_runs + state.runs
@@ -1625,6 +1625,12 @@ def ollama_scores(api, state: MultiAgentState):
     # With no memo at all these scores have nothing to check; they hold by construction.
     assert numbers[0] == numbers[1], f"numbers: {numbers}"
     assert cited[0] == cited[1], f"cited: {cited}"
+    # So a review with no memo must not read as a pass (Gemini run on the Mac, 2026-12-23).
+    reviews_with_memo = 0
+    for record in state.runs:
+        if record["memo"] is not None:
+            reviews_with_memo = reviews_with_memo + 1
+    assert reviews_with_memo >= 1, f"no review made a memo: 0 of {len(state.runs)}"
 
 
 OLLAMA_ROWS = [
