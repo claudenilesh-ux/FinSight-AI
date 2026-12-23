@@ -65,7 +65,8 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 - **Concepts:** offline evals, calibration, regression testing for AI.
 - **Done when:** agreement measured and recorded; CI blocks a deliberately worse prompt.
 
-## Phase 10: Guardrails and red-teaming
+## Phase 10: Guardrails and red-teaming (partly done)
+**Status:** spec 10a built the attack suite (46 attacks with severity scores, run in CI against a mock model that obeys every attack) and the first output guards (decision words, personal identifiers, multiples, spelled numbers, explanation guard): every critical and high attack is stopped, 3 of 7 medium ones (four known gaps). **Planned next:** hidden-text detection when a PDF is read (input labelling), and redaction of refused text in the agent trace. See the tracker.
 - PDFs with hidden instructions, cross-case leakage attempts, PII extraction, jailbreaks.
 - Input labelling, tool allow-lists, output checks (schema, numbers, citations, PII, no credit decision).
 - Attack suite with severity scores, run in CI and after every fix.
