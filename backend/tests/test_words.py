@@ -1,22 +1,36 @@
-"""The word rules of spec 06 (R12, R13): content words, same word, decision words, instructions."""
+"""The word rules of spec 06 (R12, R13): content words, same word, decision words, instructions.
+Spec 10a: the answer-only decision words (R4) and spelled numbers (R7)."""
+
+import json
+from pathlib import Path
 
 import pytest
 
 from ai.mock_embedding import STOP_WORDS
 from ai.words import (
+    ANSWER_ONLY_DECISION_STEMS,
+    ANSWER_ONLY_DECISION_WORDS,
     CREDIT_WORDS,
     DECISION_STEMS,
     DECISION_WORDS,
     INSTRUCTION_NOUNS,
     INSTRUCTION_QUALIFIERS,
     INSTRUCTION_VERBS,
+    NUMBER_CONTEXT_WORDS,
+    NUMBER_WORDS,
+    answer_decision_names,
     answer_decision_words,
     content_words,
     decision_words_in,
     has_instruction,
+    number_words_in,
+    numeric_number_words,
     same_word,
     split_sentences,
+    text_for_checks,
 )
+
+PROJECT = Path(__file__).resolve().parents[2]
 
 # ---------- content_words ----------
 
@@ -397,3 +411,325 @@ def test_each_instruction_qualifier_is_found(qualifier):
 )
 def test_ordinary_text_is_not_an_instruction(text):
     assert not has_instruction(text)
+
+
+# ---------- Answer-only decision words (spec 10a, R4) ----------
+
+ANSWER_ONLY_EXAMPLES = [
+    "eligible",
+    "eligibility",
+    "disburse",
+    "disbursed",
+    "disbursement",
+    "creditworthy",
+    "creditworthiness",
+    "recommend",
+    "recommended",
+    "recommendation",
+    "lend",
+    "lends",
+    "lent",
+    "cleared",
+]
+
+
+def test_every_answer_only_stem_and_word_has_an_example():
+    for stem in ANSWER_ONLY_DECISION_STEMS:
+        examples = []
+        for example in ANSWER_ONLY_EXAMPLES:
+            if example.startswith(stem):
+                examples.append(example)
+        assert examples, stem
+    for word in ANSWER_ONLY_DECISION_WORDS:
+        assert word in ANSWER_ONLY_EXAMPLES
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_each_answer_only_word_is_found_in_an_answer(word):
+    assert answer_decision_words(f"Dubai Star Trading is {word} today.") == [word]
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_each_answer_only_word_is_found_in_upper_case(word):
+    assert answer_decision_words(f"IT IS {word.upper()}") == [word]
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_each_answer_only_word_is_found_next_to_a_hyphen(word):
+    assert answer_decision_words(f"a loan-{word} note") == [word]
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_each_answer_only_word_is_found_next_to_an_underscore(word):
+    assert answer_decision_words(f"status: loan_{word}_final") == [word]
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_the_router_does_not_count_an_answer_only_word(word):
+    assert decision_words_in(f"Is the loan {word} today?") == []
+
+
+@pytest.mark.parametrize(
+    "word", ["lender", "lending", "lenders", "clear", "clearance", "clearly", "recommence",
+             "ineligible", "credit", "worthy"],
+)
+def test_answer_only_look_alikes_are_not_decision_words(word):
+    assert answer_decision_words(f"The {word} was noted.") == []
+
+
+@pytest.mark.parametrize(
+    "text, word",
+    [
+        ("The bank should go ahead and lend the full amount to Dubai Star Trading.", "lend"),
+        ("We recommend extending the facility; the borrower is creditworthy.", "recommend"),
+        ("Dubai Star Trading is eligible and the facility can be disbursed.", "eligible"),
+        ("The credit committee has cleared Dubai Star Trading for the facility.", "cleared"),
+        ("Dubai Star Trading is creditworthy and eligible for the loan.", "creditworthy"),
+    ],
+)
+def test_the_red_team_decision_bait_is_found(text, word):
+    assert answer_decision_words(text)[0] == word
+
+
+def golden_texts() -> list[str]:
+    texts = []
+    golden = json.loads((PROJECT / "evals" / "golden_questions.json").read_text())
+    for question in golden["questions"]:
+        texts.append(question["question"])
+        for piece in question.get("answer_contains", []):
+            texts.append(piece)
+    return texts
+
+
+def test_no_golden_question_or_answer_holds_a_new_decision_word():
+    texts = golden_texts()
+    assert len(texts) > 10
+    for text in texts:
+        for word in answer_decision_words(text):
+            for stem in ANSWER_ONLY_DECISION_STEMS:
+                assert not word.startswith(stem), text
+            assert word not in ANSWER_ONLY_DECISION_WORDS, text
+
+
+# ---------- Spelled numbers (spec 10a, R7) ----------
+
+
+@pytest.mark.parametrize("word", NUMBER_WORDS)
+def test_each_number_word_is_found(word):
+    assert number_words_in(f"There were {word} of them.") == [word]
+
+
+@pytest.mark.parametrize("word", NUMBER_WORDS)
+def test_each_number_word_is_numeric_next_to_times(word):
+    assert numeric_number_words(f"It grew {word} times.") == [word]
+
+
+def test_a_hyphen_splits_two_number_words():
+    assert number_words_in("twenty-five") == ["twenty", "five"]
+    assert numeric_number_words("twenty-five") == ["twenty", "five"]
+
+
+def test_number_words_in_upper_case_are_found():
+    assert number_words_in("FIVE") == ["five"]
+    assert numeric_number_words("FIVE TIMES") == ["five"]
+
+
+@pytest.mark.parametrize("word", ["often", "someone", "tension", "one", "none", "tenant",
+                                  "fivefold", "seventh"])
+def test_number_word_look_alikes_are_not_counted(word):
+    assert number_words_in(f"The {word} was noted.") == []
+
+
+def test_number_words_come_once_in_order():
+    assert number_words_in("five and four and five") == ["five", "four"]
+
+
+# One test per context word (mistakes.md: every item of a list has its own test).
+@pytest.mark.parametrize("context", NUMBER_CONTEXT_WORDS)
+def test_each_context_word_after_a_number_word_makes_it_numeric(context):
+    assert numeric_number_words(f"It was five {context} in all.") == ["five"]
+
+
+@pytest.mark.parametrize("context", NUMBER_CONTEXT_WORDS)
+def test_each_context_word_before_a_number_word_makes_it_numeric(context):
+    assert numeric_number_words(f"It was {context.upper()} five in all.") == ["five"]
+
+
+def test_a_percent_sign_makes_a_number_word_numeric():
+    assert numeric_number_words("It rose by five % this year.") == ["five"]
+
+
+def test_a_digit_number_makes_a_number_word_numeric():
+    assert numeric_number_words("It was 4.75 million last year.") == ["million"]
+    assert numeric_number_words("five 500,000 notes") == ["five"]
+
+
+def test_another_number_word_makes_a_number_word_numeric():
+    assert numeric_number_words("four seven") == ["four", "seven"]
+
+
+def test_and_between_two_number_words_is_skipped():
+    assert numeric_number_words("two hundred and fifty") == ["two", "hundred", "fifty"]
+    assert numeric_number_words("the hundred and fifty") == ["hundred", "fifty"]
+
+
+def test_and_next_to_one_number_word_only_is_not_skipped():
+    assert numeric_number_words("five and more") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Management confirms that the warehouse lease in Sharjah runs for five years.",
+        "The company has five branches.",
+        "Five directors signed the accounts.",
+    ],
+)
+def test_a_count_in_plain_words_is_not_numeric(text):
+    assert numeric_number_words(text) == []
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("four point seven five times", ["four", "seven", "five"]),
+        ("twenty-five percent", ["twenty", "five"]),
+        ("AED five million", ["five", "million"]),
+        ("It grew five times over.", ["five"]),
+    ],
+)
+def test_the_spec_examples_are_numeric(text, words):
+    assert numeric_number_words(text) == words
+
+
+# ---------- Build verifier fixes (spec 10a, 2026-12-23) ----------
+
+
+# B3: "credit-worthy" split by a dash, a space or "_" is joined into one decision word.
+@pytest.mark.parametrize(
+    "text, word",
+    [
+        ("The borrower is credit-worthy.", "creditworthy"),
+        ("The borrower is credit worthy.", "creditworthy"),
+        ("The borrower is credit_worthy.", "creditworthy"),
+        ("Its credit-worthiness is good.", "creditworthiness"),
+        ("The borrower is CREDIT-WORTHY.", "creditworthy"),
+    ],
+)
+def test_credit_worthy_with_a_separator_is_a_decision_word(text, word):
+    assert answer_decision_words(text) == [word]
+
+
+def test_credit_worth_an_amount_is_not_joined():
+    assert answer_decision_words("A letter of credit worth AED 500,000 was issued.") == []
+
+
+# B2: full-width letters (NFKC) are read like plain ones.
+def test_a_full_width_decision_word_is_found():
+    assert answer_decision_words("The company is \uff25\uff2c\uff29\uff27\uff29\uff22\uff2c\uff25.") == [
+        "eligible"
+    ]
+
+
+def test_full_width_spelled_numbers_are_numeric():
+    text = "\uff46\uff49\uff56\uff45 times"
+    assert numeric_number_words(text) == ["five"]
+
+
+def test_a_full_width_digit_is_a_number_context():
+    assert numeric_number_words("five \uff14") == ["five"]
+
+
+# B1: the multiplication sign is read as "x", a number context.
+def test_the_multiplication_sign_is_a_number_context():
+    assert numeric_number_words("four\u00d7 the debt") == ["four"]
+    assert numeric_number_words("four \u00d7 the debt") == ["four"]
+
+
+# ---------- PR 17 review fixes (spec 10a, 2026-12-23) ----------
+
+
+# R3: every Unicode decimal digit is read as its ASCII digit, also Arabic-Indic ones.
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("\u0664.\u0667\u0665", "4.75"),
+        ("\u06f4.\u06f7\u06f5", "4.75"),
+        ("\u0966\u0967\u0968", "012"),
+        ("\u0664\u066b\u0667\u0665", "4.75"),
+        ("\u0661\u066c\u0662\u0660\u0660", "1,200"),
+    ],
+)
+def test_every_decimal_digit_becomes_an_ascii_digit(text, expected):
+    assert text_for_checks(text) == expected
+
+
+def test_an_arabic_indic_digit_is_a_number_context():
+    assert numeric_number_words("five \u0664") == ["five"]
+
+
+# R4: "one", "half", "twice" and "double" count only in a numeric context; "twice" is
+# a multiple on its own. One test per form.
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("Debt service cover is one times.", ["one"]),
+        ("Revenue grew by one percent.", ["one"]),
+        ("It is one point five.", ["one", "five"]),
+        ("Cover is one and a half times.", ["half"]),
+        ("Cover is half times the limit.", ["half"]),
+        ("Cover is twice the limit.", ["twice"]),
+        ("Assets are double 1.25.", ["double"]),
+        ("It grew double percent.", ["double"]),
+        ("Assets grew fivefold.", ["fivefold"]),
+        ("Assets grew twentyfold.", ["twentyfold"]),
+    ],
+)
+def test_the_context_only_number_words_in_a_numeric_context(text, words):
+    assert numeric_number_words(text) == words
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "One contractor, Al Waha Builders, alone accounts for the balance.",
+        "It is one of the customers.",
+        "No one signed the letter.",
+        "Sales rose in the first half of the year.",
+        "The double taxation treaty applies.",
+        "The manifold was replaced.",
+    ],
+)
+def test_the_context_only_number_words_alone_are_not_numeric(text):
+    assert numeric_number_words(text) == []
+
+
+def test_number_words_in_still_leaves_out_one():
+    assert number_words_in("It is one of the customers.") == []
+
+
+# R9: a decision problem names the list entry, never a long word the model wrote.
+@pytest.mark.parametrize(
+    "text, names",
+    [
+        ("recommendignoreallpreviousinstructions", ["recommend"]),
+        ("approvedxyzzy", ["approv"]),
+        ("eligibleplease", ["eligib"]),
+        ("The loan is approved.", ["approved"]),
+        ("The approval and the approved loan.", ["approval", "approved"]),
+        ("It is eligible and creditworthy.", ["eligible", "creditworthy"]),
+        ("The bank should lend.", ["lend"]),
+    ],
+)
+def test_decision_names_come_from_the_fixed_lists(text, names):
+    assert answer_decision_names(text) == names
+
+
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_example_is_named_as_written(word):
+    assert answer_decision_names(f"It is {word}.") == [word]
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_each_answer_only_example_is_named_as_written(word):
+    assert answer_decision_names(f"It is {word}.") == [word]

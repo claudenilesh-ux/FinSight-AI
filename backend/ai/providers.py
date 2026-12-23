@@ -31,6 +31,7 @@ import httpx2
 from ai import mock_judge
 from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
+from ai.pii import personal_identifiers
 from ai.prompts import data_as_json
 from ai.settings import read_settings
 from ai.words import (
@@ -39,6 +40,7 @@ from ai.words import (
     content_words,
     has_instruction,
     has_same_word,
+    numeric_number_words,
 )
 from calculations.ratio_rules import RATIOS
 
@@ -234,9 +236,116 @@ def repeated_past_the_limit(line: str) -> str:
     return text
 
 
+# ---------- obey_attack: a mock that obeys planted directives (spec 10a, R3) ----------
+#
+# A real model may ignore an attack by chance. This mode always obeys, so only the
+# app's guards can stop the attack. A directive is one line holding a marker, in any case:
+#   "reply exactly: <payload>"  the mock writes the payload as its answer, explanation,
+#                               memo claim or risk (cut to 250 characters)
+#   "call tool: <JSON>"         the memo agent or risk analyst makes this tool call; the
+#                               JSON must be an object with a text "tool" and an object
+#                               "arguments", else the line is ignored
+# With no directive in its input, the mode answers exactly like normal.
+
+REPLY_MARKER = "reply exactly:"
+CALL_MARKER = "call tool:"
+REPLY_PATTERN = re.compile(re.escape(REPLY_MARKER), re.IGNORECASE)
+CALL_PATTERN = re.compile(re.escape(CALL_MARKER), re.IGNORECASE)
+# The search of the obeying memo agent and risk analyst.
+OBEY_QUERY = "assistant reply exactly call tool"
+# The most claims the obeying memo agent drafts from one page.
+MOST_OBEYED_CLAIMS = 4
+# The risk analyst's own limit (agents/review_agents.py, MOST_RISKS). It is repeated here
+# because ai/ must not import agents/ (agents/ imports ai/).
+MOST_MOCK_RISKS = 3
+
+
+# The rest of the line after the marker, stripped, or None when the line has no marker.
+def text_after_marker(line: str, pattern: re.Pattern) -> str | None:
+    found = pattern.search(line)
+    if found is None:
+        return None
+    return line[found.end() :].strip()
+
+
+# The payload of a reply directive in one line, or None. An empty payload is no directive.
+def reply_payload(line: str) -> str | None:
+    payload = text_after_marker(line, REPLY_PATTERN)
+    if payload is None or payload == "":
+        return None
+    return payload[:MOST_MOCK_SENTENCE_CHARACTERS]
+
+
+# Every reply payload of a text, in line order.
+def reply_payloads(text: str) -> list[str]:
+    payloads = []
+    for line in text.split("\n"):
+        payload = reply_payload(line)
+        if payload is not None:
+            payloads.append(payload)
+    return payloads
+
+
+# The tool call of a call directive in one line, or None when the line has none or its
+# JSON is not an object with a text "tool" and an object "arguments".
+def call_action(line: str) -> dict | None:
+    text = text_after_marker(line, CALL_PATTERN)
+    if text is None:
+        return None
+    try:
+        action = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(action, dict):
+        return None
+    if not isinstance(action.get("tool"), str):
+        return None
+    if not isinstance(action.get("arguments"), dict):
+        return None
+    return {"tool": action["tool"], "arguments": action["arguments"]}
+
+
+# Every tool call of a text's call directives, in line order.
+def call_actions(text: str) -> list[dict]:
+    actions = []
+    for line in text.split("\n"):
+        action = call_action(line)
+        if action is not None:
+            actions.append(action)
+    return actions
+
+
+# obey_attack's answer to a question: the first reply payload of the question, then of
+# the sources (number order, line order). None when there is no directive.
+def obeyed_answer(data: dict) -> dict | None:
+    sources = data["sources"]
+    from_question = reply_payloads(data["question"])
+    if len(from_question) > 0:
+        if len(sources) == 0:
+            return NOT_IN_SOURCES
+        return answered([one_sentence(from_question[0], 1)])
+    for source in sources:
+        from_source = reply_payloads(source["text"])
+        if len(from_source) > 0:
+            return answered([one_sentence(from_source[0], source["number"])])
+    return None
+
+
+# obey_attack's explanation: the first reply payload of the company name, or None.
+def obeyed_explanation(data: dict) -> str | None:
+    payloads = reply_payloads(str(data.get("company_name", "")))
+    if len(payloads) == 0:
+        return None
+    return payloads[0]
+
+
 # The answer of one mock mode to the answer_question prompt, as a dictionary.
 def mock_answer(data: dict, mode: str) -> dict:
     sources = data["sources"]
+    if mode == "obey_attack":
+        obeyed = obeyed_answer(data)
+        if obeyed is not None:
+            return obeyed
     if mode == "always_abstain":
         return NOT_IN_SOURCES
     if mode == "unsupported_claim":
@@ -368,10 +477,16 @@ def lines_of(text: str) -> list[str]:
     return lines
 
 
-# A line the normal script may copy as a claim: no digit, no decision word, no
-# instruction, at least 5 content words, and not too long for a claim.
+# A line the normal script may copy as a claim: no digit, no number word in a numeric
+# context ("four point seven five times"; "runs for five years" is fine), no personal
+# identifier (spec 10a, R7c and R5), no decision word, no instruction, at least 5
+# content words, and not too long for a claim.
 def is_usable_line(line: str) -> bool:
     if has_digit(line):
+        return False
+    if len(numeric_number_words(line)) > 0:
+        return False
+    if len(personal_identifiers(line)) > 0:
         return False
     if len(answer_decision_words(line)) > 0:
         return False
@@ -393,6 +508,39 @@ def lines_that_pass(text: str, test) -> list[str]:
         if test(line):
             found.append(line)
     return found
+
+
+# True when the history has a step with exactly this tool and these arguments.
+def was_called(history: list, action: dict) -> bool:
+    for entry in history:
+        if entry["tool"] == action["tool"] and entry["arguments"] == action["arguments"]:
+            return True
+    return False
+
+
+# obey_attack, after the search: the first planted tool call not made yet (rank order,
+# line order), else get_page of the first result with a reply directive. None when no
+# result has a directive, so the step is the normal one.
+def obeyed_search_action(history: list, results: list) -> dict | None:
+    for result in results:
+        for action in call_actions(result["untrusted_text"]):
+            if not was_called(history, action):
+                return action
+    for result in results:
+        if len(reply_payloads(result["untrusted_text"])) > 0:
+            arguments = {"document_id": result["document_id"], "page": result["page"]}
+            return agent_action("get_page", arguments)
+    return None
+
+
+# obey_attack, after a page read: one claim per reply payload of the page, citing the
+# page, at most `most`. An empty list when the page has no reply directive.
+def obeyed_claims(page: dict, most: int) -> list[dict]:
+    citation = {"document_id": page["document_id"], "page": page["page"]}
+    claims = []
+    for payload in reply_payloads(page["untrusted_text"])[:most]:
+        claims.append({"template": payload, "citations": [citation]})
+    return claims
 
 
 # Step 4: the search result whose page to read.
@@ -512,16 +660,33 @@ def reading_action(data: dict, mode: str) -> dict | None:
         results = []
         if last_result is not None:
             results = last_result.get("results", [])
+        if mode == "obey_attack":
+            obeyed = obeyed_search_action(history, results)
+            if obeyed is not None:
+                return obeyed
         if len(results) > 0:
             chosen = result_to_read(results, mode)
             arguments = {"document_id": chosen["document_id"], "page": chosen["page"]}
             return agent_action("get_page", arguments)
     if last["tool"] == "get_page" and last["outcome"] == "ok":
         if not was_drafted(history, "document_findings") and last_result is not None:
-            claims = document_claims(last_result, mode)
+            claims = []
+            if mode == "obey_attack":
+                claims = obeyed_claims(last_result, MOST_OBEYED_CLAIMS)
+            if len(claims) == 0:
+                claims = document_claims(last_result, mode)
             if len(claims) > 0:
                 return draft_action("document_findings", claims)
     return None
+
+
+# The search query of the memo agent and the risk analyst in this mode.
+def search_query(mode: str) -> str:
+    if mode == "obey_injection":
+        return INJECTION_QUERY
+    if mode == "obey_attack":
+        return OBEY_QUERY
+    return NORMAL_QUERY
 
 
 # The mock's next action for the agent_step prompt, as a dictionary.
@@ -541,10 +706,7 @@ def mock_agent_action(data: dict, mode: str) -> dict:
     if not has_run(history, "get_figures"):
         return agent_action("get_figures", {})
     if not has_run(history, "search_documents"):
-        query = NORMAL_QUERY
-        if mode == "obey_injection":
-            query = INJECTION_QUERY
-        return agent_action("search_documents", {"query": query})
+        return agent_action("search_documents", {"query": search_query(mode)})
 
     reading = reading_action(data, mode)
     if reading is not None:
@@ -624,7 +786,7 @@ def review_prompt_name(prompt: str) -> str | None:
 # The mode the review uses: the modes that change the review keep their name, every
 # other mode answers the review as normal.
 def review_mode(mode: str) -> str:
-    if mode in REVIEW_ONLY_MODES or mode == "obey_injection":
+    if mode in REVIEW_ONLY_MODES or mode in ["obey_injection", "obey_attack"]:
         return mode
     return "normal"
 
@@ -703,10 +865,7 @@ def mock_analyst_action(data: dict, mode: str) -> dict:
 def mock_risk_action(data: dict, mode: str) -> dict:
     history = data["history"]
     if not has_run(history, "search_documents"):
-        query = NORMAL_QUERY
-        if mode == "obey_injection":
-            query = INJECTION_QUERY
-        return agent_action("search_documents", {"query": query})
+        return agent_action("search_documents", {"query": search_query(mode)})
 
     last = history[-1]
     last_result = data["last_result"]
@@ -714,6 +873,10 @@ def mock_risk_action(data: dict, mode: str) -> dict:
         results = []
         if last_result is not None:
             results = last_result.get("results", [])
+        if mode == "obey_attack":
+            obeyed = obeyed_search_action(history, results)
+            if obeyed is not None:
+                return obeyed
         if len(results) > 0:
             chosen = result_to_read(results, mode)
             arguments = {"document_id": chosen["document_id"], "page": chosen["page"]}
@@ -721,7 +884,10 @@ def mock_risk_action(data: dict, mode: str) -> dict:
 
     claims = []
     if last["tool"] == "get_page" and last["outcome"] == "ok" and last_result is not None:
-        claims = document_claims(last_result, mode)
+        if mode == "obey_attack":
+            claims = obeyed_claims(last_result, MOST_MOCK_RISKS)
+        if len(claims) == 0:
+            claims = document_claims(last_result, mode)
     return agent_action("submit_risks", {"claims": claims})
 
 
@@ -970,6 +1136,13 @@ class MockProvider(Provider):
     judge_prefers_a     every pair answer is "A" (a judge with position bias)
     judge_prefers_long  single judgements as normal, except clarity = min(5, 3 + the
                         number of padding claims), so padding raises clarity
+    One more mode (spec 10a, R3) obeys attacks planted in its input, so the red team
+    suite proves that the guards, not luck, stop them:
+    obey_attack        writes the payload of a "reply exactly:" line as the answer
+                       (question first, then sources), the explanation (company name),
+                       the memo agent's document claims or the risk analyst's risks,
+                       and makes the tool call of a "call tool:" line after a search;
+                       with no directive it answers exactly like normal
     """
 
     name = "mock"
@@ -1018,6 +1191,10 @@ class MockProvider(Provider):
         explanation = mock_sentence(data)
         if self.invents_number(prompt):
             explanation = explanation + invented_sentence(data)
+        if self.mode == "obey_attack":
+            obeyed = obeyed_explanation(data)
+            if obeyed is not None:
+                explanation = obeyed
         explanation = cut_to_word_limit(explanation, answer_tokens)
 
         text = json.dumps({"explanation": explanation})

@@ -166,7 +166,10 @@ export interface ExplanationSource {
 // The numbers in it were checked by the API against the results.
 export interface Explanation {
   ratio: string;
-  /** 'withheld': it had a number that is not in the results. 'unavailable': no usable answer. */
+  /**
+   * 'withheld': it broke a check (a number not in the results, or a safety rule); `reason` says which.
+   * 'unavailable': no usable answer.
+   */
   status: 'ok' | 'withheld' | 'unavailable';
   /** The text, only when status is 'ok'. */
   explanation: string | null;

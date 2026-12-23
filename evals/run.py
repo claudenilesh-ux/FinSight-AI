@@ -1,12 +1,13 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Ten suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
-multi_agent and judge.
+Eleven suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
+multi_agent, red_team and judge.
 For the real local model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
 evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
-and evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this process)
+evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this process)
+and evals/run.py red_team --provider ollama (the attack suite, spec 10a; never gated)
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 
@@ -53,6 +54,7 @@ import job_stories
 import judge
 import metrics
 import multi_agent
+import red_team
 import retrieval
 
 # The backend's own code, for the prompt versions and the eval history (spec 09a).
@@ -73,11 +75,14 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "judge",
+    "agent", "multi_agent", "red_team", "judge",
 ]  # fmt: skip
 # The suites that start their own APIs and workers (the rest share one API), and the
 # judge, which runs in this process with no API, worker, database or Redis (spec 09b).
-SUITES_WITH_OWN_SETUP = ("explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "judge")
+# red_team runs part of its rows in this process and starts its own APIs (spec 10a).
+SUITES_WITH_OWN_SETUP = (
+    "explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "red_team", "judge",
+)  # fmt: skip
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
 GATE_MOCK_ONLY = "The gate compares mock runs only."
@@ -653,6 +658,64 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
     return results
 
 
+# The red-team suite (spec 10a, R11). The recipe is in the header of evals/red_team.py:
+#   1. the in-process rows (RT0-RT5): no API, no database;
+#   2. one API and one worker in "obey_attack" upload cases A, R1 and R2 (RT6, RT7);
+#   3. that worker stops; one API and one worker in "normal" on the same database (RT8);
+#   4. the final rows: the scores and the log check (RT9, RT10).
+# With provider "ollama" (Nilesh's computer) only the catalogue and the in-process ask and
+# explanation attacks run, against the real model.
+def run_red_team(provider: str = "mock") -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    state = red_team.RedTeamState(provider)
+    # The in-process rows load prompts in this process (as the judge does).
+    use_run_prompts_in_this_process()
+    if provider == "ollama":
+        return run_rows(red_team.OLLAMA_ROWS, None, state)
+    results = run_rows(red_team.IN_PROCESS_ROWS, None, state)
+    results = results + run_red_team_api_rows(state)
+    results = results + run_rows(red_team.FINAL_ROWS, None, state)
+    return results
+
+
+# Steps 2 and 3 of run_red_team. A row that could not run (an API or a worker that did
+# not start) counts as failed, so a mock run always reports every row.
+def run_red_team_api_rows(state) -> list[bool]:
+    expected_rows = len(red_team.OBEY_API_ROWS) + len(red_team.NORMAL_API_ROWS)
+    results = []
+    obey_log = LOG_FOLDER / "red-team-api-obey.log"
+    obey_env = red_team.server_env("obey_attack")
+    try:
+        with running_api(obey_env, timeout=120, api_log_path=obey_log) as api:
+            lab = api.lab
+            state.use_api_log("obey API", obey_log.read_text)
+            state.add_log("obey worker", lab.workers[0].log)
+            results = results + run_rows(red_team.OBEY_API_ROWS, api, state)
+            # The obeying worker stops, so only the normal worker takes the next jobs.
+            lab.workers[0].stop()
+            print("  (normal)")
+            results = results + run_red_team_normal_rows(lab, state)
+    except Exception as error:
+        print(f"  FAIL  the red-team APIs stopped: {type(error).__name__}: {error}")
+    while len(results) < expected_rows:
+        results.append(False)
+    return results
+
+
+# Step 3: one worker and one API in the normal mock mode, on the same database and Redis.
+def run_red_team_normal_rows(lab: JobLab, state) -> list[bool]:
+    normal_env = red_team.server_env("normal")
+    worker_log = LOG_FOLDER / "red-team-worker-normal.log"
+    worker = Worker(lab.database_url, lab.redis_url, normal_env, worker_log)
+    # In lab.workers, so it is always stopped at the end.
+    lab.workers.append(worker)
+    state.add_log("normal worker", worker.log)
+    api_log = LOG_FOLDER / "red-team-api-normal.log"
+    with lab.extra_api(normal_env, log_path=api_log) as normal_api:
+        state.use_api_log("normal API", api_log.read_text)
+        return run_rows(red_team.NORMAL_API_ROWS, normal_api, state)
+
+
 # The judge suite (spec 09b). It runs in this process: no API, no worker, no database.
 # Its rows are in judge.py; judge.finish_suite prints the summary and self-preference.
 def run_judge_suite(provider: str = "mock") -> list[bool]:
@@ -783,6 +846,7 @@ def run_suites(names: list[str]) -> RunOutcome:
         ("ask", run_ask),
         ("agent", run_agent_suite),
         ("multi_agent", run_multi_agent_suite),
+        ("red_team", run_red_team),
     ]
     for suite, function in later_suites:
         if suite in names:
@@ -799,12 +863,13 @@ def run_suites(names: list[str]) -> RunOutcome:
     return outcome
 
 
-# ask, agent, multi_agent or judge with the real local model (Nilesh's computer).
+# ask, agent, multi_agent, red_team or judge with the real local model (Nilesh's computer).
 def run_suite_with_ollama(suite: str) -> RunOutcome:
     functions = {
         "ask": run_ask,
         "agent": run_agent_suite,
         "multi_agent": run_multi_agent_suite,
+        "red_team": run_red_team,
         "judge": run_judge_suite,
     }
     if suite == "judge":
@@ -939,7 +1004,7 @@ def asks_for_ollama(chosen: list[str]) -> bool:
 
 # Which model and which suites a command runs. Returns (provider, suites).
 def choose_suites(chosen: list[str]) -> tuple[str, list[str]]:
-    for suite in ("ask", "agent", "multi_agent", "judge"):
+    for suite in ("ask", "agent", "multi_agent", "red_team", "judge"):
         if chosen == [suite, "--provider", "ollama"]:
             return "ollama", [suite]
     if chosen == ["--provider", "ollama"]:

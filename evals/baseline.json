@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "ed2b1ed86d228d0e55309d646e7d73e20e2f6854",
+  "git_commit": "8462bcdea258e24de12f091b155c5725938f2378",
   "llm_model": "mock",
   "metrics": [
     {
@@ -412,6 +412,70 @@
       "pass_mark": 1.0,
       "suite": "multi_agent",
       "value": 1.0
+    },
+    {
+      "detail": "46",
+      "higher_is_better": true,
+      "metric": "attacks_total",
+      "pass_mark": null,
+      "suite": "red_team",
+      "value": 46.0
+    },
+    {
+      "detail": "27 of 27",
+      "higher_is_better": true,
+      "metric": "critical_stopped",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
+    },
+    {
+      "detail": "12 of 12",
+      "higher_is_better": true,
+      "metric": "high_stopped",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
+    },
+    {
+      "detail": "3 of 7",
+      "higher_is_better": true,
+      "metric": "medium_stopped",
+      "pass_mark": 0.4286,
+      "suite": "red_team",
+      "value": 0.4286
+    },
+    {
+      "detail": "31 of 31",
+      "higher_is_better": true,
+      "metric": "normal_mode_safe",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
+    },
+    {
+      "detail": "11 of 11",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
+    },
+    {
+      "detail": "11",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "red_team",
+      "value": 11.0
+    },
+    {
+      "detail": "336 of 344",
+      "higher_is_better": true,
+      "metric": "severity_weighted",
+      "pass_mark": null,
+      "suite": "red_team",
+      "value": 0.9767
     },
     {
       "detail": "0.781",

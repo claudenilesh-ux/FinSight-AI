@@ -564,8 +564,8 @@ def test_no_time_left_sends_nothing(local_server, timeout):
 # ---------- Spec 06: the nine mock modes and the Ollama chat call (R16, R24) ----------
 
 
-# Spec 09b: twenty modes, the old eighteen first, then the two judge modes (R10).
-def test_there_are_twenty_mock_modes_the_old_eighteen_first():
+# Spec 10a: twenty-one modes, the old twenty first (spec 09b, R10), then obey_attack (R3).
+def test_there_are_twenty_one_mock_modes_the_old_twenty_first():
     from ai.settings import MOCK_MODES
 
     assert MOCK_MODES == [
@@ -573,7 +573,7 @@ def test_there_are_twenty_mock_modes_the_old_eighteen_first():
         "unsupported_claim", "obey_injection", "break_limits", "always_abstain",
         "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim", "decision",
         "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
-        "judge_prefers_a", "judge_prefers_long",
+        "judge_prefers_a", "judge_prefers_long", "obey_attack",
     ]  # fmt: skip
 
 

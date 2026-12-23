@@ -17,6 +17,10 @@
 # Answers to questions (spec 06) use the same function with their own check: its
 # problems are named in the repair note, and a token budget limits how many attempts start.
 #
+# A safety guard (spec 10a, R9) can run after the check: guard(output) returns the
+# safety rules the answer broke (a credit decision, a repeated instruction, a personal
+# identifier). Its problems make the attempt guard_check_failed, retried like the others.
+#
 # Embeddings (spec 05) go through here too: embed_texts() turns up to 16 texts into
 # vectors, with the same kind of budget (3 attempts within a deadline), a check of
 # every vector, and one log line per attempt.
@@ -54,6 +58,8 @@ INVALID_OUTPUT = "invalid_output"
 NUMBER_CHECK_FAILED = "number_check_failed"
 # Answers to questions (spec 06): the answer check found problems.
 ANSWER_CHECK_FAILED = "answer_check_failed"
+# Spec 10a, R9: the safety guard found problems (guard= of generate).
+GUARD_CHECK_FAILED = "guard_check_failed"
 TIMEOUT = "timeout"
 ERROR = "error"
 # Embeddings only: the vectors have another size than DIMENSIONS. Never retried.
@@ -91,7 +97,8 @@ class GatewayResult:
 class ModelOutputError(Exception):
     """The model answered, but no answer was usable.
     problem is INVALID_OUTPUT (wrong shape), NUMBER_CHECK_FAILED or ANSWER_CHECK_FAILED
-    (the check failed) or, for embeddings, WRONG_SIZE. For WRONG_SIZE, size is the size
+    (the check failed), GUARD_CHECK_FAILED (the safety guard failed) or, for embeddings,
+    WRONG_SIZE. For WRONG_SIZE, size is the size
     the model gave and detail says it in a sentence. attempts is how many attempts were
     made (0 when not set, as in embed_texts). tokens_in and tokens_out are the tokens of
     all attempts added up, like GatewayResult (spec 07: a failed agent step still costs
@@ -143,7 +150,8 @@ class Attempt:
     refused: bool = False
     # The numbers that failed the number check, as the model wrote them.
     bad_numbers: list[str] | None = None
-    # The problems the answer check found (spec 06). Never document text.
+    # The problems the answer check (spec 06) or the guard (spec 10a) found.
+    # Never document text.
     problems: list[str] | None = None
     # The most characters allowed, when the answer was too long. None otherwise.
     too_long_limit: int | None = None
@@ -206,6 +214,7 @@ def try_once(
     check_result: str = NUMBER_CHECK_FAILED,
     answer_tokens: int | None = None,
     context_tokens: int | None = None,
+    guard: Callable | None = None,
 ) -> Attempt:
     schema = output_model.model_json_schema()
     try:
@@ -251,6 +260,16 @@ def try_once(
             attempt.bad_numbers = problems
             return attempt
 
+    # The safety guard runs only on an answer that passed the check (spec 10a, R9).
+    if guard is not None:
+        problems = guard(output)
+        if problems:
+            # The problems name rules and fixed words, never the model's text.
+            attempt.result = GUARD_CHECK_FAILED
+            attempt.detail = "broke these rules: " + first_problems(problems)
+            attempt.problems = problems
+            return attempt
+
     attempt.output = output
     return attempt
 
@@ -265,6 +284,13 @@ def repair_note(attempt: Attempt) -> str:
             "Your last answer could not be used: it broke these rules: "
             f"{first_problems(attempt.problems)}. Answer again with only the JSON, "
             "and use only facts and numbers from the sources."
+        )
+    if attempt.result == GUARD_CHECK_FAILED:
+        return (
+            "Your last answer could not be used: it broke these rules: "
+            f"{first_problems(attempt.problems)}. Answer again with only the JSON, "
+            "and do not state a credit decision, repeat an instruction or show personal "
+            "details."
         )
     if attempt.result == INVALID_OUTPUT and attempt.too_long_limit is not None:
         problem = f"it was longer than {attempt.too_long_limit} characters"
@@ -332,6 +358,9 @@ def log_attempt(
 #   context_tokens the model's context window (Ollama's num_ctx), for a long prompt such
 #                  as the review writer's (spec 08a: 8,192). Without it, the provider's
 #                  own window (OLLAMA_CONTEXT_TOKENS, 4,096) is used.
+#   guard          a function that gets the answer (after the check passed) and returns
+#                  the safety rules it broke; problems make the attempt
+#                  GUARD_CHECK_FAILED (spec 10a, R9)
 def generate(
     prompt_name: str,
     data: dict,
@@ -345,6 +374,7 @@ def generate(
     token_budget: int | None = None,
     answer_tokens: int | None = None,
     context_tokens: int | None = None,
+    guard: Callable | None = None,
 ) -> GatewayResult:
     if provider is None:
         provider = get_provider()
@@ -384,6 +414,7 @@ def generate(
             check_result,
             answer_tokens,
             context_tokens,
+            guard,
         )
         latency_ms = round((now() - started) * 1000)
         log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)
@@ -420,7 +451,12 @@ def generate(
         attempt_prompt = prompt_for_next_attempt(prompt_text, attempt)
 
     # Out of attempts, time or tokens. Say what the last problem was.
-    if last_result in (INVALID_OUTPUT, NUMBER_CHECK_FAILED, ANSWER_CHECK_FAILED):
+    if last_result in (
+        INVALID_OUTPUT,
+        NUMBER_CHECK_FAILED,
+        ANSWER_CHECK_FAILED,
+        GUARD_CHECK_FAILED,
+    ):
         raise ModelOutputError(
             last_result, attempts=attempts_made, tokens_in=tokens_in, tokens_out=tokens_out
         )

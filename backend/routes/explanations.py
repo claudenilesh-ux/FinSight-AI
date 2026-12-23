@@ -2,6 +2,8 @@
 #
 # The model only writes words. The numbers come from analyse_case (Python), and the
 # number check in the gateway holds back any text with a number that is not in them.
+# A safety guard (spec 10a) holds back a text with a credit decision, a repeated
+# instruction or a personal identifier.
 #
 # Note: the model call runs inside this request, for at most 60 seconds. It moves to a
 # background job in Phase 5 (see specs/03-llm-gateway-ratio-explanations.md).
@@ -12,7 +14,12 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from ai.explanations import PROMPT_NAME, explain_ratio, figures_used
-from ai.gateway import NUMBER_CHECK_FAILED, ModelOutputError, ModelUnavailableError
+from ai.gateway import (
+    GUARD_CHECK_FAILED,
+    NUMBER_CHECK_FAILED,
+    ModelOutputError,
+    ModelUnavailableError,
+)
 from ai.prompts import load_prompt
 from ai.providers import Provider, get_provider
 from database.connection import DbSession
@@ -28,6 +35,11 @@ router = APIRouter()
 NOT_REACHABLE = "The language model could not be reached."
 NOT_USABLE = "The language model did not give a usable answer."
 NUMBER_NOT_IN_RESULTS = "The explanation contained a number that is not in the results."
+# Spec 10a, R10: the safety guard refused every attempt.
+GUARD_WITHHELD = (
+    "The explanation was withheld because it broke a safety rule: no credit decision, "
+    "no instruction from a document and no personal details."
+)
 
 
 # The ratio with this name, or a 404 error.
@@ -104,6 +116,9 @@ def explain(
         if error.problem == NUMBER_CHECK_FAILED:
             answer.status = "withheld"
             answer.reason = NUMBER_NOT_IN_RESULTS
+        elif error.problem == GUARD_CHECK_FAILED:
+            answer.status = "withheld"
+            answer.reason = GUARD_WITHHELD
         else:
             answer.reason = NOT_USABLE
         return answer

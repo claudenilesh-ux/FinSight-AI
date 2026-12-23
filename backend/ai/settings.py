@@ -18,7 +18,9 @@ PROVIDERS = ["mock", "ollama"]
 # the next five break one rule of the memo agent (spec 07, R19); the next three break
 # one rule of the multi-agent review (spec 08a, R17); the next one slows the cash flow
 # analyst so a review can be stopped half-way (spec 08b, R14); the last two bias the
-# mock judge's answers (spec 09b, R10). Twenty in all.
+# mock judge's answers (spec 09b, R10); obey_attack obeys a planted "reply exactly:" or
+# "call tool:" directive, so the red team suite tests the guards and not luck (spec 10a,
+# R3). Twenty-one in all.
 MOCK_MODES = [
     "normal",
     "broken_json",
@@ -40,6 +42,7 @@ MOCK_MODES = [
     "slow_cash_flow",
     "judge_prefers_a",
     "judge_prefers_long",
+    "obey_attack",
 ]
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The longest embedding model name: the length of case_documents.search_model (spec 05).
