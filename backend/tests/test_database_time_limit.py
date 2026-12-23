@@ -197,10 +197,16 @@ def test_the_worker_waits_longer_than_the_api(monkeypatch):
     # monkeypatch puts the API's limit back after the test.
     monkeypatch.setattr(database.connection, "query_seconds", API_QUERY_SECONDS)
 
+    def do_nothing():
+        pass
+
     async def stop_here():
         raise RuntimeError("far enough")
 
     monkeypatch.setattr(worker, "start_first_pool", stop_here)
+    # The real ones change the shared "jobs" and "ai" loggers, which other tests check.
+    monkeypatch.setattr(worker, "set_up_job_logging", do_nothing)
+    monkeypatch.setattr(worker, "set_up_ai_logging", do_nothing)
     with pytest.raises(RuntimeError, match="far enough"):
         asyncio.run(worker.startup({}))
     assert database.connection.query_seconds == DATABASE_WORK_SECONDS
