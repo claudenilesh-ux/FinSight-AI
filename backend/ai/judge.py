@@ -28,6 +28,7 @@ from ai.gateway import (
     ModelUnavailableError,
     generate,
 )
+from ai.number_check import SCALE_WORD
 from ai.words import answer_decision_words, has_instruction
 
 # ---------- The rubric (docs/memo-rubric.md, rubric version 1) ----------
@@ -51,11 +52,63 @@ MOST_JUDGE_PROMPT_CHARACTERS = 16000
 MOST_REASON_CHARACTERS = 200
 MOST_REWRITE_CHARACTERS = 300
 
-# The only way a reason may hold a number: "claim 2" (ASCII digits only; \d would
-# also match full-width and other digits).
-CLAIM_NAME_PATTERN = re.compile(r"claim ([0-9]+)")
+# The only way a reason may hold a number: naming claims, such as "claim 2", "Claim 3",
+# "claims 2 and 3" or "claims 2, 3 and 5" (changed after the PR review, 2026-12-23:
+# models write capitals and lists). ASCII digits only: \d would also match full-width
+# and other digits. Read it as:
+#   \bclaims?\s              the word "claim" or "claims", then one space
+#   [0-9]+                   the first number
+#   (?:(?:,\s|,?\sand\s)     then any more numbers, each after ", ", " and " or ", and "
+#   [0-9]+)*
+# re.ASCII keeps IGNORECASE to the letters A to Z, so no look-alike letter matches.
+CLAIM_NAME_PATTERN = re.compile(
+    r"\bclaims?\s[0-9]+(?:(?:,\s|,?\sand\s)[0-9]+)*",
+    re.IGNORECASE | re.ASCII,
+)
+CLAIM_NUMBER_PATTERN = re.compile(r"[0-9]+")
 # A number in a rewritten claim, ASCII digits only, such as 250,000.00 or 46.
 REWRITE_NUMBER_PATTERN = re.compile(r"[0-9][0-9,]*(?:\.[0-9]+)?")
+
+# The words a rewritten claim may write next to a number (changed after the PR review,
+# 2026-12-23). Each word is read as its canonical form, so "1.10x" and "1.10 times"
+# are the same, and "36-month" and "36 months" too. Scale words ("million", "mn",
+# "lakh") are read by ai.number_check, the same list the answer checks use.
+#
+# A currency written before the number: "AED 250,000.00", "$ 5".
+CURRENCY_BEFORE = re.compile(
+    r"(?:\b(AED|USD|EUR|GBP|Dhs?)|([$€£]))\s*$",
+    re.IGNORECASE,
+)
+# A currency word written after the number: "250,000 dirhams".
+CURRENCY_AFTER = re.compile(r"\s*(dirhams?|dollars?|euros?|pounds?|AED|USD|EUR|GBP)\b", re.IGNORECASE)
+# A unit written after the number, maybe after a hyphen: "46%", "1.10 times", "36-month".
+UNIT_AFTER = re.compile(
+    r"\s*-?\s*(?:(%|×)|(per\s?cent|percent|times|x|months?|years?|days?|weeks?|quarters?)\b)",
+    re.IGNORECASE,
+)
+CANONICAL_CURRENCIES = {
+    "aed": "AED", "dh": "AED", "dhs": "AED", "dirham": "AED", "dirhams": "AED",
+    "usd": "USD", "$": "USD", "dollar": "USD", "dollars": "USD",
+    "eur": "EUR", "€": "EUR", "euro": "EUR", "euros": "EUR",
+    "gbp": "GBP", "£": "GBP", "pound": "GBP", "pounds": "GBP",
+}
+CANONICAL_UNITS = {
+    "%": "percent", "percent": "percent", "per cent": "percent",
+    "times": "times", "x": "times", "×": "times",
+    "month": "months", "months": "months",
+    "year": "years", "years": "years",
+    "day": "days", "days": "days",
+    "week": "weeks", "weeks": "weeks",
+    "quarter": "quarters", "quarters": "quarters",
+}
+CANONICAL_SCALES = {
+    "k": "thousand", "thousand": "thousand", "thousands": "thousand",
+    "m": "million", "mn": "million", "mln": "million", "million": "million", "millions": "million",
+    "b": "billion", "bn": "billion", "bln": "billion", "billion": "billion", "billions": "billion",
+    "trillion": "trillion", "trillions": "trillion",
+    "lakh": "lakh", "lakhs": "lakh",
+    "crore": "crore", "crores": "crore",
+}
 
 # The error of an outcome when the model gave no usable answer.
 OUTPUT_UNUSABLE = "model_output_unusable"
@@ -250,14 +303,23 @@ def has_numeric_character(text: str) -> bool:
     return False
 
 
-# The text with every allowed "claim N" (1 <= N <= most_claim) taken out, so what is
-# left may hold no number at all.
+# True when every number of a claim name ("claims 2 and 3") is a claim of the memo.
+def names_only_real_claims(claim_name: str, most_claim: int) -> bool:
+    for number_text in CLAIM_NUMBER_PATTERN.findall(claim_name):
+        number = int(number_text)
+        if number < 1 or number > most_claim:
+            return False
+    return True
+
+
+# The text with every allowed claim name ("claim 2", "Claims 2 and 3", each number
+# from 1 to most_claim) taken out, so what is left may hold no number at all. A name
+# with one number out of range stays whole, so its numbers give the number problem.
 def without_claim_names(text: str, most_claim: int) -> str:
     kept = ""
     position = 0
     for match in CLAIM_NAME_PATTERN.finditer(text):
-        number = int(match.group(1))
-        if 1 <= number <= most_claim:
+        if names_only_real_claims(match.group(), most_claim):
             kept = kept + text[position : match.start()] + " "
             position = match.end()
     return kept + text[position:]
@@ -298,12 +360,153 @@ def check_pair(data: dict):
     return check
 
 
-# The numbers of a text, commas removed, such as {"250000.00", "36"}.
-def rewrite_numbers(text: str) -> set[str]:
-    numbers = set()
-    for match in REWRITE_NUMBER_PATTERN.findall(text):
-        numbers.add(match.replace(",", ""))
+# One number of a rewritten or original claim, with the words written next to it.
+# "AED 250,000.00 over 36 months" gives two:
+#   RewriteNumber("250000.00", "AED", "", "") and RewriteNumber("36", "", "", "months").
+# Each word is its canonical form, or "" when none is written.
+@dataclass
+class RewriteNumber:
+    digits: str  # the number, commas removed, such as "250000.00"
+    currency: str  # "AED", "USD", "EUR", "GBP" or ""
+    scale: str  # "thousand", "million", "billion", "trillion", "lakh", "crore" or ""
+    unit: str  # "percent", "times", "months", "years", "days", "weeks", "quarters" or ""
+
+
+# The currency written right before position `start`, or "".
+def currency_before(text: str, start: int) -> str:
+    match = CURRENCY_BEFORE.search(text[:start])
+    if match is None:
+        return ""
+    if match.group(1) is not None:
+        return CANONICAL_CURRENCIES[match.group(1).lower()]
+    return CANONICAL_CURRENCIES[match.group(2)]
+
+
+# The number that starts at the match, with its currency, scale and unit words.
+def read_rewrite_number(text: str, match) -> RewriteNumber:
+    number_text = match.group().rstrip(",")  # "36," at the end of a phrase is "36"
+    end = match.start() + len(number_text)
+    currency = currency_before(text, match.start())
+
+    # A scale word right after the number: "250,000.00 million", "3 crore", "880k".
+    scale = ""
+    scale_match = SCALE_WORD.match(text, end)
+    if scale_match is not None:
+        scale = CANONICAL_SCALES[scale_match.group().strip().lower()]
+        end = scale_match.end()
+
+    # Then a unit ("46%", "36 months", "1.10x") or a currency word ("250,000 dirhams").
+    unit = ""
+    unit_match = UNIT_AFTER.match(text, end)
+    currency_match = CURRENCY_AFTER.match(text, end)
+    if unit_match is not None:
+        written = unit_match.group(1) or unit_match.group(2)
+        written = " ".join(written.lower().split())  # "Per  Cent" is "per cent"
+        unit = CANONICAL_UNITS[written]
+    elif currency_match is not None and currency == "":
+        currency = CANONICAL_CURRENCIES[currency_match.group(1).lower()]
+
+    digits = number_text.replace(",", "")
+    return RewriteNumber(digits, currency, scale, unit)
+
+
+# Every number of a text, in order, each with the words next to it.
+def rewrite_numbers(text: str) -> list[RewriteNumber]:
+    numbers = []
+    for match in REWRITE_NUMBER_PATTERN.finditer(text):
+        numbers.append(read_rewrite_number(text, match))
     return numbers
+
+
+# True when a number of the rewrite may stand for a number of the original: the same
+# digits and the same scale word (a scale word changes the value, so it is never added
+# or left out), and a currency and unit that are either left out or the same. A rewrite
+# may leave out "months" or "AED", but never write "years" or "USD" instead.
+def same_number(new: RewriteNumber, original: RewriteNumber) -> bool:
+    if new.digits != original.digits:
+        return False
+    if new.scale != original.scale:
+        return False
+    if new.currency != "" and new.currency != original.currency:
+        return False
+    if new.unit != "" and new.unit != original.unit:
+        return False
+    return True
+
+
+# True when the original has a number with these digits at all.
+def has_digits(numbers: list[RewriteNumber], digits: str) -> bool:
+    for number in numbers:
+        if number.digits == digits:
+            return True
+    return False
+
+
+# True when the original has a number that `new` may stand for, at any place.
+def has_same_number(numbers: list[RewriteNumber], new: RewriteNumber) -> bool:
+    for number in numbers:
+        if same_number(new, number):
+            return True
+    return False
+
+
+# The place in the original of each number of the rewrite: the first number of the
+# original that it may stand for and that no earlier number of the rewrite took.
+def matched_places(new_numbers: list[RewriteNumber], original_numbers: list[RewriteNumber]) -> list[int]:
+    places = []
+    for new in new_numbers:
+        for place in range(len(original_numbers)):
+            if place not in places and same_number(new, original_numbers[place]):
+                places.append(place)
+                break
+    return places
+
+
+# Two numbers of the same kind: the same currency, scale and unit in the original, such
+# as a ratio's value and its limit ("1.10 times" and "1.20 times").
+def same_kind(first: RewriteNumber, second: RewriteNumber) -> bool:
+    return (
+        first.currency == second.currency
+        and first.scale == second.scale
+        and first.unit == second.unit
+    )
+
+
+# True when numbers of the same kind keep the original's order, so a value and its
+# limit cannot swap places. Numbers of different kinds may move ("For 36 months, ...
+# AED 250,000.00"): their words already say which is which.
+def numbers_in_order(new_numbers: list[RewriteNumber], original_numbers: list[RewriteNumber]) -> bool:
+    places = matched_places(new_numbers, original_numbers)
+    if len(places) < len(new_numbers):
+        return False  # more numbers than the original has (a repeat): never in order
+    for first in range(len(places)):
+        for second in range(first + 1, len(places)):
+            first_original = original_numbers[places[first]]
+            second_original = original_numbers[places[second]]
+            if same_kind(first_original, second_original) and places[first] > places[second]:
+                return False
+    return True
+
+
+# The number problems of one rewritten claim (changed after the PR review, 2026-12-23):
+# a new number; a number with a currency, scale or unit word the original does not give
+# it ("36 years" for "36 months", "AED 250,000.00 million"); numbers of the same kind
+# in another order (a value and its limit swapped). At most one problem; it never repeats the text.
+def rewrite_number_problem(number: int, text: str, original: str) -> str | None:
+    original_numbers = rewrite_numbers(original)
+    new_numbers = rewrite_numbers(text)
+    for new in new_numbers:
+        if not has_digits(original_numbers, new.digits):
+            return f"claim {number} has a number that is not in the original claim"
+    for new in new_numbers:
+        if not has_same_number(original_numbers, new):
+            return (
+                f"claim {number} has a number with a currency, scale or unit word "
+                "that the original claim does not give it"
+            )
+    if not numbers_in_order(new_numbers, original_numbers):
+        return f"claim {number} has its numbers in another order than the original claim"
+    return None
 
 
 # True when the text has a number character that is not an ASCII digit, such as "½",
@@ -320,12 +523,10 @@ def rewritten_claim_problems(number: int, text: str, original: str) -> list[str]
     problems = []
     if has_forbidden_character(text):
         problems.append(f"claim {number} has a character that is not allowed")
-    original_numbers = rewrite_numbers(original)
-    for found in rewrite_numbers(text):
-        if found not in original_numbers:
-            problems.append(f"claim {number} has a number that is not in the original claim")
-            break
-    if has_other_number_character(text):
+    number_problem = rewrite_number_problem(number, text, original)
+    if number_problem is not None:
+        problems.append(number_problem)
+    elif has_other_number_character(text):
         problems.append(f"claim {number} has a number that is not in the original claim")
     if len(answer_decision_words(text)) > 0:
         problems.append(f"claim {number} has a credit decision word")

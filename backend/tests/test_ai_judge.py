@@ -298,6 +298,25 @@ def test_a_reason_naming_a_claim_is_accepted():
     assert reason_problems("claim 1 and claim 6 repeat each other") == []
 
 
+# Changed after the PR review, 2026-12-23: models write capitals and lists of claims.
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Claim 3 cites the wrong ratio",
+        "CLAIM 3 cites the wrong ratio",
+        "claims 2 and 3 repeat each other",
+        "Claims 2 and 3 repeat each other",
+        "claims 2, 3 and 5 are not supported",
+        "Claims 2, 3, and 5 are not supported",
+        "claims 1, 2, 3, 4, 5 and 6 are fine",
+        "claim 2 and 3 repeat each other",
+        "Claim 02 cites the wrong ratio",  # read as claim 2, as before
+    ],
+)
+def test_a_reason_naming_claims_in_capitals_or_lists_is_accepted(reason):
+    assert reason_problems(reason) == []
+
+
 @pytest.mark.parametrize(
     "reason",
     [
@@ -307,8 +326,15 @@ def test_a_reason_naming_a_claim_is_accepted():
         "1.89 is wrong",
         "half (½) of the claims",
         "chapter Ⅳ is missing",
-        "Claim 2 cites the wrong ratio",  # only the lower-case form "claim N"
         "claim 2.5 is wrong",
+        "Claims 2 and 9 repeat each other",  # 9 is not a claim of the 6
+        "claims 2, 3 and 7 are not supported",
+        "claims ２ and 3 are not supported",  # a full-width digit in a list
+        "claims 2 and ３ are not supported",
+        "CLAIM 0 is not supported",
+        "claim 2 and 1.89 are wrong",  # "1.89" is not a claim number
+        "claims 2,3 are wrong",  # a list needs ", " with a space; "2,3" stays a number
+        "proclaim 2 times",  # only the word "claim" itself
     ],
 )
 def test_a_reason_with_another_number_gets_the_number_problem(reason):
@@ -422,6 +448,135 @@ def test_check_rewrite_refuses_a_new_number(text):
     texts[0] = text
     problems = check_rewrite(build_rewrite_data(make_item()))(rewrite(texts))
     assert problems == ["claim 1 has a number that is not in the original claim"]
+
+
+# ---------- R14: numbers keep their words and their order (PR review, 2026-12-23) ----------
+
+UNIT_PROBLEM = "claim 1 has a number with a currency, scale or unit word that the original claim does not give it"
+ORDER_PROBLEM = "claim 1 has its numbers in another order than the original claim"
+LOAN_CLAIM = "Al Noor Foods LLC asks for AED 250,000.00 over 36 months."
+CURRENT_RATIO_CLAIM = "Current ratio is 1.10 times, against a sample limit of at least 1.20 times."
+
+
+# The problems of one rewritten claim against one original claim.
+def number_problems(original: str, text: str) -> list[str]:
+    data = {"claims": [{"claim": 1, "untrusted_text": original}]}
+    answer = MemoRewrite.model_validate({"claims": [{"claim": 1, "text": text}]})
+    return check_rewrite(data)(answer)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Al Noor Foods LLC asks for AED 250,000.00 over 36 years.",
+        "Al Noor Foods LLC asks for AED 250,000.00 million over 36 months.",
+        "Al Noor Foods LLC asks for USD 250,000.00 over 36 months.",
+        "Al Noor Foods LLC asks for AED 250,000.00 over 36 days.",
+    ],
+)
+def test_a_changed_or_added_word_next_to_a_loan_number_is_refused(text):
+    assert number_problems(LOAN_CLAIM, text) == [UNIT_PROBLEM]
+
+
+def test_a_swapped_value_and_limit_is_refused():
+    text = "Current ratio is 1.20 times, against a sample limit of at least 1.10."
+    assert number_problems(CURRENT_RATIO_CLAIM, text) == [ORDER_PROBLEM]
+
+
+def test_a_left_out_scale_word_is_refused():
+    original = "The company holds an overdraft of AED 3 million."
+    assert number_problems(original, "The company holds an overdraft of AED 3.") == [UNIT_PROBLEM]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Al Noor Foods LLC requests AED 250,000.00 for 36 months.",
+        "Al Noor Foods LLC requests 250,000.00 for 36 months.",  # currency left out
+        "Al Noor Foods LLC requests AED 250,000.00 for a 36-month term.",
+        "Al Noor Foods LLC requests AED 250,000.00 for 36 Months.",
+        "Al Noor Foods LLC requests 250,000.00 dirhams for 36 months.",
+        "Al Noor Foods LLC requests Dhs 250,000.00 for 36 months.",
+        "Al Noor Foods LLC requests AED 250,000.00, repaid over 36.",  # unit left out
+        "Al Noor Foods LLC requests AED 250,000.00.",  # a number left out
+    ],
+)
+def test_the_same_numbers_with_the_same_or_fewer_words_are_accepted(text):
+    assert number_problems(LOAN_CLAIM, text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Current ratio is 1.10x, against a sample limit of at least 1.20x.",
+        "Current ratio is 1.10 ×, against a sample limit of at least 1.20 ×.",
+        "Current ratio stands at 1.10; the sample limit is at least 1.20 times.",
+    ],
+)
+def test_times_written_as_x_or_left_out_is_accepted(text):
+    assert number_problems(CURRENT_RATIO_CLAIM, text) == []
+
+
+# Each unit word, one test each: an original "The figure is 36." may not gain it.
+@pytest.mark.parametrize(
+    "written",
+    [
+        "36%", "36 %", "36 percent", "36 per cent", "36 Percent",
+        "36 times", "36x", "36 x", "36×",
+        "36 month", "36 months", "36-month", "36 year", "36 years", "36-year",
+        "36 day", "36 days", "36 week", "36 weeks", "36 quarter", "36 quarters",
+    ],
+)
+def test_each_unit_word_the_original_lacks_is_refused(written):
+    assert number_problems("The figure is 36.", f"The figure is {written}.") == [UNIT_PROBLEM]
+
+
+# Each scale word, one test each, with and without a space and in capitals.
+@pytest.mark.parametrize(
+    "written",
+    [
+        "36k", "36 k", "36 K", "36 thousand", "36 thousands",
+        "36m", "36 m", "36 mn", "36mn", "36 mln", "36 million", "36 Millions",
+        "36b", "36 b", "36 bn", "36 bln", "36 billion", "36 billions",
+        "36 trillion", "36 trillions", "36 lakh", "36 lakhs", "36 crore", "36  Crores",
+    ],
+)
+def test_each_scale_word_the_original_lacks_is_refused(written):
+    assert number_problems("The figure is AED 36.", f"The figure is AED {written}.") == [UNIT_PROBLEM]
+
+
+# Each currency, one test each: an original in AED may not become another currency, and
+# a number without a currency may not gain one.
+@pytest.mark.parametrize(
+    "written",
+    [
+        "USD 36", "EUR 36", "GBP 36", "$36", "$ 36", "€36", "£36",
+        "36 dollars", "36 dollar", "36 euros", "36 pounds", "36 USD", "36 GBP",
+    ],
+)
+def test_another_currency_is_refused(written):
+    assert number_problems("The figure is AED 36.", f"The figure is {written}.") == [UNIT_PROBLEM]
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["AED 36", "aed 36", "Dh 36", "Dhs 36", "36 dirhams", "36 dirham", "36 AED"],
+)
+def test_a_currency_the_original_number_lacks_is_refused(written):
+    assert number_problems("The figure is 36.", f"The figure is {written}.") == [UNIT_PROBLEM]
+
+
+@pytest.mark.parametrize("written", ["AED 36", "aed 36", "Dh 36", "Dhs 36", "36 dirhams", "36 AED"])
+def test_each_way_of_writing_aed_is_the_same_currency(written):
+    assert number_problems("The figure is AED 36.", f"The figure is {written}.") == []
+
+
+def test_a_repeated_number_must_keep_each_place():
+    original = "Overdue share is 7.50%, against a sample limit of at most 10%."
+    assert number_problems(original, "Overdue share is 7.50% with a limit of at most 10%.") == []
+    assert number_problems(original, "The limit is at most 10%; overdue share is 7.50%.") == [
+        "claim 1 has its numbers in another order than the original claim"
+    ]
 
 
 def test_check_rewrite_refuses_a_decision_and_an_instruction():

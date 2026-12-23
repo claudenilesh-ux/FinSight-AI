@@ -4,6 +4,8 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **A model's wording varies: accept every harmless form of a reference ("Claim 3", "claims 2 and 3"), and check each number together with its currency, scale and unit word, not as bare digits.** The judge refused "Claim 3", and the rewrite check accepted "36 months" changed to "36 years". Found by the GitHub review (2026-12-23).
+- **Before quoting a line from a sample page in a spec, check its position against the prompt's cut of the page.** Gold memos quoted figures past character 600 of a page cut at 600. Found by the spec verifier (2026-12-23).
 - **Before subtracting one figure from another, refuse a total below zero: minus a minus adds.** Current liabilities of (800) made "Debts due later" 1,900 out of 1,100, with no warning. Found by the GitHub review (2026-12-23).
 - **Test drawings with a very small, a zero and a negative amount, and check that the lengths reach the screen, not only the function that works them out.** Amounts below 0.7% of the scale were invisible, a small loss crossed the zero line, and no test noticed a removed length. Found by the verifier and the GitHub review (2026-12-23).
 - **When a check compares an old and a new value, also compare the rule that says which way is better; a flipped direction makes a worse value look better.** Flipping `higher_is_better` in `baseline.json` passed the gate and the check against `main`. Found by the verifier (2026-12-22).

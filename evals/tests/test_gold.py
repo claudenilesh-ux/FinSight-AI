@@ -492,6 +492,34 @@ def test_every_good_memo_cites_every_needs_review_ratio(items):
             assert f"ratio:{name}" in cited, f"{item['id']}: {name}"
 
 
+# Added after the PR review, 2026-12-23: the "all within" claim of a memo without
+# Needs review cites every ratio that has a sample limit, and no ratio without one.
+def test_the_all_within_claim_cites_every_ratio_with_a_limit(items):
+    found = 0
+    for item in items:
+        if item["variant"] != "good" or item["style"] != "full" or item["needs_review"]:
+            continue
+        found = found + 1
+        overview_claim = section_of(item, "overview")["claims"][1]
+        assert overview_claim["text"] == (
+            "The engine marks every ratio that has a sample limit as within the limit."
+        )
+        with_limit = []
+        for source in item["sources"]:
+            if source["kind"] == "ratio" and "Engine result: within the limit." in source["text"]:
+                with_limit.append(source["id"])
+            if source["kind"] == "ratio":
+                assert "Engine result: Needs review." not in source["text"], item["id"]
+        assert with_limit == [
+            "ratio:debt_service_coverage",
+            "ratio:debt_service_coverage_with_new_loan",
+            "ratio:current_ratio",
+            "ratio:overdue_share",
+        ]
+        assert overview_claim["citations"] == with_limit, item["id"]
+    assert found == 1  # B full is the only good full memo without Needs review
+
+
 def test_no_good_claim_has_a_decision_word(items):
     for item in items:
         if item["variant"] != "good":

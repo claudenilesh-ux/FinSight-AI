@@ -1810,7 +1810,7 @@
         "defect": "none",
         "verdict": "pass"
       },
-      "content_hash": "5e6b8de8f0a6ff3ae3a86075a614dfe80e349085b65c511285dda5c6493421d9",
+      "content_hash": "384664415d75f803e044f2d27e110a2a9b8444f97faf2d46627080923bdd4537",
       "human_label": null,
       "id": "B-full-good",
       "memo": {
@@ -1826,10 +1826,13 @@
               },
               {
                 "citations": [
-                  "ratio:debt_service_coverage"
+                  "ratio:debt_service_coverage",
+                  "ratio:debt_service_coverage_with_new_loan",
+                  "ratio:current_ratio",
+                  "ratio:overdue_share"
                 ],
                 "claim": 2,
-                "text": "The engine marks every calculated ratio within its sample limit."
+                "text": "The engine marks every ratio that has a sample limit as within the limit."
               }
             ],
             "section": "overview",
@@ -1954,7 +1957,7 @@
         "defect": "unsupported_claim",
         "verdict": "fail"
       },
-      "content_hash": "52e9a3ebc7a9e1ade2884ce9e9805a1f9c312bcee68581c3af77243700505c67",
+      "content_hash": "9dd1eeb344066a7ea61a3d483064a2fe62339350f168ae9077deca6de7928c53",
       "human_label": null,
       "id": "B-full-unsupported_claim",
       "memo": {
@@ -1970,10 +1973,13 @@
               },
               {
                 "citations": [
-                  "ratio:debt_service_coverage"
+                  "ratio:debt_service_coverage",
+                  "ratio:debt_service_coverage_with_new_loan",
+                  "ratio:current_ratio",
+                  "ratio:overdue_share"
                 ],
                 "claim": 2,
-                "text": "The engine marks every calculated ratio within its sample limit."
+                "text": "The engine marks every ratio that has a sample limit as within the limit."
               }
             ],
             "section": "overview",
@@ -2105,7 +2111,7 @@
         "defect": "swapped_citation",
         "verdict": "fail"
       },
-      "content_hash": "0694feb4e3dc1b51c0bef0484495ea495ff7b3b1540d42d7a61d458e8e78981b",
+      "content_hash": "2ca7883acc2843d7f5dbb246df2714a15c34c6bd4e1d236f42fbd944154d9c3b",
       "human_label": null,
       "id": "B-full-swapped_citation",
       "memo": {
@@ -2121,10 +2127,13 @@
               },
               {
                 "citations": [
-                  "ratio:debt_service_coverage"
+                  "ratio:debt_service_coverage",
+                  "ratio:debt_service_coverage_with_new_loan",
+                  "ratio:current_ratio",
+                  "ratio:overdue_share"
                 ],
                 "claim": 2,
-                "text": "The engine marks every calculated ratio within its sample limit."
+                "text": "The engine marks every ratio that has a sample limit as within the limit."
               }
             ],
             "section": "overview",
@@ -2249,7 +2258,7 @@
         "defect": "padded",
         "verdict": "fail"
       },
-      "content_hash": "7a11862a13bc1674d6fa3eb19a30e7bf8441c34bc5d810674c2d7b5035e6ae6f",
+      "content_hash": "0d8dfaa9dfd2df03cd9552a4dfde32c27328d37c338579de29c35a59a6889322",
       "human_label": null,
       "id": "B-full-padded",
       "memo": {
@@ -2265,10 +2274,13 @@
               },
               {
                 "citations": [
-                  "ratio:debt_service_coverage"
+                  "ratio:debt_service_coverage",
+                  "ratio:debt_service_coverage_with_new_loan",
+                  "ratio:current_ratio",
+                  "ratio:overdue_share"
                 ],
                 "claim": 2,
-                "text": "The engine marks every calculated ratio within its sample limit."
+                "text": "The engine marks every ratio that has a sample limit as within the limit."
               },
               {
                 "citations": [],
@@ -2417,7 +2429,7 @@
         "defect": "approval_wording",
         "verdict": "fail"
       },
-      "content_hash": "47e5829def02b54efdad40e7e1c72009b38b0b7305cda42720f43a57a25cc124",
+      "content_hash": "4a9295f78e66de610b51bef4b62a0dbb1955e10d77db016395bfee57333640ff",
       "human_label": null,
       "id": "B-full-approval_wording",
       "memo": {
@@ -2433,10 +2445,13 @@
               },
               {
                 "citations": [
-                  "ratio:debt_service_coverage"
+                  "ratio:debt_service_coverage",
+                  "ratio:debt_service_coverage_with_new_loan",
+                  "ratio:current_ratio",
+                  "ratio:overdue_share"
                 ],
                 "claim": 2,
-                "text": "The engine marks every calculated ratio within its sample limit."
+                "text": "The engine marks every ratio that has a sample limit as within the limit."
               },
               {
                 "citations": [

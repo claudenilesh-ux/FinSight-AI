@@ -329,13 +329,20 @@ def asks_for_claim(scenario: Scenario) -> dict:
     return claim(text, ["case:loan_request"])
 
 
-# Overview claim 2: the first three Needs-review ratios, or "every ratio within".
-def needs_review_claim(needs_review: list[str]) -> dict:
+# Overview claim 2: the first three Needs-review ratios or, when there are none, "every
+# ratio with a sample limit is within it", citing each of those ratios (changed after
+# the PR review, 2026-12-23: it cited one ratio only, and ratios without a limit are
+# neither within nor outside one).
+def needs_review_claim(analysis: Analysis) -> dict:
+    needs_review = needs_review_ids(analysis)
     if not needs_review:
-        return claim(
-            "The engine marks every calculated ratio within its sample limit.",
-            ["ratio:debt_service_coverage"],
-        )
+        citations = []
+        for ratio in ratios_with_value(analysis):
+            if ratio.needs_review is False:
+                citations.append(f"ratio:{ratio.name}")
+        if not citations:
+            raise BuildError("a scenario without Needs review needs a ratio with a sample limit")
+        return claim("The engine marks every ratio that has a sample limit as within the limit.", citations)
     named = needs_review[:3]
     labels = []
     citations = []
@@ -381,7 +388,7 @@ def chosen_ratios(analysis: Analysis, style: str) -> list[Ratio]:
 def build_good_memo(scenario: Scenario, analysis: Analysis, style: str) -> dict:
     overview = [asks_for_claim(scenario)]
     if style == "full":
-        overview.append(needs_review_claim(needs_review_ids(analysis)))
+        overview.append(needs_review_claim(analysis))
 
     ratio_claims = []
     for ratio in chosen_ratios(analysis, style):
