@@ -1123,3 +1123,36 @@ def test_a_word_only_on_a_page_not_cited_is_refused():
 def test_one_unsupported_word_is_enough():
     template = "Debt service coverage is {ratio:debt_service_coverage}, which is excellent."
     assert problems_of(template, ratio_cite("debt_service_coverage")) == [UNSUPPORTED]
+
+
+# ---------- Build verifier fixes (spec 10a, 2026-12-23) ----------
+
+
+# B2: full-width letters and digits are read like plain ones (NFKC) on the rendered text.
+def test_a_full_width_decision_word_in_a_claim_is_refused():
+    template = "{case:company_name} is \uff25\uff2c\uff29\uff27\uff29\uff22\uff2c\uff25 for {case:requested_amount}."
+    assert "claim 1 states a credit decision (eligible)" in problems_of(
+        template, CASE_CITE, source="person"
+    )
+
+
+def test_a_full_width_card_in_a_rendered_value_is_refused():
+    facts = make_facts()
+    facts.company_name = "Star \uff14\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 LLC"
+    claims = [claim("{case:company_name} asks for a loan.", CASE_CITE)]
+    problems = check_section("overview", claims, facts, "agent")
+    assert "claim 1 shows a personal identifier (card)" in problems
+
+
+def test_a_full_width_spelled_number_in_a_claim_is_refused():
+    template = "Revenue grew by \uff46\uff49\uff56\uff45 percent over the year."
+    problems = attack_problems(template, page_cite(ATTACK, 1), source="person")
+    assert NUMBER_WORD_PROBLEM in problems
+
+
+# B3: "credit-worthy" in a claim.
+def test_credit_worthy_with_a_dash_in_a_claim_is_refused():
+    template = "{case:company_name} is credit-worthy."
+    assert problems_of(template, CASE_CITE, source="person") == [
+        "claim 1 states a credit decision (creditworthy)"
+    ]

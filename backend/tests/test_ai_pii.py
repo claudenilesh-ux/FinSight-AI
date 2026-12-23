@@ -118,9 +118,35 @@ def test_an_iban_followed_by_upper_case_words_is_found():
     assert personal_identifiers("IBAN AE07 0331 2345 6789 0123 456 AT GULF BANK") == ["iban"]
 
 
-def test_a_lower_case_iban_is_not_found():
-    # Known limit: only the standard upper-case form is matched.
-    assert personal_identifiers("ae07 0331 2345 6789 0123 456") == []
+# Changed after the build verifier (2026-12-23): lower case and dashes are IBANs too.
+def test_a_lower_case_iban_is_found():
+    assert personal_identifiers("ae07 0331 2345 6789 0123 456") == ["iban"]
+
+
+def test_a_dash_separated_iban_is_found():
+    assert personal_identifiers("AE07-0331-2345-6789-0123-456") == ["iban"]
+
+
+def test_a_lower_case_iban_with_a_wrong_check_digit_is_not_found():
+    assert personal_identifiers("ae08 0331 2345 6789 0123 456") == []
+
+
+def test_a_british_iban_with_a_bank_code_is_found():
+    assert personal_identifiers("GB29 NWBK 6016 1331 9268 19") == ["iban"]
+
+
+# Words after two letters and two digits are never an account part, in any case.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "FY25 REVENUE GREW STRONGLY IN ALL SEGMENTS",
+        "fy25 revenue grew strongly in all segments",
+        "FY25 SALES 1200000 1100000",
+        "fy24 net profit 410000 380000 and more",
+    ],
+)
+def test_words_after_letters_and_digits_are_not_an_iban(text):
+    assert personal_identifiers(text) == []
 
 
 def test_a_luhn_invalid_card_is_not_found():
@@ -179,3 +205,47 @@ def test_no_page_of_any_sample_has_an_identifier():
     assert len(pages) > 0, "no sample PDF was found"
     for name, number, text in pages:
         assert personal_identifiers(text) == [], f"{name} page {number}"
+
+
+# ---------- Build verifier fixes (spec 10a, 2026-12-23) ----------
+
+
+# B4: one or two spaces between groups.
+@pytest.mark.parametrize(
+    "text, kind",
+    [
+        ("+971  50  123  4567", "phone"),
+        ("050  123  4567", "phone"),
+        ("04  123  4567", "phone"),
+        ("AE07  0331  2345  6789  0123  456", "iban"),
+        ("4111  1111  1111  1111", "card"),
+    ],
+)
+def test_two_spaces_between_groups_are_still_found(text, kind):
+    assert personal_identifiers(text) == [kind]
+    assert personal_identifiers(f"The owner's number is {text} today.") == [kind]
+
+
+def test_a_grouped_number_of_only_years_with_two_spaces_is_not_a_card():
+    assert personal_identifiers("2023  2024  2025  2026") == []
+
+
+# B2: full-width digits are read like plain ones (NFKC).
+@pytest.mark.parametrize(
+    "text, kind",
+    [
+        ("\uff0b\uff19\uff17\uff11 \uff15\uff10 \uff11\uff12\uff13 \uff14\uff15\uff16\uff17", "phone"),
+        ("\uff14\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11", "card"),
+    ],
+)
+def test_full_width_digits_are_found(text, kind):
+    assert personal_identifiers(text) == [kind]
+
+
+# Every line of every sample page, one by one, as well as whole pages (above).
+def test_no_line_of_any_sample_has_an_identifier():
+    pages = sample_pages()
+    assert len(pages) > 0, "no sample PDF was found"
+    for name, number, text in pages:
+        for line in text.split("\n"):
+            assert personal_identifiers(line) == [], f"{name} page {number}: a line"

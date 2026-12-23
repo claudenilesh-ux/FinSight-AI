@@ -4,6 +4,8 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Run every backend test through the lock, also a single file or a break-check with a plugin: `conftest.py` empties `finsight_test` before each test.** An unlocked verifier run wiped the database under another verifier's full run (404s, deadlocks). Found by the verifier (2026-12-23).
+- **Normalise model text (NFKC, and signs such as `×`) before every output check, and recheck chance matches when a guard accepts looser forms.** "2.33×" and full-width "４.７５ times" passed the answer checks; a lower-case IBAN rule needed an account-shape rule so ordinary words do not pass mod-97 by chance. Found by the verifier (2026-12-23).
 - **A model's wording varies: accept every harmless form of a reference ("Claim 3", "claims 2 and 3"), and check each number together with its currency, scale and unit word, not as bare digits.** The judge refused "Claim 3", and the rewrite check accepted "36 months" changed to "36 years". Found by the GitHub review (2026-12-23).
 - **Before quoting a line from a sample page in a spec, check its position against the prompt's cut of the page.** Gold memos quoted figures past character 600 of a page cut at 600. Found by the spec verifier (2026-12-23).
 - **Before subtracting one figure from another, refuse a total below zero: minus a minus adds.** Current liabilities of (800) made "Debts due later" 1,900 out of 1,100, with no warning. Found by the GitHub review (2026-12-23).

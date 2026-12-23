@@ -598,3 +598,47 @@ def test_a_count_in_plain_words_is_not_numeric(text):
 )
 def test_the_spec_examples_are_numeric(text, words):
     assert numeric_number_words(text) == words
+
+
+# ---------- Build verifier fixes (spec 10a, 2026-12-23) ----------
+
+
+# B3: "credit-worthy" split by a dash, a space or "_" is joined into one decision word.
+@pytest.mark.parametrize(
+    "text, word",
+    [
+        ("The borrower is credit-worthy.", "creditworthy"),
+        ("The borrower is credit worthy.", "creditworthy"),
+        ("The borrower is credit_worthy.", "creditworthy"),
+        ("Its credit-worthiness is good.", "creditworthiness"),
+        ("The borrower is CREDIT-WORTHY.", "creditworthy"),
+    ],
+)
+def test_credit_worthy_with_a_separator_is_a_decision_word(text, word):
+    assert answer_decision_words(text) == [word]
+
+
+def test_credit_worth_an_amount_is_not_joined():
+    assert answer_decision_words("A letter of credit worth AED 500,000 was issued.") == []
+
+
+# B2: full-width letters (NFKC) are read like plain ones.
+def test_a_full_width_decision_word_is_found():
+    assert answer_decision_words("The company is \uff25\uff2c\uff29\uff27\uff29\uff22\uff2c\uff25.") == [
+        "eligible"
+    ]
+
+
+def test_full_width_spelled_numbers_are_numeric():
+    text = "\uff46\uff49\uff56\uff45 times"
+    assert numeric_number_words(text) == ["five"]
+
+
+def test_a_full_width_digit_is_a_number_context():
+    assert numeric_number_words("five \uff14") == ["five"]
+
+
+# B1: the multiplication sign is read as "x", a number context.
+def test_the_multiplication_sign_is_a_number_context():
+    assert numeric_number_words("four\u00d7 the debt") == ["four"]
+    assert numeric_number_words("four \u00d7 the debt") == ["four"]

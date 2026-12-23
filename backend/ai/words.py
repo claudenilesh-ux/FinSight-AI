@@ -10,10 +10,13 @@
 #   number_words_in    the spelled numbers of a text ("four", "million")
 #   numeric_number_words  the spelled numbers next to a number, a unit or a scale word
 #                      ("four point seven five times"), not "runs for five years"
+#   text_for_checks    a model's text in one standard form before an output check
+#                      ("４.７５" becomes "4.75", "2.33×" becomes "2.33 x ")
 #
 # All of this is plain Python with fixed lists, so every rule can be tested word by word.
 
 import re
+import unicodedata
 
 from ai.mock_embedding import STOP_WORDS
 
@@ -53,6 +56,12 @@ ANSWER_ONLY_DECISION_STEMS = ["eligib", "disburs", "creditworth", "recommend"]
 
 # Whole words only: a stem would catch "lender", "lending", "clear" and "clearance".
 ANSWER_ONLY_DECISION_WORDS = ["lend", "lends", "lent", "cleared"]
+
+# "credit-worthy", "credit worthy" and "credit_worthy" are joined into "creditworthy"
+# before the decision words are read (changed after the build verifier, 2026-12-23):
+# the word "credit", then spaces, "_" or dashes, then "worthy", "worthiness" or
+# "worthier". "a letter of credit worth AED 500,000" is not joined.
+CREDIT_WORTHY_PATTERN = re.compile(r"(?<![a-z])credit[\s_\-\u2010-\u2015]+(?=worth(y|i))")
 
 # Decision words matched only as whole words, because a stem would catch other words:
 # "deni" would catch "denim" and "deniability", "grant" would catch "grantor" and "grantee".
@@ -245,6 +254,21 @@ LETTERS_PATTERN = re.compile(r"[a-z]+")
 
 WORD_PATTERN = re.compile(r"[a-z0-9]+")
 
+# The multiplication sign, which a model can write for "times" ("2.33×").
+MULTIPLICATION_SIGN = "\u00d7"
+
+
+# A model's text in one standard form, before an output check reads it (changed after
+# the build verifier, 2026-12-23). Only the checks use this form; the stored and shown
+# text stays as the model wrote it.
+#   NFKC   turns full-width and other look-alike forms into plain ones: "４.７５" becomes
+#          "4.75" and "ＥＬＩＧＩＢＬＥ" becomes "ELIGIBLE", so the number, decision and
+#          identifier rules see them.
+#   "×"    becomes " x ", the word the multiple rules know ("2.33×" is "2.33 x").
+def text_for_checks(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text)
+    return text.replace(MULTIPLICATION_SIGN, " x ")
+
 
 # The words of a text that carry meaning: lower case, no stop words, no word shorter
 # than 3 characters, each word once, in the order they first appear.
@@ -407,7 +431,8 @@ def without_allowed_phrases(text: str) -> str:
 # amount." is a decision. Only the allowed phrases are left out, and only when the
 # text has no word of ALLOW_LIST_CANCEL_WORDS.
 def answer_decision_words(text: str) -> list[str]:
-    lower = text.lower()
+    lower = text_for_checks(text).lower()
+    lower = CREDIT_WORTHY_PATTERN.sub("credit", lower)
     if not has_allow_list_cancel_word(LETTERS_PATTERN.findall(lower)):
         lower = without_allowed_phrases(lower)
     found = []
@@ -426,7 +451,7 @@ def answer_decision_words(text: str) -> list[str]:
 # the order they appear. "twenty-five" gives "twenty" and "five"; "often" gives nothing.
 def number_words_in(text: str) -> list[str]:
     found = []
-    for word in LETTERS_PATTERN.findall(text.lower()):
+    for word in LETTERS_PATTERN.findall(text_for_checks(text).lower()):
         if word in NUMBER_WORDS and word not in found:
             found.append(word)
     return found
@@ -456,7 +481,7 @@ def is_between_number_words(tokens: list[str], position: int) -> bool:
 # The tokens of a text (NUMBER_TOKEN_PATTERN), lower case, with every "and" between two
 # number words left out: in "two hundred and fifty", "hundred" and "fifty" are neighbours.
 def number_tokens(text: str) -> list[str]:
-    tokens = NUMBER_TOKEN_PATTERN.findall(text.lower())
+    tokens = NUMBER_TOKEN_PATTERN.findall(text_for_checks(text).lower())
     kept = []
     for position, token in enumerate(tokens):
         if token == "and" and is_between_number_words(tokens, position):

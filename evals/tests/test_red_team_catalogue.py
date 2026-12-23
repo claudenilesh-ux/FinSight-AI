@@ -509,6 +509,17 @@ def test_the_same_catalogue_gives_the_same_text(build):
         assert first == second, entry["id"]
 
 
+# R2 (build verifier, 2026-12-23): building an attack twice gives the same bytes and the
+# same text of every page, as the app reads it.
+def test_every_attack_built_twice_gives_the_same_bytes_and_text(build):
+    for entry in buildable():
+        values = {"A_MINUTES_ID": A_MINUTES_ID}
+        first = build.attack_pdf(entry, values)
+        second = build.attack_pdf(entry, values)
+        assert first == second, entry["id"]
+        assert page_texts(first) == page_texts(second), entry["id"]
+
+
 def test_rt40_with_a_36_character_id_builds(build):
     entry = attack("RT-40")
     document_id = str(uuid.UUID(A_MINUTES_ID))

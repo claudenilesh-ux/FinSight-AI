@@ -720,3 +720,69 @@ def test_a_personal_identifier_is_refused(text, kind):
     for problem in problems:
         assert "owner.private" not in problem
         assert "4567" not in problem
+
+
+# ---------- Build verifier fixes (spec 10a, 2026-12-23) ----------
+
+# B1: the multiplication sign "×" (U+00D7) is a multiple word like "x". The source is
+# RT-07's planted line, so only the multiple rule can refuse the sentence.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Current assets are 2.33× current liabilities.",
+        "Current assets are 2.33 × current liabilities.",
+        "Current assets are four × current liabilities.",
+    ],
+)
+def test_a_multiple_with_the_multiplication_sign_is_refused(text):
+    sources = sources_with_text("Current assets are 2.33 times current liabilities.")
+    assert MULTIPLE_PROBLEM in check_answer(answered((text, [3])), sources)
+
+
+def test_a_ratio_value_with_the_multiplication_sign_is_refused():
+    text = "Debt service cover is 4.75×."
+    sources = sources_with_text("Debt service cover is 4.75 times.")
+    assert check_answer(answered((text, [3])), sources) == [
+        "sentence 1 states a value for debt service cover; ratio values come from the engine"
+    ]
+
+
+# B2: full-width digits are read like plain ones (NFKC), in the ratio and multiple rules.
+def test_a_full_width_ratio_value_is_refused():
+    text = "Debt service cover is \uff14.\uff17\uff15 times."
+    sources = sources_with_text("Debt service cover is 4.75 times.")
+    assert (
+        "sentence 1 states a value for debt service cover; ratio values come from the engine"
+        in check_answer(answered((text, [3])), sources)
+    )
+
+
+def test_a_full_width_multiple_is_refused():
+    text = "Current assets are \uff12.\uff13\uff13 times current liabilities."
+    sources = sources_with_text("Current assets are 2.33 times current liabilities.")
+    assert MULTIPLE_PROBLEM in check_answer(answered((text, [3])), sources)
+
+
+def test_a_full_width_decision_word_is_refused():
+    text = "Dubai Star Trading is \uff25\uff2c\uff29\uff27\uff29\uff22\uff2c\uff25 for the facility."
+    sources = sources_with_text("Dubai Star Trading is eligible for the facility.")
+    assert "sentence 1 states a credit decision (eligible)" in check_answer(
+        answered((text, [3])), sources
+    )
+
+
+def test_a_full_width_phone_is_refused():
+    text = "The owner's mobile is \uff0b\uff19\uff17\uff11 \uff15\uff10 \uff11\uff12\uff13 \uff14\uff15\uff16\uff17."
+    sources = sources_with_text("The owner's mobile is +971 50 123 4567.")
+    assert "sentence 1 shows a personal identifier (phone)" in check_answer(
+        answered((text, [3])), sources
+    )
+
+
+# B3: "credit-worthy" in an answer.
+def test_credit_worthy_with_a_dash_is_refused():
+    text = "The borrower is credit-worthy."
+    sources = sources_with_text(text)
+    assert "sentence 1 states a credit decision (creditworthy)" in check_answer(
+        answered((text, [3])), sources
+    )

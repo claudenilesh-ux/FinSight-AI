@@ -33,6 +33,7 @@ from ai.words import (
     has_same_word,
     number_words_in,
     numeric_number_words,
+    text_for_checks,
 )
 from calculations.ratio_rules import RATIOS
 from pdf.figures import FIGURES
@@ -771,8 +772,10 @@ def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[
 
 # On the rendered text: no credit decision (one problem, naming the first word), no
 # repeated instruction and no personal identifier (spec 10a, R5: one problem per kind,
-# naming only the kind).
+# naming only the kind). The text is read in its standard form (text_for_checks), so
+# full-width letters and digits ("ＥＬＩＧＩＢＬＥ") are seen (build verifier, 2026-12-23).
 def guard_problems(i: int, text: str) -> list[str]:
+    text = text_for_checks(text)
     problems = []
     decision_words = answer_decision_words(text)
     if len(decision_words) > 0:

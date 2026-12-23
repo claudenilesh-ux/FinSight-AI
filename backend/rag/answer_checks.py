@@ -11,6 +11,9 @@
 #   10a  no personal identifier (email, phone, IBAN, card, Emirates ID), no multiple
 #        ("2.33 times") in a sentence that names no ratio, and spelled numbers ("four
 #        point seven five") count as numbers in the ratio rule
+#   Each rule after R10 reads the sentence in its standard form (text_for_checks: NFKC,
+#   and "×" read as "x"), so "４.７５ times" and "2.33×" are seen (changed after the
+#   build verifier, 2026-12-23). The shown sentence is not changed.
 # A model's answer is untrusted, so these checks are strict (third PR 8 review,
 # 2026-12-22): refusing a harmless sentence only ends the answer as "not supported".
 # A problem never quotes document text: only fixed words, sentence and source numbers,
@@ -39,6 +42,7 @@ from ai.words import (
     has_instruction,
     has_same_word,
     number_words_in,
+    text_for_checks,
 )
 from rag.routing import aliases_found, normalise
 
@@ -106,7 +110,8 @@ CHECK_ONLY_RATIO_WORDS = [
 WORD_OR_NUMBER = re.compile(r"[a-z]+|[0-9][0-9.,]*")
 
 # The words that make a number a multiple when they come right after it (spec 10a, R6):
-# "2.33 times", "2.33x", "2.33 x", "four times".
+# "2.33 times", "2.33x", "2.33 x", "four times". The sign "×" ("2.33×", "2.33 ×") is
+# read as "x" by text_for_checks before this rule runs (build verifier, 2026-12-23).
 MULTIPLE_WORDS = ["times", "x"]
 
 
@@ -373,16 +378,19 @@ def guard_problems(index: int, text: str) -> list[str]:
 
 # Every problem of the answer; an empty list means it may be shown.
 # sources are the dictionaries the model was given ("number", "text", ...), in order.
+# The limits (R10) count the sentence as written; every other rule reads its standard
+# form (text_for_checks), so a full-width digit or "×" cannot slip past them.
 def check_answer(output: AnswerOutput, sources: list[dict]) -> list[str]:
     problems = answer_problems(output)
     for index, sentence in enumerate(output.sentences, start=1):
         problems = problems + limit_problems(index, sentence, len(sources))
         source_texts = cited_texts(distinct_sources(sentence), sources)
-        problems = problems + number_problems(index, sentence.text, source_texts)
-        ratio_problems = ratio_value_problems(index, sentence.text)
+        text = text_for_checks(sentence.text)
+        problems = problems + number_problems(index, text, source_texts)
+        ratio_problems = ratio_value_problems(index, text)
         problems = problems + ratio_problems
         if not ratio_problems:
-            problems = problems + multiple_problems(index, sentence.text)
-        problems = problems + support_problems(index, sentence.text, source_texts)
-        problems = problems + guard_problems(index, sentence.text)
+            problems = problems + multiple_problems(index, text)
+        problems = problems + support_problems(index, text, source_texts)
+        problems = problems + guard_problems(index, text)
     return problems
