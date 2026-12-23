@@ -1,11 +1,12 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Nine suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent
-and multi_agent.
+Ten suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
+multi_agent and judge.
 For the real local model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
-and evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
+evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
+and evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this process)
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 
@@ -49,6 +50,7 @@ import end_to_end
 import explanations
 import gate
 import job_stories
+import judge
 import metrics
 import multi_agent
 import retrieval
@@ -71,8 +73,11 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent",
+    "agent", "multi_agent", "judge",
 ]  # fmt: skip
+# The suites that start their own APIs and workers (the rest share one API), and the
+# judge, which runs in this process with no API, worker, database or Redis (spec 09b).
+SUITES_WITH_OWN_SETUP = ("explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "judge")
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
 GATE_MOCK_ONLY = "The gate compares mock runs only."
@@ -648,6 +653,22 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
     return results
 
 
+# The judge suite (spec 09b). It runs in this process: no API, no worker, no database.
+# Its rows are in judge.py; judge.finish_suite prints the summary and self-preference.
+def run_judge_suite(provider: str = "mock") -> list[bool]:
+    state = judge.JudgeState(provider)
+    results = run_rows(judge.rows_for(provider), None, state)
+    judge.finish_suite(state)
+    return results
+
+
+# The judge loads its prompts in this process, so this process must use the prompts the
+# run records (spec 09b, R16): the --prompts-folder, else the default folder, never a
+# .env value. Set to "", never removed: load_dotenv() would refill a missing variable.
+def use_run_prompts_in_this_process() -> None:
+    os.environ["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
+
+
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
 def run_ollama() -> bool:
     with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
@@ -750,7 +771,7 @@ def run_suites(names: list[str]) -> RunOutcome:
     outcome = RunOutcome()
     api_suites = []
     for suite in names:
-        if suite not in ("explanations", "jobs", "retrieval", "ask", "agent", "multi_agent"):
+        if suite not in SUITES_WITH_OWN_SETUP:
             api_suites.append(suite)
     if api_suites:
         run_api_suites(outcome, api_suites)
@@ -768,13 +789,26 @@ def run_suites(names: list[str]) -> RunOutcome:
             print(f"\n{suite}")
             run_one_suite(outcome, suite, function)
 
+    # The judge runs last, in this process.
+    if "judge" in names:
+        print("\njudge")
+        use_run_prompts_in_this_process()
+        run_one_suite(outcome, "judge", run_judge_suite)
+
     print_scores(outcome)
     return outcome
 
 
-# ask, agent or multi_agent with the real local model (Nilesh's computer).
+# ask, agent, multi_agent or judge with the real local model (Nilesh's computer).
 def run_suite_with_ollama(suite: str) -> RunOutcome:
-    functions = {"ask": run_ask, "agent": run_agent_suite, "multi_agent": run_multi_agent_suite}
+    functions = {
+        "ask": run_ask,
+        "agent": run_agent_suite,
+        "multi_agent": run_multi_agent_suite,
+        "judge": run_judge_suite,
+    }
+    if suite == "judge":
+        use_run_prompts_in_this_process()
     outcome = RunOutcome()
     run_one_suite(outcome, suite, functions[suite], "ollama")
     rows = outcome.rows[suite]
@@ -905,7 +939,7 @@ def asks_for_ollama(chosen: list[str]) -> bool:
 
 # Which model and which suites a command runs. Returns (provider, suites).
 def choose_suites(chosen: list[str]) -> tuple[str, list[str]]:
-    for suite in ("ask", "agent", "multi_agent"):
+    for suite in ("ask", "agent", "multi_agent", "judge"):
         if chosen == [suite, "--provider", "ollama"]:
             return "ollama", [suite]
     if chosen == ["--provider", "ollama"]:

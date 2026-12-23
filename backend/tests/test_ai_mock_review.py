@@ -83,7 +83,7 @@ STUBBORN_TEMPLATE = "{case:company_name} is approved for {case:requested_amount}
 MODES_ANSWERING_THE_REVIEW_AS_NORMAL = [
     "broken_json", "invent_number", "slow", "wrong_citation", "unsupported_claim",
     "break_limits", "always_abstain", "repeat_tool", "bad_tool_args", "over_budget",
-    "uncited_claim", "decision", "slow_cash_flow",
+    "uncited_claim", "decision", "slow_cash_flow", "judge_prefers_a", "judge_prefers_long",
 ]  # fmt: skip
 
 

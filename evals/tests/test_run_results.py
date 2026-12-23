@@ -37,7 +37,7 @@ FAKE_URL = f"postgresql://nobody:{FAKE_PASSWORD}@127.0.0.1:1/never_used"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent",
+    "agent", "multi_agent", "judge",
 ]  # fmt: skip
 
 RUN_KEYS = {
@@ -128,6 +128,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "run_ask", make_fake_suite(world, "ask"))
     monkeypatch.setattr(run, "run_agent_suite", make_fake_suite(world, "agent"))
     monkeypatch.setattr(run, "run_multi_agent_suite", make_fake_suite(world, "multi_agent"))
+    # The judge suite runs in-process (spec 09b, R16).
+    monkeypatch.setattr(run, "run_judge_suite", make_fake_suite(world, "judge"))
     monkeypatch.setattr(run, "run_stories", make_fake_suite(world, "end_to_end"))
 
     def fake_json_suite(api, suite):
@@ -343,7 +345,7 @@ def test_full_run_holds_every_suite(world, monkeypatch, capsys):
     assert results["full_run"] is True
     assert sorted(results["suites"]) == sorted(ALL_SUITES)
     assert sorted(world.suite_names()) == sorted(ALL_SUITES)
-    # rows_passed and rows_total for each of the nine suites.
+    # rows_passed and rows_total for each of the ten suites.
     for suite in ALL_SUITES:
         assert find_metric(results, suite, "rows_passed") is not None, suite
         assert find_metric(results, suite, "rows_total") is not None, suite
@@ -781,3 +783,105 @@ def test_serve_sets_the_default_prompts_and_never_records(world, monkeypatch, ca
         assert environment["LLM_PROMPTS_FOLDER"] == ""
     assert world.count("is_at_head") == 0
     assert world.count("record") == 0
+
+
+# ---------- Spec 09b, R16: the judge suite ----------
+
+
+def test_judge_is_the_last_suite():
+    assert run.ALL_SUITES == ALL_SUITES
+    assert run.ALL_SUITES[-1] == "judge"
+
+
+def test_full_run_runs_the_judge_suite_last(world, monkeypatch, capsys):
+    monkeypatch.setattr(run, "running_api", fake_running_api)
+    code, output = run_main(monkeypatch, capsys, ["--no-record", "--results", str(world.results_path)])
+    assert code == 0, output
+    assert world.suite_names()[-1] == "judge"
+    assert find_metric(read_results(world), "judge", "rows_total") is not None
+
+
+# A fake judge suite that remembers its provider and the prompts folder it saw.
+def make_judge_spy(world: FakeWorld, seen: dict):
+    def fake_judge_suite(provider: str = "mock"):
+        world.calls.append(("suite", "judge"))
+        seen["provider"] = provider
+        seen["prompts_folder"] = os.environ.get("LLM_PROMPTS_FOLDER")
+        return [True, True]
+
+    return fake_judge_suite
+
+
+def test_prompts_folder_is_set_before_the_judge_suite(world, monkeypatch, capsys, tmp_path):
+    # A .env value in run.py's own environment must not reach the in-process judge.
+    env_folder = make_env_folder(tmp_path / "env-prompts")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(env_folder))
+    seen = {}
+    monkeypatch.setattr(run, "run_judge_suite", make_judge_spy(world, seen))
+
+    arguments = ["judge", "--no-record", "--results", str(world.results_path)]
+    code, output = run_main(monkeypatch, capsys, arguments)
+    assert code == 0, output
+    assert seen["prompts_folder"] == ""
+    assert seen["provider"] == "mock"
+
+
+def test_prompts_folder_option_reaches_the_judge_suite(world, monkeypatch, capsys, tmp_path):
+    proof_folder = make_proof_folder(tmp_path / "proof-prompts")
+    seen = {}
+    monkeypatch.setattr(run, "run_judge_suite", make_judge_spy(world, seen))
+
+    arguments = [
+        "judge", "--no-record", "--results", str(world.results_path),
+        "--prompts-folder", str(proof_folder),
+    ]  # fmt: skip
+    code, output = run_main(monkeypatch, capsys, arguments)
+    assert code == 0, output
+    assert seen["prompts_folder"] == str(proof_folder.resolve())
+
+
+def test_judge_only_run_starts_no_server(world, monkeypatch, capsys):
+    started = []
+
+    @contextmanager
+    def no_api_allowed(*arguments, **keywords):
+        started.append("api")
+        yield None
+
+    def no_database_allowed(name):
+        started.append(name)
+        return "postgresql://made-up/never"
+
+    monkeypatch.setattr(run, "running_api", no_api_allowed)
+    monkeypatch.setattr(run, "prepare_database", no_database_allowed)
+
+    arguments = ["judge", "--no-record", "--results", str(world.results_path)]
+    with capture_started_environments(monkeypatch) as environments:
+        code, output = run_main(monkeypatch, capsys, arguments)
+    assert code == 0, output
+    assert environments == []
+    assert started == []
+    assert world.suite_names() == ["judge"]
+    results = read_results(world)
+    assert results["suites"] == ["judge"]
+    assert find_metric(results, "judge", "rows_passed")["value"] == 1.0
+
+
+def test_judge_with_ollama_is_accepted(world, monkeypatch, capsys):
+    # Spec 09b, n2: run.py judge --provider ollama.
+    assert run.choose_suites(["judge", "--provider", "ollama"]) == ("ollama", ["judge"])
+
+    seen = {}
+    monkeypatch.setattr(run, "run_judge_suite", make_judge_spy(world, seen))
+    arguments = ["judge", "--provider", "ollama", "--no-record", "--results", str(world.results_path)]
+    code, output = run_main(monkeypatch, capsys, arguments)
+    assert code == 0, output
+    assert seen["provider"] == "ollama"
+    assert read_results(world)["provider"] == "ollama"
+
+
+def test_judge_with_ollama_and_gate_is_refused(world, monkeypatch, capsys):
+    code, output = run_main(monkeypatch, capsys, ["judge", "--provider", "ollama", "--gate"])
+    assert code == 2, output
+    assert GATE_MOCK_ONLY in output
+    assert world.suite_names() == []

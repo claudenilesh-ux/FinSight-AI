@@ -358,10 +358,10 @@ def comment_above(lines: list[str], line: str) -> str:
 def test_env_example_documents_the_agent_timeout_and_every_mock_mode():
     lines = ENV_EXAMPLE.read_text().splitlines()
     assert "AGENT_TIMEOUT_SECONDS=300" in lines
-    # The comment block right above LLM_MOCK_MODE lists the eighteen modes.
+    # The comment block right above LLM_MOCK_MODE lists the twenty modes (spec 09b, R10).
     comment_text = comment_above(lines, "LLM_MOCK_MODE=normal")
-    assert len(MOCK_MODES) == 18
-    assert "eighteen modes" in comment_text
+    assert len(MOCK_MODES) == 20
+    assert "twenty modes" in comment_text
     for mode in MOCK_MODES:
         assert mode in comment_text, mode
 
@@ -480,3 +480,15 @@ def test_the_sweep_line_of_a_single_run_says_kind_single(monkeypatch, caplog):
     lines = run_end_lines(caplog)
     assert len(lines) == 1
     assert lines[0].endswith("kind=single stopped_agent=None")
+
+
+# Spec 09b (R21, n5): JUDGE_SELF_PREFERENCE_MODELS is documented but left out of .env.
+def test_env_example_documents_the_self_preference_models_left_out():
+    lines = ENV_EXAMPLE.read_text().splitlines()
+    assert "# JUDGE_SELF_PREFERENCE_MODELS=" in lines
+    for line in lines:
+        assert not line.startswith("JUDGE_SELF_PREFERENCE_MODELS"), line
+    comment_text = comment_above(lines, "# JUDGE_SELF_PREFERENCE_MODELS=")
+    assert "Ollama only, for the judge's self-preference test;" in comment_text
+    assert "two model names separated by a comma" in comment_text
+    assert "Leave it out of .env" in comment_text

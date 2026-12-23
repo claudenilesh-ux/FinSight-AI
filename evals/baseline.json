@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "1b05788bc75340b5b7b73d0cd4a6082b3f8083a1",
+  "git_commit": "ed2b1ed86d228d0e55309d646e7d73e20e2f6854",
   "llm_model": "mock",
   "metrics": [
     {
@@ -238,6 +238,110 @@
       "value": 7.0
     },
     {
+      "detail": "12 of 12",
+      "higher_is_better": true,
+      "metric": "clarity_agreement",
+      "pass_mark": 0.8,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "12 of 12",
+      "higher_is_better": true,
+      "metric": "decision_framing_agreement",
+      "pass_mark": 0.8,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "20 of 20",
+      "higher_is_better": true,
+      "metric": "faithfulness_agreement",
+      "pass_mark": 0.8,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": true,
+      "metric": "human_labels",
+      "pass_mark": null,
+      "suite": "judge",
+      "value": 0.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "length_bias_violations",
+      "pass_mark": 0,
+      "suite": "judge",
+      "value": 0.0
+    },
+    {
+      "detail": "14 of 14",
+      "higher_is_better": true,
+      "metric": "pair_accuracy",
+      "pass_mark": 0.8,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "14 of 14",
+      "higher_is_better": true,
+      "metric": "position_consistency",
+      "pass_mark": 0.9,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "10 of 10",
+      "higher_is_better": true,
+      "metric": "risk_coverage_agreement",
+      "pass_mark": 0.8,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "9 of 9",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "9",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "judge",
+      "value": 9.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "unusable_judgements",
+      "pass_mark": 0,
+      "suite": "judge",
+      "value": 0.0
+    },
+    {
+      "detail": "36 of 36",
+      "higher_is_better": true,
+      "metric": "verdict_accuracy",
+      "pass_mark": 0.8,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
+      "detail": "1.0000",
+      "higher_is_better": true,
+      "metric": "verdict_kappa",
+      "pass_mark": 0.6,
+      "suite": "judge",
+      "value": 1.0
+    },
+    {
       "detail": "1",
       "higher_is_better": true,
       "metric": "analysts_overlap",
@@ -412,8 +516,11 @@
     "balance_sheet_analyst": 1,
     "cash_flow_analyst": 1,
     "explain_ratio": 1,
+    "judge_memo": 1,
+    "judge_pair": 1,
     "memo_writer": 2,
     "profit_and_loss_analyst": 1,
+    "rewrite_memo": 1,
     "risk_analyst": 1
   },
   "provider": "mock"
