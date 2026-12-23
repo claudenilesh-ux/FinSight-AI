@@ -38,6 +38,7 @@ from ai.mock_embedding import DIMENSIONS
 from ai.pricing import cost_of, cost_words
 from ai.prompts import build_prompt, load_prompt
 from ai.providers import (
+    provider_label,
     Embedder,
     Provider,
     ProviderRefused,
@@ -47,7 +48,7 @@ from ai.providers import (
     get_provider,
 )
 from ai.settings import read_settings
-from observability import metrics
+from observability import metrics, tracing
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +337,21 @@ def prompt_for_next_attempt(prompt_text: str, attempt: Attempt) -> str:
     return prompt_text + "\n" + note + "\n"
 
 
+# The end attributes of a model.attempt span: the model that answered (the backup's after
+# a failover), never its URL.
+def attempt_attributes(attempt: Attempt, provider: Provider, latency_ms: int) -> dict:
+    provider_name = attempt.provider_name
+    if provider_name == "":
+        provider_name = provider.name
+    return {
+        "finsight.result": attempt.result,
+        "finsight.model": metrics.metric_model_label(provider_name + "/" + attempt.model),
+        "finsight.tokens_in": attempt.tokens_in,
+        "finsight.tokens_out": attempt.tokens_out,
+        "finsight.latency_ms": latency_ms,
+    }
+
+
 def log_attempt(
     attempt: Attempt,
     number: int,
@@ -391,6 +407,8 @@ def log_cache(result: str, prompt_label: str, case_id: str, trace_id: str) -> No
         trace_id,
     )
     metrics.count_cache(result)
+    # The same event on the model.generate span (spec 11d).
+    tracing.add_event("cache." + result)
 
 
 # A cached answer as a GatewayResult, or None. The stored answer is checked again with
@@ -459,6 +477,7 @@ def stop_if_over_budget(
         return
     logger.warning("case budget: used=%d budget=%d case_id=%s", used, budget, case_id)
     metrics.count_budget_refusal()
+    tracing.add_event("case_budget.refused", {"finsight.used": used, "finsight.budget": budget})
     raise CaseBudgetExceededError(
         CASE_BUDGET_MESSAGE, attempts=attempts, tokens_in=tokens_in, tokens_out=tokens_out
     )
@@ -484,6 +503,26 @@ def stop_if_over_budget(
 #                  the safety rules it broke; problems make the attempt
 #                  GUARD_CHECK_FAILED (spec 10a, R9)
 #   cache          True to use the answer cache (spec 11b): explanations and answers only
+# The 11c model label of a provider ("ollama/llama3.2:3b"), never its URL.
+# For a FailoverProvider, the main model it asks first.
+def model_label(provider: Provider) -> str:
+    main_label = getattr(provider, "main_label", None)
+    if isinstance(main_label, str):
+        return metrics.metric_model_label(main_label)
+    return metrics.metric_model_label(provider_label(provider))
+
+
+# The result word at the end of a model.generate or model.embed span (spec 11d).
+def error_result_word(error: BaseException) -> str:
+    if isinstance(error, CaseBudgetExceededError):
+        return "case_budget"
+    if isinstance(error, ModelOutputError):
+        return error.problem
+    if isinstance(error, ModelUnavailableError):
+        return "unavailable"
+    return ERROR
+
+
 def generate(
     prompt_name: str,
     data: dict,
@@ -502,8 +541,69 @@ def generate(
 ) -> GatewayResult:
     if provider is None:
         provider = get_provider()
-    settings = read_settings()
     prompt = load_prompt(prompt_name, version)
+    start_attributes = {
+        "finsight.prompt": prompt.label,
+        "finsight.case_id": case_id,
+        "finsight.trace_id": trace_id,
+        "finsight.model": model_label(provider),
+    }
+    # One span for the whole call; each attempt is a child span (spec 11d).
+    with tracing.span("model.generate", start_attributes) as generate_span:
+        try:
+            result = generate_in_span(
+                prompt, data, output_model, case_id, trace_id, check, provider,
+                check_result, token_budget, answer_tokens, context_tokens, guard, cache,
+            )  # fmt: skip
+        except BaseException as error:
+            generate_span.set_attributes(failed_generate_attributes(error))
+            raise
+        generate_span.set_attributes(generate_attributes(result))
+        return result
+
+
+def generate_attributes(result: GatewayResult) -> dict:
+    result_word = OK
+    cached_word = "no"
+    if result.cached:
+        result_word = "cached"
+        cached_word = "yes"
+    return {
+        "finsight.result": result_word,
+        "finsight.cached": cached_word,
+        "finsight.attempts": result.attempts,
+        "finsight.tokens_in": result.tokens_in,
+        "finsight.tokens_out": result.tokens_out,
+    }
+
+
+# The gateway's errors carry attempts and tokens; any other error counts 0.
+def failed_generate_attributes(error: BaseException) -> dict:
+    return {
+        "finsight.result": error_result_word(error),
+        "finsight.cached": "no",
+        "finsight.attempts": getattr(error, "attempts", 0),
+        "finsight.tokens_in": getattr(error, "tokens_in", 0),
+        "finsight.tokens_out": getattr(error, "tokens_out", 0),
+    }
+
+
+def generate_in_span(
+    prompt,
+    data: dict,
+    output_model: type[BaseModel],
+    case_id: str,
+    trace_id: str,
+    check: Callable | None,
+    provider: Provider,
+    check_result: str,
+    token_budget: int | None,
+    answer_tokens: int | None,
+    context_tokens: int | None,
+    guard: Callable | None,
+    cache: bool,
+) -> GatewayResult:
+    settings = read_settings()
     prompt_text = build_prompt(prompt, data)
 
     # Spec 11b: the cache is read first, so a cached answer comes even over budget.
@@ -546,21 +646,23 @@ def generate(
             settings.case_daily_token_budget, case_id, attempts_made, tokens_in, tokens_out
         )
 
-        started = now()
-        attempt = try_once(
-            provider,
-            attempt_prompt,
-            output_model,
-            check,
-            timeout,
-            number,
-            check_result,
-            answer_tokens,
-            context_tokens,
-            guard,
-        )
-        latency_ms = round((now() - started) * 1000)
-        log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)
+        with tracing.span("model.attempt", {"finsight.attempt": number}) as attempt_span:
+            started = now()
+            attempt = try_once(
+                provider,
+                attempt_prompt,
+                output_model,
+                check,
+                timeout,
+                number,
+                check_result,
+                answer_tokens,
+                context_tokens,
+                guard,
+            )
+            latency_ms = round((now() - started) * 1000)
+            log_attempt(attempt, number, prompt.label, provider, latency_ms, case_id, trace_id)
+            attempt_span.set_attributes(attempt_attributes(attempt, provider, latency_ms))
 
         attempts_made = number
         tokens_in = tokens_in + attempt.tokens_in
@@ -800,6 +902,29 @@ def embed_texts(
         raise ValueError(f"At most {MOST_TEXTS_PER_CALL} texts per call, not {len(texts)}.")
     if provider is None:
         provider = get_embedder()
+    start_attributes = {
+        "finsight.purpose": purpose,
+        "finsight.model": model_label(provider),
+        "finsight.inputs": len(texts),
+    }
+    with tracing.span("model.embed", start_attributes) as embed_span:
+        try:
+            result = embed_in_span(texts, purpose, case_id, trace_id, deadline_seconds, provider)
+        except BaseException as error:
+            embed_span.set_attributes({"finsight.result": error_result_word(error)})
+            raise
+        embed_span.set_attributes({"finsight.result": OK})
+        return result
+
+
+def embed_in_span(
+    texts: list[str],
+    purpose: str,
+    case_id: str,
+    trace_id: str,
+    deadline_seconds: float,
+    provider: Embedder,
+) -> EmbeddingResult:
     # Nothing to embed: no need to ask the model.
     if len(texts) == 0:
         return EmbeddingResult(vectors=[], model=provider.model, tokens_in=0)

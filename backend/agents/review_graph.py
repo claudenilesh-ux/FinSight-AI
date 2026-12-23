@@ -47,6 +47,7 @@ from calculations.ratio_rules import RATIOS
 from database.connection import engine
 from database.tables import AgentRunRow
 from routes.cases import analyse_case
+from observability import tracing
 
 # A second defence only: tracing is switched off at every invoke (invoke_graph).
 os.environ["LANGSMITH_TRACING"] = "false"
@@ -157,6 +158,18 @@ class ReviewNodes:
         if trace_id is None:
             trace_id = trace_id_of(run_id)
         self.trace_id = trace_id
+        # Spec 11d: the job's span, kept here so every node span is its child, also the
+        # three analysts that LangGraph runs in other threads.
+        self.parent_context = tracing.current_context()
+
+    # A node function wrapped in its "review.node <node>" span.
+    def with_span(self, node_name: str, node_function):
+        def node_with_span(state: ReviewState) -> dict:
+            attributes = {"finsight.run_id": str(self.run_id), "finsight.node": node_name}
+            with tracing.span("review.node " + node_name, attributes, parent=self.parent_context):
+                return node_function(state)
+
+        return node_with_span
 
     # ----- supervisor (R4) -----
 
@@ -320,14 +333,14 @@ def in_ratios_order(names: list[str]) -> list[str]:
 #                 checkpoints (spec 08a's tests)
 def build_review_graph(nodes: ReviewNodes, checkpointer=None):
     graph = StateGraph(ReviewState)
-    graph.add_node("supervisor", nodes.supervisor)
-    graph.add_node("balance_sheet_analyst", nodes.balance_sheet_analyst)
-    graph.add_node("profit_and_loss_analyst", nodes.profit_and_loss_analyst)
-    graph.add_node("cash_flow_analyst", nodes.cash_flow_analyst)
-    graph.add_node("gather", nodes.gather)
-    graph.add_node("risk_analyst", nodes.risk_analyst)
-    graph.add_node("writer", nodes.writer)
-    graph.add_node("critic", nodes.critic)
+    graph.add_node("supervisor", nodes.with_span("supervisor", nodes.supervisor))
+    graph.add_node("balance_sheet_analyst", nodes.with_span("balance_sheet_analyst", nodes.balance_sheet_analyst))
+    graph.add_node("profit_and_loss_analyst", nodes.with_span("profit_and_loss_analyst", nodes.profit_and_loss_analyst))
+    graph.add_node("cash_flow_analyst", nodes.with_span("cash_flow_analyst", nodes.cash_flow_analyst))
+    graph.add_node("gather", nodes.with_span("gather", nodes.gather))
+    graph.add_node("risk_analyst", nodes.with_span("risk_analyst", nodes.risk_analyst))
+    graph.add_node("writer", nodes.with_span("writer", nodes.writer))
+    graph.add_node("critic", nodes.with_span("critic", nodes.critic))
 
     graph.add_edge(START, "supervisor")
     graph.add_conditional_edges("supervisor", after_supervisor, list(ANALYSTS) + [END])

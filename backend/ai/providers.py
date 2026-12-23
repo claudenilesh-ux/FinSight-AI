@@ -51,7 +51,7 @@ from ai.words import (
     numeric_number_words,
 )
 from calculations.ratio_rules import RATIOS
-from observability import metrics
+from observability import metrics, tracing
 
 logger = logging.getLogger("ai.providers")
 
@@ -2051,6 +2051,15 @@ class FailoverProvider(Provider):
                 failure_reason(error),
             )
             metrics.count_failover(failure_reason(error))
+            # On the model.attempt span (spec 11d): labels only, never a URL.
+            tracing.add_event(
+                "model.failover",
+                {
+                    "finsight.reason": failure_reason(error),
+                    "finsight.from": metrics.metric_model_label(self.main_label),
+                    "finsight.to": metrics.metric_model_label(self.backup_label),
+                },
+            )
             return self.ask_backup(arguments, time_left)
         answer.provider = self.main.name
         return answer

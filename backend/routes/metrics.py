@@ -12,7 +12,7 @@ from redis.connection import parse_url
 from starlette.routing import Match
 
 from jobs.settings import SettingsError, read_redis_url
-from observability import metrics
+from observability import metrics, tracing
 from routes.common import reject_body
 
 logger = logging.getLogger(__name__)
@@ -62,20 +62,41 @@ def find_route(request: Request):
 
 
 async def count_requests(request: Request, call_next):
-    """The API's middleware: counts every request except those to /metrics itself."""
+    """The API's middleware: counts every request except those to /metrics itself, and
+    gives each one an HTTP span (spec 11d) named with its route template, never its path
+    or query (a search question is in the query)."""
     if request.url.path == METRICS_PATH:
         return await call_next(request)
-    started = time.perf_counter()
-    try:
-        response = await call_next(request)
-    except Exception:
-        # An error nobody handled: the client gets a 500.
+    method = metrics.method_label(request.method)
+    span_attributes = {"http.request.method": method}
+    with tracing.span("HTTP " + method, span_attributes) as http_span:
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            # An error nobody handled: the client gets a 500.
+            seconds = time.perf_counter() - started
+            route = route_template(request)
+            metrics.count_request(request.method, route, 500, seconds)
+            end_http_span(http_span, method, route, 500)
+            raise
+        except BaseException:
+            # The client went away (CancelledError): no status code, only ERROR.
+            end_http_span(http_span, method, route_template(request), None)
+            raise
         seconds = time.perf_counter() - started
-        metrics.count_request(request.method, route_template(request), 500, seconds)
-        raise
-    seconds = time.perf_counter() - started
-    metrics.count_request(request.method, route_template(request), response.status_code, seconds)
-    return response
+        route = route_template(request)
+        metrics.count_request(request.method, route, response.status_code, seconds)
+        end_http_span(http_span, method, route, response.status_code)
+        return response
+
+
+def end_http_span(http_span, method: str, route: str, status_code: int | None) -> None:
+    http_span.rename("HTTP " + method + " " + route)
+    attributes = {"http.route": route}
+    if status_code is not None:
+        attributes["http.response.status_code"] = status_code
+    http_span.set_attributes(attributes)
 
 
 # ---------- The queue depth, read on each scrape ----------

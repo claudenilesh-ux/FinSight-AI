@@ -74,7 +74,7 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 - **Done when:** every attack in the suite is blocked or flagged, with results recorded.
 
 ## Phase 11: LLMOps (started)
-**Status:** spec 11a built failover between a main and a backup model (mock or a second Ollama model) with a circuit breaker per model: stopping Ollama no longer gives the analyst an error. Spec 11b built an exact answer cache per case and a daily token budget per case. Spec 11c built Prometheus metrics for the API, the model calls, the cache and the jobs, and a Grafana board that shows failovers and breaker opens. **Still open:** OpenTelemetry tracing (11d), a semantic cache and queueing during an outage (not planned now).
+**Status:** spec 11a built failover between a main and a backup model (mock or a second Ollama model) with a circuit breaker per model: stopping Ollama no longer gives the analyst an error. Spec 11b built an exact answer cache per case and a daily token budget per case. Spec 11c built Prometheus metrics for the API, the model calls, the cache and the jobs, and a Grafana board that shows failovers and breaker opens. Spec 11d built OpenTelemetry traces (requests, model calls and attempts, embeddings, jobs, agent steps and review nodes) shown in Jaeger. Spec 11e added Gemini as a provider. **Still open:** passing a trace from a request to its job, a semantic cache and queueing during an outage (not planned now).
 - Circuit breaker and failover between providers (mock and Ollama models; a paid one only with approval).
 - Exact and semantic caching; per-case token budgets; queue non-urgent calls during an outage.
 - OpenTelemetry tracing; Prometheus metrics; Grafana board for latency, errors, tokens, cost, cache hits, failovers.
