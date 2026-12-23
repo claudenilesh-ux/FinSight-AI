@@ -42,6 +42,7 @@ The analyst sees at a glance how the amounts behind the ratios compare, for exam
 | Payments of zero or revenue of zero | The bars are drawn, the ratio line gives the ratio's reason |
 | Current ratio known, total assets missing | The chart gives its reason; the ratio stays in the table (intended) |
 | Quarter or half-year statements | The period is written on the chart |
+| Very small amount next to a large one (below 1.5% of the width) | Drawn as a thin line of 3 px, so it never looks like zero |
 | All amounts zero | Bars have no length, nothing is divided by zero |
 | Interest or principal written with a minus sign | Counted as a positive payment, as in the ratio |
 | Balance sheet that does not add up | Both bars are drawn as read, with different lengths. The warning at the top already says so |
@@ -107,4 +108,4 @@ Worked out by hand from the sample PDFs.
 
 ## Result
 
-Filled in at the end.
+Spec check: 1 High, 5 Medium, 4 Low, all answered in the text. Build check: PASS, with 2 Medium (very small amounts were invisible; no test for the drawn lengths) and 3 Low; the Medium ones and the missing API tests are fixed, the rest is in the tracker's known gaps. Tests: API 3,559, web 180.

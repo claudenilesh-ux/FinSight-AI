@@ -210,3 +210,19 @@ def test_zero_amounts_are_drawn_although_the_ratio_has_no_value():
     chart = charts_of(YEAR_2025 + "AED\nRevenue 0\nNet profit 0")["sales_and_profit"]
     assert [bar.total for bar in chart.bars] == [0, 0]
     assert chart.problem is None
+
+
+def test_current_assets_above_total_assets_are_not_drawn():
+    chart = charts_of(balance_sheet(500, 1000, 400))["assets_and_funding"]
+    assert chart.bars == []
+    assert chart.problem == (
+        "The figures are inconsistent: Total current assets cannot be more than total assets."
+    )
+
+
+def test_a_quarter_is_not_put_next_to_a_year_of_the_new_loan():
+    quarter = CASH_FLOW.replace("Year ended", "Quarter ended")
+    chart = charts_of(quarter)["cash_and_loan_payments"]
+    assert [bar.name for bar in chart.bars] == ["cash_available", "payments_now"]
+    assert chart.period == "Quarter ended 31 December 2025"
+    assert chart.note.startswith("The new loan is not shown. ")

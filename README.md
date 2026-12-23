@@ -6,9 +6,17 @@ FinSight AI
 
 All companies and figures are fictional.
 
-A case has three tabs: **Analysis**, **Ask the documents** and **Credit memo**. On the Analysis tab, each ratio is compared with a sample limit. This weaker company has four results that need review:
+A case has three tabs: **Analysis**, **Ask the documents** and **Credit memo**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
 
-![Case page for Al Noor Foods LLC with the tabs Analysis, Ask the documents and Credit memo. Four ratios are marked Needs review, each with a marker left of its limit line; the uploaded PDFs are listed on the right.](docs/screenshots/ratios.png)
+![At a glance for Al Noor Foods LLC. Four charts: cash of 320,000 next to payments of 400,000 now and 588,018.16 with the new loan; what it owns next to its debts and equity; the late part of what customers owe; and, in place of the profit chart, the reason why it cannot be drawn.](docs/screenshots/charts.png)
+
+Python works out every amount in the charts, and the web app only turns them into lengths. The same charts for a healthy company in the dark theme:
+
+![Dark theme. The four charts for Dubai Star Trading LLC, with all four checked ratios within their limit.](docs/screenshots/charts-dark.png)
+
+Below the charts, each ratio is compared with a sample limit:
+
+![Ratios table for Al Noor Foods LLC. Four ratios are marked Needs review, each with a marker left of its limit line.](docs/screenshots/ratios.png)
 
 Every figure links to its source file and page. When two files disagree, the app names both and does not choose one. The new loan's payments are calculated from the loan details:
 
@@ -27,6 +35,8 @@ A new case is created in a dialog:
 ![The New case dialog with fields for the company, the loan amount and currency, the months and the interest rate.](docs/screenshots/new-case.png)
 
 The Analysis tab at phone width (375 px). The case list folds into the "Cases" button:
+
+![Phone width. The main finding, then the charts one below the other.](docs/screenshots/charts-phone.png)
 
 ![Phone width. The Cases and New case buttons on top, the three tabs, and the ratios one below the other with their limit lines.](docs/screenshots/ratios-phone.png)
 
@@ -105,7 +115,7 @@ The finished review in the dark theme and at phone width (375 px):
 | `backend/database/`     | Database connection and tables                       |
 | `backend/migrations/`   | Database schema history                              |
 | `backend/tests/`        | API tests                                            |
-| `frontend/src/app/`     | Angular web app: `api/`, `cases/`, `documents/`, `results/`, `ask/`, `memo/` and `theme/` |
+| `frontend/src/app/`     | Angular web app: `api/`, `cases/`, `charts/`, `documents/`, `results/`, `ask/`, `memo/` and `theme/` |
 | `samples/`              | Fictional financial statements to try                |
 | `docs/`                 | Progress tracker and screenshots                     |
 

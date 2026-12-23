@@ -115,6 +115,37 @@ it('marks zero when an amount is negative', () => {
   const amount = '-80000';
   const loss = { name: 'cash_available', total: amount, parts: [{ name: 'cash', amount }] };
   const page = show({ ...CASH, bars: [loss, CASH.bars[1]] }, COVERAGE);
-  expect(page.querySelectorAll('.zero').length).toBe(2);
+  // 80,000 below zero and 400,000.50 above it, so zero is at one sixth of the width.
+  const zeros = page.querySelectorAll<HTMLElement>('.zero');
+  expect(zeros.length).toBe(2);
+  expect(parseFloat(zeros[0].style.left)).toBeCloseTo(16.67, 2);
   expect(textOf(page.querySelector('.bars > li'))).toContain('-80,000');
+});
+
+it('draws every piece at its place and in its length', () => {
+  const pieces = show(CASH, COVERAGE).querySelectorAll<HTMLElement>('.piece');
+  const places = Array.from(pieces).map((piece) => [
+    Math.round(parseFloat(piece.style.left)),
+    Math.round(parseFloat(piece.style.width)),
+  ]);
+  expect(places).toEqual([
+    [0, 80],
+    [0, 80],
+    [80, 20],
+  ]);
+});
+
+it('keeps a very small amount visible, but not an amount of zero', () => {
+  const bar = {
+    name: 'owed_by_customers',
+    total: '1000',
+    parts: [
+      { name: 'more_than_60_days_late', amount: '5' },
+      { name: 'interest', amount: '0' },
+      { name: 'not_more_than_60_days_late', amount: '995' },
+    ],
+  };
+  const pieces = show({ ...CASH, bars: [bar] }, COVERAGE).querySelectorAll('.piece');
+  const tiny = Array.from(pieces).map((piece) => piece.classList.contains('tiny'));
+  expect(tiny).toEqual([true, false, false]);
 });

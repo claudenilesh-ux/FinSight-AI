@@ -5,7 +5,7 @@ import { DecimalPipe } from '@angular/common';
 import { Component, computed, input } from '@angular/core';
 import { Chart, ChartBar, Ratio } from '../api/cases-api';
 import { limitText, titleOf, valueText } from '../results/ratio-text';
-import { barLengths, BarLengths } from './bar-lengths';
+import { barLengths, BarLengths, Piece } from './bar-lengths';
 
 // One chart with everything the screen needs.
 interface ChartView {
@@ -61,6 +61,11 @@ export class CaseCharts {
 
   protected colour(partName: string) {
     return COLOURS[partName] ?? 'has';
+  }
+
+  // More than nothing, but too small to see at its real length.
+  protected isTiny(piece: Piece) {
+    return piece.width > 0 && piece.width < 1.5;
   }
 
   // A bar with one part needs no list of parts: its name and total already say it all.

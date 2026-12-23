@@ -86,14 +86,25 @@ ul {
   margin-block: 0.25rem 0.375rem;
 }
 
-/* One coloured piece. The edge in the colour of the panel keeps two pieces apart. */
+/* One coloured piece. */
 .piece {
   position: absolute;
   inset-block: 0;
   background: var(--colour);
-  border-right: 2px solid var(--panel);
   transform-origin: left;
   animation: grow var(--slow) var(--ease) backwards;
+}
+
+/* An edge in the colour of the panel keeps a piece apart from the one before it. */
+.piece + .piece {
+  border-left: 2px solid var(--panel);
+}
+
+/* A very small amount still gets a thin line, so it never looks like zero. */
+.piece.tiny {
+  z-index: 1;
+  min-width: 3px;
+  border-left: 0;
 }
 
 @keyframes grow {

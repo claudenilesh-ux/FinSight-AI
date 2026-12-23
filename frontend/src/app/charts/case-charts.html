@@ -41,6 +41,7 @@
                 @for (piece of view.lengths.bars[row]; track piece.name) {
                   <span
                     [class]="'piece ' + colour(piece.name)"
+                    [class.tiny]="isTiny(piece)"
                     [style.left.%]="piece.left"
                     [style.width.%]="piece.width"
                     [title]="title(piece.name)"
