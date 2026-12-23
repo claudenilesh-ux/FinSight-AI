@@ -478,6 +478,10 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
 
 def tool_steps_until_stop(ex: Execution, context: RunContext, provider, needs_review) -> str:
     while True:
+        # Out of budget: end before a step span opens (spec 11d R8).
+        stop = ex.limits.budget_stop(now(), ex.tokens_in + ex.tokens_out)
+        if stop is not None:
+            return stop
         step_number = ex.limits.steps_used + 1
         with step_span(ex.run_id, step_number):
             reason = one_tool_step(ex, context, provider, needs_review)

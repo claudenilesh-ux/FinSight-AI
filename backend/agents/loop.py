@@ -434,6 +434,11 @@ def memo_sections(run: Run) -> list:
 
 def steps_until_stop(run: Run, provider: Provider) -> str:
     while True:
+        # A run out of budget ends before a step span opens, so the trace shows
+        # only real steps (one agent.step per step, spec 11d R8).
+        stop = run.limits.budget_stop(now(), run.tokens_in + run.tokens_out)
+        if stop is not None:
+            return stop
         step_number = run.limits.steps_used + 1
         with step_span(run.info.id, step_number):
             reason = one_step(run, provider)

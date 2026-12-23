@@ -393,6 +393,20 @@ def test_the_memo_agent_gives_one_step_span_per_step(case_a, clock, exporter):  
     assert sorted(numbers) == list(range(1, 9))
 
 
+def test_a_run_out_of_steps_has_no_empty_step_span(case_a, clock, exporter, monkeypatch):  # noqa: F811
+    import agents.tools
+    from test_agent_loop import ScriptProvider, every_step, scheduled_search, searches, start
+
+    monkeypatch.setitem(agents.tools.TOOLS, "search_documents", scheduled_search)
+    run_id, reason = start(case_a["case_id"], ScriptProvider(searches(every_step)))
+    assert reason == "step_budget"
+    steps = spans_named(tracing.finished_spans(exporter), "agent.step")
+    # Sixteen steps ran (as in test_agent_loop); no seventeenth span for the stop.
+    assert len(steps) == 16
+    for step in steps:
+        assert step["attributes"]["finsight.tool"] != "none"
+
+
 async def run_agent_job_with_settings(ctx, run_id):
     return await run_agent_job({"settings": job_settings()}, run_id)
 
