@@ -28,5 +28,11 @@ langgraph-checkpoint-postgres==3.2.1
 # Comes with the checkpointer; no pool is used.
 psycopg-pool==3.3.4
 
+# Traces (spec 11d): the OpenTelemetry API and SDK, and the exporter that sends spans to
+# Jaeger over OTLP HTTP. Only observability/tracing.py imports them.
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+
 # Tests
 pytest==9.2.0

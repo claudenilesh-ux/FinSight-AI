@@ -783,6 +783,28 @@ Verifier (one round): **PASS**. It ran a fake Gemini server on this computer and
 
 **Mac-only steps** (Nilesh, one at a time, the key's quota is shared): in `.env` set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=<key>`; then `.venv/bin/python evals/run.py --provider gemini` (at least 10 of 12 explanations `ok`), then `ask`, `agent`, `multi_agent`, `red_team` and `judge` with `--provider gemini` (each suite's real-model marks). Whether Google accepts every FinSight schema is first known from these runs.
 
+## Traces in Jaeger
+
+Spec `specs/11d-tracing.md` (roadmap Phase 11: "OpenTelemetry tracing"). Faster process (two spec checks). **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- **One module.** `backend/observability/tracing.py` is the only file that imports OpenTelemetry. It keeps its own tracer provider, so nothing else in the app (FastAPI included, `telemetry` switched off) makes spans by itself.
+- **Where the time went.** Each request is a span named with its route template (`HTTP POST /cases/{case_id}/ratios/{ratio_name}/explanation`); under it, `model.generate` and one `model.attempt` per attempt, and `model.embed`. Each job in the worker is a new trace (`job run_review`), with `review.node <node>` spans (the three analysts too, although LangGraph runs them in other threads) and `agent.step` spans. A failover, the cache and the case budget are events.
+- **Nothing private.** Only ids, fixed words, counts and times; never prompt text, document text, a question, a file name, a URL or an exception message (ERROR carries the type name only).
+- **Off by default.** `TRACING=on` sends spans in batches, from a thread of their own, to `TRACING_URL` (Jaeger from `docker compose --profile observability up -d --wait`, UI http://localhost:16686). A wrong value stops the API and the worker at start.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Only `tracing.py` imports OpenTelemetry; three libraries pinned; `TRACING` and `TRACING_URL` rules; on, off and on again; error status with the type name only; spans from another thread keep their parent | Implemented | `test_tracing.py` (40 tests) |
+| Gateway, failover, cache and budget spans and events; embeddings; the four jobs (ok, retry, timeout, error; `retry` is no error); memo agent steps; review nodes and steps under the job span; the worker stops on a bad tracing setting; no span holds the company, prompt text, a URL or an address | Implemented | `test_tracing_spans.py` (19 tests) |
+| HTTP spans: route template, real status code, `unmatched`, no span for `/metrics`, 500 and ERROR on a crash, the search question in no span; FastAPI makes no span even with a global provider (seen failing with FastAPI's telemetry on) | Implemented | `test_tracing_api.py` (7 tests) |
+| `tracing` eval suite T1 to T7 | Implemented | `evals/run.py tracing`: 7 of 7; with a `stop_tracing` that keeps the provider, T7 fails (`evals/tests/test_tracing_eval.py`) |
+| Real run: API and worker with `TRACING=on`, a dead Ollama and the mock as backup, Jaeger 2.23.0 from compose | Implemented | Jaeger lists `finsight-api` and `finsight-worker`; the explanation trace shows the HTTP span, `model.generate` and its attempt by `mock/mock` with a `model.failover` event; screenshot `docs/screenshots/jaeger-trace.png` |
+
+The `tracing` suite was written together with the code, not seen failing before it (its T7 row was seen failing with a broken `stop_tracing`).
+
+**Mac-only step** (does not block the merge): `docker compose --profile observability up -d --wait`, set `TRACING=on` in `.env`, restart the API and the worker, use the app, open http://localhost:16686.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -1046,4 +1068,5 @@ Verifier (one round): **PASS**. It ran a fake Gemini server on this computer and
 - Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
+- Traces: a job's trace is separate from the request that queued it (found by the same document or run id); a streamed `/ask` answer's model spans end after their HTTP span; no sampling, so every request is traced while `TRACING=on`; spans are lost when Jaeger is restarted (memory storage).
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

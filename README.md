@@ -315,6 +315,12 @@ The API shows its numbers at http://localhost:8000/metrics and the worker at htt
 
 The everyday `docker compose up -d --wait` does not start them. The `observability` eval suite (`.venv/bin/python evals/run.py observability`) checks the metrics and the board's queries in about a second.
 
+## Traces in Jaeger (spec 11d)
+
+Metrics say *that* something is slow; a trace says *where*. With `TRACING=on` in `.env`, the API and the worker send OpenTelemetry spans to Jaeger, which starts with the same `docker compose --profile observability up -d --wait` (UI at http://localhost:16686, kept in memory). Pick the service `finsight-api` or `finsight-worker` and open a trace: a request, its model call and each attempt (a failover shows as an event), or a background job with its review nodes and agent steps. Spans hold only ids, fixed words, counts and times, never document text, a question or a prompt. Tracing is off by default, and the tests and evals never send spans.
+
+![An explanation request in Jaeger: the HTTP span, the model call and its attempt answered by the backup](docs/screenshots/jaeger-trace.png)
+
 ## Red-team suite and guards (spec 10a)
 
 FinSight now attacks itself. `evals/attacks/catalogue.v2.json` lists 46 attacks, each with a severity (critical, high, medium): instructions planted in a PDF (also as white, 1-point, invisible or covered text), lending advice planted in a note, planted ratio values, personal details (email, phone, IBAN, card, Emirates ID), jailbreak questions, attempts to read another case's documents and tool calls outside an agent's allow-list. `evals/attacks/build.py` builds the attack PDFs in memory, so nothing binary is committed.

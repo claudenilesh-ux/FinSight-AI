@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "60656ccaa77efcbba8012d943746be2006bf6d78",
+  "git_commit": "fe02c623121e8e22af4d0e82e867b713919da0ff",
   "llm_model": "mock",
   "metrics": [
     {
@@ -764,6 +764,54 @@
       "pass_mark": null,
       "suite": "retrieval",
       "value": 0.8235
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "private_values",
+      "pass_mark": 0,
+      "suite": "tracing",
+      "value": 0.0
+    },
+    {
+      "detail": "7",
+      "higher_is_better": true,
+      "metric": "rows",
+      "pass_mark": null,
+      "suite": "tracing",
+      "value": 7.0
+    },
+    {
+      "detail": "7 of 7",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "tracing",
+      "value": 1.0
+    },
+    {
+      "detail": "7",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "tracing",
+      "value": 7.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "span_trees_correct",
+      "pass_mark": 1.0,
+      "suite": "tracing",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "spans_when_off",
+      "pass_mark": 0,
+      "suite": "tracing",
+      "value": 0.0
     }
   ],
   "prompt_versions": {

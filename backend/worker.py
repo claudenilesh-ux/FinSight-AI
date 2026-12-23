@@ -38,7 +38,7 @@ from jobs.time_limits import (
     arq_review_timeout,
     llm_deadline_seconds,
 )
-from observability import metrics
+from observability import metrics, tracing
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
@@ -57,9 +57,12 @@ try:
     SETTINGS = read_job_settings()
     METRICS_PORT = read_worker_metrics_port()
     ai.settings.read_settings()
+    tracing.read_tracing_settings()
 except jobs.settings.SettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None
 except ai.settings.SettingsError as error:
+    raise SystemExit(f"Worker settings in .env: {error}") from None
+except tracing.TracingSettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None
 
 
@@ -118,6 +121,8 @@ async def startup(ctx: dict) -> None:
     set_query_limit(DATABASE_WORK_SECONDS)
     set_up_job_logging()
     set_up_ai_logging()
+    # Spec 11d: with TRACING=on, the jobs' spans go to Jaeger as "finsight-worker".
+    tracing.set_up_tracing("finsight-worker")
     # One WARNING when LLM_PROMPTS_FOLDER points at another prompts folder (spec 09a, R12).
     ai.settings.warn_if_prompts_folder_changed(logging.getLogger("ai.settings"))
     # arq runs this function in its main task, which ends when the worker must stop.
@@ -176,6 +181,8 @@ def stop_pool_without_redis(ctx: dict, main_task: asyncio.Task) -> None:
 async def shutdown(ctx: dict) -> None:
     if "shared_pool" in ctx:
         stop_pool(ctx["shared_pool"].pool)
+    # Send the spans still waiting (spec 11d).
+    tracing.stop_tracing()
 
 
 # Wraps a job function so each run is counted in finsight_jobs_total (spec 11c): arq's
@@ -187,21 +194,47 @@ async def shutdown(ctx: dict) -> None:
 def counted_job(name: str, job_function):
     @functools.wraps(job_function)
     async def run_and_count(*arguments, **keywords):
-        try:
-            result = await job_function(*arguments, **keywords)
-        except Retry:
-            metrics.count_job(name, "retry")
-            raise
-        except (asyncio.CancelledError, TimeoutError):
-            metrics.count_job(name, "timeout")
-            raise
-        except Exception:
-            metrics.count_job(name, "error")
-            raise
-        metrics.count_job(name, "ok")
-        return result
+        # Spec 11d: each job is a new trace, a root span named after the job.
+        start_attributes = job_span_attributes(name, arguments)
+        with tracing.span("job " + name, start_attributes, not_errors=(Retry,)) as job_span:
+            try:
+                result = await job_function(*arguments, **keywords)
+            except Retry:
+                end_job(name, "retry", job_span)
+                raise
+            except (asyncio.CancelledError, TimeoutError):
+                end_job(name, "timeout", job_span)
+                raise
+            except Exception:
+                end_job(name, "error", job_span)
+                raise
+            end_job(name, "ok", job_span)
+            return result
 
     return run_and_count
+
+
+def end_job(name: str, result: str, job_span) -> None:
+    metrics.count_job(name, result)
+    job_span.set_attributes({"finsight.result": result})
+
+
+# The start attributes of a job span: the job, arq's try number and the job's id
+# argument (a document id, or a run id for the agent and review jobs). Nothing else.
+def job_span_attributes(name: str, arguments: tuple) -> dict:
+    attributes = {"finsight.job": name}
+    if len(arguments) == 0:
+        return attributes
+    ctx = arguments[0]
+    if isinstance(ctx, dict) and isinstance(ctx.get("job_try"), int):
+        attributes["finsight.try"] = ctx["job_try"]
+    if len(arguments) < 2:
+        return attributes
+    id_key = "finsight.document_id"
+    if name == RUN_AGENT or name == RUN_REVIEW:
+        id_key = "finsight.run_id"
+    attributes[id_key] = str(arguments[1])
+    return attributes
 
 
 # The worker's job functions, built from the given settings (spec 05, R15).

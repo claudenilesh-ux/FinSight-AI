@@ -93,6 +93,21 @@ services:
       timeout: 3s
       retries: 60
 
+  # Traces (spec 11d): Jaeger's UI at http://localhost:16686. The API and the worker send
+  # their spans to 127.0.0.1:4318 (OTLP over HTTP) when TRACING=on. Spans are kept in
+  # memory only, so they are gone after a restart.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: ["observability"]
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:13133/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
 volumes:
   db-data:
   redis-data:

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from agents.claims import SECTIONS
 from agents.prompt_data import PROMPT_NAME, StepState, build_step_data
 from agents.redaction import stored_arguments
+from agents.step_span import step_span, step_span_attributes
 from agents.safeguards import REPEATS_BEFORE_STOP, RunLimits, repeated_call_result
 from agents.store import RunInfo, RunTotals, StepRecord, end_run, load_run, mark_running, save_step
 from agents.tools import (
@@ -115,6 +116,7 @@ def stored_step(step: StepRecord) -> StepRecord:
 # Counts the step, saves it with the run's counts, adds it to the history and logs it.
 def record_step(run: Run, step: StepRecord) -> None:
     run.limits.record_step(step.progress)
+    step_span_attributes(step.tool, step.outcome)
     totals = RunTotals(
         steps_used=run.limits.steps_used,
         step_budget=run.limits.step_budget,
@@ -432,7 +434,9 @@ def memo_sections(run: Run) -> list:
 
 def steps_until_stop(run: Run, provider: Provider) -> str:
     while True:
-        reason = one_step(run, provider)
+        step_number = run.limits.steps_used + 1
+        with step_span(run.info.id, step_number):
+            reason = one_step(run, provider)
         if reason is not None:
             return reason
 
