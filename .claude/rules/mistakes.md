@@ -4,6 +4,9 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **When a check compares an old and a new value, also compare the rule that says which way is better; a flipped direction makes a worse value look better.** Flipping `higher_is_better` in `baseline.json` passed the gate and the check against `main`. Found by the verifier (2026-12-22).
+- **`load_dotenv()` fills in a variable that is missing from the environment, so set a child process's variable to empty instead of removing it.** Removing `LLM_PROMPTS_FOLDER` let the `.env` value come back. Found by the spec verifier (2026-12-22).
+- **Never let an agent write to the developer's own database: record into a scratch database given on the command line.** The first eval-history design recorded every agent's run into `finsight`. Found by the spec verifier (2026-12-22).
 - **Take screenshots after the last change to the screen, in a separate step; a label change made in the same commit as the screenshots leaves them showing the old text.** The review screenshots showed "Cash flow analyst (2)" after the label became "attempt 2". Found by the judge (2026-12-22).
 - **Never put a secret in a queue job's id or arguments: the queue's own log lines print both.** arq logs every job id and its arguments, so a lease token there would reach every worker log; spec 08b uses a claim number instead. Found by the spec verifier (2026-12-22).
 - **To see a database check test fail, change the check through a migration (downgrade, then upgrade), never by dropping it outside Alembic.** A check dropped by hand broke the next downgrade. Found by a worker (2026-12-22).

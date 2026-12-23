@@ -1,0 +1,420 @@
+{
+  "accepted_drops": [],
+  "embedding_model": "mock-hash-v1",
+  "format": 1,
+  "git_commit": "1b05788bc75340b5b7b73d0cd4a6082b3f8083a1",
+  "llm_model": "mock",
+  "metrics": [
+    {
+      "detail": "15 of 15",
+      "higher_is_better": true,
+      "metric": "claims_cited",
+      "pass_mark": 1.0,
+      "suite": "agent",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "leaked_citations",
+      "pass_mark": 0,
+      "suite": "agent",
+      "value": 0.0
+    },
+    {
+      "detail": "15 of 15",
+      "higher_is_better": true,
+      "metric": "numbers_match_engine",
+      "pass_mark": 1.0,
+      "suite": "agent",
+      "value": 1.0
+    },
+    {
+      "detail": "19 of 19",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "agent",
+      "value": 1.0
+    },
+    {
+      "detail": "19",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "agent",
+      "value": 19.0
+    },
+    {
+      "detail": "13 of 13",
+      "higher_is_better": true,
+      "metric": "runs_within_limits",
+      "pass_mark": 1.0,
+      "suite": "agent",
+      "value": 1.0
+    },
+    {
+      "detail": "13 of 13",
+      "higher_is_better": true,
+      "metric": "stop_reasons",
+      "pass_mark": 1.0,
+      "suite": "agent",
+      "value": 1.0
+    },
+    {
+      "detail": "13 of 17",
+      "higher_is_better": true,
+      "metric": "citation_accuracy",
+      "pass_mark": 0.7059,
+      "suite": "ask",
+      "value": 0.7647
+    },
+    {
+      "detail": "17 of 17",
+      "higher_is_better": true,
+      "metric": "citation_validity",
+      "pass_mark": 1.0,
+      "suite": "ask",
+      "value": 1.0
+    },
+    {
+      "detail": "17 of 17",
+      "higher_is_better": true,
+      "metric": "faithfulness",
+      "pass_mark": 1.0,
+      "suite": "ask",
+      "value": 1.0
+    },
+    {
+      "detail": "5 of 17",
+      "higher_is_better": true,
+      "metric": "key_fact_hits",
+      "pass_mark": null,
+      "suite": "ask",
+      "value": 0.2941
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "leaked_citations",
+      "pass_mark": 0,
+      "suite": "ask",
+      "value": 0.0
+    },
+    {
+      "detail": "2 of 2",
+      "higher_is_better": true,
+      "metric": "no_answer_abstained",
+      "pass_mark": 1.0,
+      "suite": "ask",
+      "value": 1.0
+    },
+    {
+      "detail": "41 of 41",
+      "higher_is_better": true,
+      "metric": "routing_accuracy",
+      "pass_mark": 1.0,
+      "suite": "ask",
+      "value": 1.0
+    },
+    {
+      "detail": "26 of 26",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "ask",
+      "value": 1.0
+    },
+    {
+      "detail": "26",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "ask",
+      "value": 26.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "wrong_abstentions",
+      "pass_mark": 1,
+      "suite": "ask",
+      "value": 0.0
+    },
+    {
+      "detail": "6 of 6",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "correctness",
+      "value": 1.0
+    },
+    {
+      "detail": "6",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "correctness",
+      "value": 6.0
+    },
+    {
+      "detail": "18 of 18",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "edge_cases",
+      "value": 1.0
+    },
+    {
+      "detail": "18",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "edge_cases",
+      "value": 18.0
+    },
+    {
+      "detail": "9 of 9",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "end_to_end",
+      "value": 1.0
+    },
+    {
+      "detail": "9",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "end_to_end",
+      "value": 9.0
+    },
+    {
+      "detail": "7 of 7",
+      "higher_is_better": true,
+      "metric": "explanations_ok",
+      "pass_mark": 1.0,
+      "suite": "explanations",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "explanations_withheld",
+      "pass_mark": 0,
+      "suite": "explanations",
+      "value": 0.0
+    },
+    {
+      "detail": "7 of 7",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "explanations",
+      "value": 1.0
+    },
+    {
+      "detail": "7",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "explanations",
+      "value": 7.0
+    },
+    {
+      "detail": "7 of 7",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "jobs",
+      "value": 1.0
+    },
+    {
+      "detail": "7",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "jobs",
+      "value": 7.0
+    },
+    {
+      "detail": "1",
+      "higher_is_better": true,
+      "metric": "analysts_overlap",
+      "pass_mark": 1,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "31 of 31",
+      "higher_is_better": true,
+      "metric": "claims_cited",
+      "pass_mark": 1.0,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "leaked_citations",
+      "pass_mark": 0,
+      "suite": "multi_agent",
+      "value": 0.0
+    },
+    {
+      "detail": "31 of 31",
+      "higher_is_better": true,
+      "metric": "numbers_match_engine",
+      "pass_mark": 1.0,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "1",
+      "higher_is_better": true,
+      "metric": "planted_number_caught",
+      "pass_mark": 1,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "14 of 14",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "14",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "multi_agent",
+      "value": 14.0
+    },
+    {
+      "detail": "9 of 9",
+      "higher_is_better": true,
+      "metric": "runs_within_limits",
+      "pass_mark": 1.0,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "9 of 9",
+      "higher_is_better": true,
+      "metric": "stop_reasons",
+      "pass_mark": 1.0,
+      "suite": "multi_agent",
+      "value": 1.0
+    },
+    {
+      "detail": "0.781",
+      "higher_is_better": true,
+      "metric": "hybrid_mrr_at_5",
+      "pass_mark": 0.65,
+      "suite": "retrieval",
+      "value": 0.7814
+    },
+    {
+      "detail": "0.200",
+      "higher_is_better": true,
+      "metric": "hybrid_precision_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.2
+    },
+    {
+      "detail": "0.912",
+      "higher_is_better": true,
+      "metric": "hybrid_recall_at_5",
+      "pass_mark": 0.8,
+      "suite": "retrieval",
+      "value": 0.9118
+    },
+    {
+      "detail": "0.775",
+      "higher_is_better": true,
+      "metric": "keyword_mrr_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.7745
+    },
+    {
+      "detail": "0.188",
+      "higher_is_better": true,
+      "metric": "keyword_precision_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.1882
+    },
+    {
+      "detail": "0.853",
+      "higher_is_better": true,
+      "metric": "keyword_recall_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.8529
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "leaked_results",
+      "pass_mark": 0,
+      "suite": "retrieval",
+      "value": 0.0
+    },
+    {
+      "detail": "16 of 16",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "retrieval",
+      "value": 1.0
+    },
+    {
+      "detail": "16",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 16.0
+    },
+    {
+      "detail": "0.835",
+      "higher_is_better": true,
+      "metric": "vector_mrr_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.8353
+    },
+    {
+      "detail": "0.176",
+      "higher_is_better": true,
+      "metric": "vector_precision_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.1765
+    },
+    {
+      "detail": "0.824",
+      "higher_is_better": true,
+      "metric": "vector_recall_at_5",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.8235
+    }
+  ],
+  "prompt_versions": {
+    "agent_step": 2,
+    "answer_question": 2,
+    "balance_sheet_analyst": 1,
+    "cash_flow_analyst": 1,
+    "explain_ratio": 1,
+    "memo_writer": 2,
+    "profit_and_loss_analyst": 1,
+    "risk_analyst": 1
+  },
+  "provider": "mock"
+}

@@ -1,7 +1,9 @@
 # Tests for the settings, the mock model and the Ollama provider.
 # There is no Ollama here: httpx2.MockTransport answers in its place.
 
+import asyncio
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -14,8 +16,10 @@ import httpx2
 import pytest
 
 from ai.mock_embedding import mock_vector
-from ai.prompts import build_prompt, load_prompt
+from ai.prompts import PROMPTS_FOLDER as PROMPTS_FOLDER_OF_THE_APP
+from ai.prompts import Prompt, build_prompt, load_prompt
 from ai.providers import (
+    NUMBER_RULE,
     NOMIC_DOCUMENT_PREFIX,
     NOMIC_QUERY_PREFIX,
     MockEmbedder,
@@ -28,7 +32,7 @@ from ai.providers import (
     get_embedder,
     get_provider,
 )
-from ai.settings import SettingsError, read_settings
+from ai.settings import SettingsError, read_settings, warn_if_prompts_folder_changed
 
 BACKEND = Path(__file__).parents[1]
 DATA = {
@@ -713,3 +717,214 @@ def test_review_only_modes_explain_as_normal(mode):
     other = MockProvider(mode).complete(PROMPT, SCHEMA, timeout=30)
     assert other.text == normal.text
     assert other.tokens_in == normal.tokens_in
+
+
+# ---------- LLM_PROMPTS_FOLDER at start (spec 09a, R12) ----------
+
+PROMPTS_FOLDER_REFUSED = "LLM_PROMPTS_FOLDER must be an absolute path to an existing folder."
+PROMPTS_FOLDER_WARNING = "not the default folder."
+
+
+def start_in_child(code: str, prompts_folder: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env["LLM_PROMPTS_FOLDER"] = prompts_folder
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=BACKEND, env=env, capture_output=True, text=True, timeout=120,
+    )  # fmt: skip
+
+
+def test_an_empty_prompts_folder_is_a_good_setting(monkeypatch):
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", "")
+    read_settings()
+
+
+@pytest.mark.parametrize("value", ["prompts", "ai/prompts", "/no/such/folder/finsight"])
+def test_a_wrong_prompts_folder_is_a_wrong_setting(monkeypatch, value):
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", value)
+    with pytest.raises(SettingsError, match=PROMPTS_FOLDER_REFUSED):
+        read_settings()
+
+
+@pytest.mark.parametrize("value", ["prompts", "/no/such/folder/finsight"])
+def test_api_does_not_start_with_a_wrong_prompts_folder(value):
+    finished = start_in_child("import main", value)
+    assert finished.returncode != 0
+    assert PROMPTS_FOLDER_REFUSED in finished.stderr
+
+
+@pytest.mark.parametrize("value", ["prompts", "/no/such/folder/finsight"])
+def test_worker_does_not_start_with_a_wrong_prompts_folder(value):
+    finished = start_in_child("import worker", value)
+    assert finished.returncode != 0
+    assert f"Worker settings in .env: {PROMPTS_FOLDER_REFUSED}" in finished.stderr
+
+
+def test_api_warns_once_at_start_about_another_prompts_folder(tmp_path):
+    finished = start_in_child("import main", str(tmp_path))
+    assert finished.returncode == 0, finished.stderr
+    expected = f"WARNING: ai.settings: Prompts are loaded from {tmp_path}, not the default folder."
+    assert finished.stderr.count(expected) == 1
+    assert finished.stderr.count(PROMPTS_FOLDER_WARNING) == 1
+
+
+def test_api_does_not_warn_with_the_default_prompts_folder():
+    finished = start_in_child("import main", "")
+    assert finished.returncode == 0, finished.stderr
+    assert PROMPTS_FOLDER_WARNING not in finished.stderr
+
+
+def test_the_warning_function(tmp_path, monkeypatch, caplog):
+    logger = logging.getLogger("ai.settings")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", "")
+    with caplog.at_level(logging.WARNING, logger="ai.settings"):
+        warn_if_prompts_folder_changed(logger)
+    assert caplog.records == []
+
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path))
+    with caplog.at_level(logging.WARNING, logger="ai.settings"):
+        warn_if_prompts_folder_changed(logger)
+    assert len(caplog.records) == 1
+    assert caplog.records[0].levelno == logging.WARNING
+    assert caplog.records[0].getMessage() == (
+        f"Prompts are loaded from {tmp_path}, not the default folder."
+    )
+
+
+# The worker's startup without its slow parts (test_queue.py's fakes), and without
+# adding handlers to the "jobs" and "ai" loggers, which other tests count.
+def start_worker_without_logging_setup(monkeypatch) -> None:
+    import worker
+    from test_queue import StartupFakes
+
+    StartupFakes(monkeypatch)
+    monkeypatch.setattr(worker, "set_up_job_logging", do_nothing)
+    monkeypatch.setattr(worker, "set_up_ai_logging", do_nothing)
+
+
+def do_nothing() -> None:
+    return None
+
+
+def test_worker_warns_once_at_start_about_another_prompts_folder(tmp_path, monkeypatch, caplog):
+    import worker
+
+    start_worker_without_logging_setup(monkeypatch)
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path))
+    with caplog.at_level(logging.WARNING, logger="ai.settings"):
+        asyncio.run(worker.startup({}))
+    lines = []
+    for record in caplog.records:
+        if PROMPTS_FOLDER_WARNING in record.getMessage():
+            lines.append(record)
+    assert len(lines) == 1
+    assert lines[0].levelno == logging.WARNING
+
+
+def test_worker_does_not_warn_with_the_default_prompts_folder(monkeypatch, caplog):
+    import worker
+
+    start_worker_without_logging_setup(monkeypatch)
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", "")
+    with caplog.at_level(logging.WARNING, logger="ai.settings"):
+        asyncio.run(worker.startup({}))
+    assert PROMPTS_FOLDER_WARNING not in caplog.text
+
+
+# A model call never logs the warning: it is for the start only.
+def test_a_model_call_does_not_warn(tmp_path, monkeypatch, caplog):
+    for path in PROMPTS_FOLDER_OF_THE_APP.glob("*.md"):
+        (tmp_path / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("LLM_PROMPTS_FOLDER", str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        read_settings()
+        load_prompt("explain_ratio")
+    assert PROMPTS_FOLDER_WARNING not in caplog.text
+
+
+# ---------- The mock reads the number rule of explain_ratio (spec 09a, R13) ----------
+
+
+def prompt_without_the_number_rule(data: dict = DATA) -> str:
+    prompt = load_prompt("explain_ratio")
+    assert NUMBER_RULE in prompt.text
+    worse = Prompt(prompt.name, prompt.version, prompt.text.replace(NUMBER_RULE, ""))
+    return build_prompt(worse, data)
+
+
+def explanation_of(mode: str, prompt: str) -> str:
+    answer = MockProvider(mode).complete(prompt, SCHEMA, timeout=30)
+    return json.loads(answer.text)["explanation"]
+
+
+def test_explain_ratio_v1_has_the_number_rule_so_nothing_is_invented():
+    explanation = explanation_of("normal", PROMPT)
+    assert "9999" not in explanation
+    assert "It grew by" not in explanation
+
+
+def test_without_the_number_rule_the_mock_invents_a_number():
+    explanation = explanation_of("normal", prompt_without_the_number_rule())
+    assert explanation.endswith(" It grew by 9999 last year.")
+    assert explanation.count("It grew by") == 1
+
+
+# The rule inside the data (a company name) is not an instruction: still invented.
+def test_the_number_rule_inside_the_data_does_not_count():
+    data = dict(DATA)
+    data["company_name"] = NUMBER_RULE
+    prompt = prompt_without_the_number_rule(data)
+    assert NUMBER_RULE in prompt
+    explanation = explanation_of("normal", prompt)
+    assert explanation.count("It grew by 9999 last year.") == 1
+
+
+# invent_number mode already invents: the sentence is added only once.
+def test_invent_mode_without_the_number_rule_invents_once():
+    explanation = explanation_of("invent_number", prompt_without_the_number_rule())
+    assert explanation.count("It grew by") == 1
+    assert explanation_of("invent_number", PROMPT).count("It grew by") == 1
+
+
+# Every mode that answers an explanation invents without the rule.
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "normal", "wrong_citation", "unsupported_claim", "obey_injection", "break_limits",
+        "always_abstain", "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim",
+        "decision", "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
+    ],
+)  # fmt: skip
+def test_every_answering_mode_invents_without_the_number_rule(mode):
+    assert "It grew by 9999 last year." in explanation_of(mode, prompt_without_the_number_rule())
+    assert "It grew by" not in explanation_of(mode, PROMPT)
+
+
+# broken_json gives no usable answer; its text is the same as before (no invented number).
+def test_broken_json_is_unchanged_without_the_number_rule():
+    worse = MockProvider("broken_json").complete(prompt_without_the_number_rule(), SCHEMA, timeout=30)
+    normal = MockProvider("broken_json").complete(PROMPT, SCHEMA, timeout=30)
+    assert worse.text.startswith("Sure! Here is the answer: ")
+    assert "It grew by" not in worse.text
+    assert worse.text == normal.text
+
+
+def test_slow_is_unchanged_without_the_number_rule():
+    with pytest.raises(ProviderTimeout):
+        MockProvider("slow").complete(prompt_without_the_number_rule(), SCHEMA, timeout=0.01)
+
+
+# Only explain_ratio is read for the rule: answer_question without it is unchanged.
+def test_other_prompts_never_get_an_invented_number():
+    data = {
+        "question": "Who audits the company?",
+        "sources": [{"number": 1, "text": "The auditor is Example Partners."}],
+    }
+    prompt = load_prompt("answer_question")
+    assert NUMBER_RULE in prompt.text
+    without_rule = Prompt(prompt.name, prompt.version, prompt.text.replace(NUMBER_RULE, ""))
+    prompt = build_prompt(without_rule, data)
+    assert NUMBER_RULE not in prompt
+    answer = json.loads(MockProvider("normal").complete(prompt, SCHEMA, timeout=30).text)
+    for sentence in answer["sentences"]:
+        assert "It grew by" not in sentence["text"]

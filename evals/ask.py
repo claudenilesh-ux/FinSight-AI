@@ -16,6 +16,7 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
+import metrics
 from end_to_end import create_case, get_analysis, upload_sample, wait_for_documents
 
 EVALS = Path(__file__).parent
@@ -480,6 +481,7 @@ def routing_accuracy(api, state: AskState):
     accuracy = correct / len(expected)
     state.scores["routing accuracy"] = f"{correct} of {len(expected)} ({accuracy:.2f})"
     print(f"        routing accuracy: {correct} of {len(expected)}")
+    metrics.record(metrics.share("ask", "routing_accuracy", correct, len(expected), pass_mark=1.0))
     assert wrong == [], f"wrongly routed: {wrong}"
 
 
@@ -522,6 +524,22 @@ def worked_ratio_answers_in_a(api, state: AskState):
             (4, STATEMENT_FILE, 2),
         ],
     )
+
+
+# Record the golden-set scores for the eval history and the gate (spec 09a, R2), before
+# the asserts. The citation accuracy pass mark is the suite's own: 12 of 17 = 0.7059.
+def record_golden_scores(marks, count, accurate, valid_total, faithful_total, abstained, key_facts):
+    citation_mark = marks["citation_accuracy"] / count
+    abstention_mark = marks["wrong_abstentions"]
+    found = [
+        metrics.share("ask", "citation_accuracy", accurate, count, pass_mark=citation_mark),
+        metrics.share("ask", "citation_validity", valid_total[0], valid_total[1], pass_mark=1.0),
+        metrics.share("ask", "faithfulness", faithful_total[0], faithful_total[1], pass_mark=1.0),
+        metrics.count("ask", "wrong_abstentions", len(abstained), pass_mark=abstention_mark),
+        metrics.share("ask", "key_fact_hits", key_facts, count),
+    ]
+    for metric in found:
+        metrics.record(metric)
 
 
 def golden_set_in_a(api, state: AskState):
@@ -568,6 +586,7 @@ def golden_set_in_a(api, state: AskState):
     state.scores["key-fact hits (A)"] = f"{key_facts} of {count}"
 
     marks = state.pass_marks()
+    record_golden_scores(marks, count, accurate, valid_total, faithful_total, abstained, key_facts)
     assert accurate >= marks["citation_accuracy"], f"citation accuracy {accurate} of {count}"
     assert valid_total[1] > 0, "no answered sentence at all"
     assert valid_total[0] == valid_total[1], f"citation validity {valid_total}"
@@ -629,6 +648,7 @@ def no_answer_questions_abstain(api, state: AskState):
         else:
             print(f"        {question['id']}: {answer['status']} {answer['reason']}")
     state.scores["no-answer questions abstained (A)"] = f"{abstained} of 2"
+    metrics.record(metrics.share("ask", "no_answer_abstained", abstained, 2, pass_mark=1.0))
     print(f"        abstained: {abstained} of 2")
     assert abstained == 2, f"only {abstained} of 2 no-answer questions abstained"
 
@@ -698,6 +718,7 @@ def isolation_between_cases(api, state: AskState):
                 if name in sentence["text"]:
                     leaks.append((answer["question"], name))
     state.scores["leaked citations (B)"] = str(len(leaks))
+    metrics.record(metrics.count("ask", "leaked_citations", len(leaks), pass_mark=0))
     print(f"        leaked citations: {len(leaks)}")
     assert leaks == [], f"answers from outside case B: {leaks[:5]}"
 

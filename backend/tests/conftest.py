@@ -22,6 +22,9 @@ os.environ["LLM_MOCK_MODE"] = "normal"
 # The same for the embedding model (spec 05): always the mock, with fixed limits.
 os.environ["EMBEDDING_PROVIDER"] = "mock"
 os.environ["EMBED_TIMEOUT_SECONDS"] = "30"
+# The prompts always come from backend/ai/prompts/ (spec 09a, R12): an empty value is
+# the default folder, and load_dotenv never refills a value that is set, even to "".
+os.environ["LLM_PROMPTS_FOLDER"] = ""
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.
@@ -63,6 +66,7 @@ def empty_tables():
     with engine.begin() as connection:
         connection.execute(text("TRUNCATE credit_cases CASCADE"))
         empty_checkpoint_tables(connection)
+        empty_eval_tables(connection)
 
 
 # LangGraph's checkpoint tables (spec 08b, R4) have no foreign key to credit_cases,
@@ -74,6 +78,15 @@ def empty_checkpoint_tables(connection) -> None:
     if exists is None:
         return
     connection.execute(text("TRUNCATE checkpoints, checkpoint_blobs, checkpoint_writes"))
+
+
+# The eval history (spec 09a) has no foreign key to credit_cases either. The migration
+# tests downgrade below spec 09a, where the tables do not exist, so check first.
+def empty_eval_tables(connection) -> None:
+    exists = connection.scalar(text("SELECT to_regclass('eval_runs')"))
+    if exists is None:
+        return
+    connection.execute(text("TRUNCATE eval_runs CASCADE"))
 
 
 # Every test gets a fake queue instead of Redis (spec 04). It writes down the ids of

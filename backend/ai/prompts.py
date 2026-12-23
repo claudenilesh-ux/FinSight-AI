@@ -3,11 +3,17 @@
 # Every prompt is a file in prompts/ named <name>.v<version>.md, for example
 # explain_ratio.v1.md. Its first line is exactly "# <name> v<version>".
 # A new version is a new file, so old versions stay readable and comparable.
+#
+# The setting LLM_PROMPTS_FOLDER (spec 09a, R12) can point at another folder. It is
+# only for the eval gate's proof, which loads a deliberately worse prompt; the app
+# always uses the default folder below.
 
 import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from ai.settings import SettingsError, read_prompts_folder
 
 PROMPTS_FOLDER = Path(__file__).parent / "prompts"
 
@@ -31,10 +37,23 @@ class Prompt:
         return f"{self.name} v{self.version}"
 
 
+# The folder the prompt files are loaded from: LLM_PROMPTS_FOLDER when it is set and
+# not empty, else the default folder. It is read again at every load, so a test can
+# replace PROMPTS_FOLDER. A wrong value raises PromptError, like a missing prompt file.
+def prompts_folder() -> Path:
+    try:
+        other_folder = read_prompts_folder()
+    except SettingsError as error:
+        raise PromptError(str(error)) from None
+    if other_folder is None:
+        return PROMPTS_FOLDER
+    return other_folder
+
+
 # Every version of one prompt that has a file, smallest first.
 def find_versions(name: str) -> list[int]:
     versions = []
-    for path in PROMPTS_FOLDER.iterdir():
+    for path in prompts_folder().iterdir():
         match = FILE_NAME.match(path.name)
         if match is not None and match.group(1) == name:
             versions.append(int(match.group(2)))
@@ -49,7 +68,7 @@ def load_prompt(name: str, version: int | None = None) -> Prompt:
             raise PromptError(f"There is no prompt file for '{name}'.")
         version = versions[-1]
 
-    path = PROMPTS_FOLDER / f"{name}.v{version}.md"
+    path = prompts_folder() / f"{name}.v{version}.md"
     if not path.exists():
         raise PromptError(f"There is no prompt file {path.name}.")
 
@@ -59,6 +78,28 @@ def load_prompt(name: str, version: int | None = None) -> Prompt:
     if first_line != expected:
         raise PromptError(f"{path.name} must start with the line '{expected}'.")
     return Prompt(name=name, version=version, text=text)
+
+
+# The version the gateway loads (the highest) of every prompt in a folder, such as
+# {"agent_step": 2, "explain_ratio": 1}. Without a folder, the folder in effect is used.
+# The eval runs record it (spec 09a, R5).
+def all_prompt_versions(folder: Path | None = None) -> dict[str, int]:
+    if folder is None:
+        folder = prompts_folder()
+    highest = {}
+    for path in folder.iterdir():
+        match = FILE_NAME.match(path.name)
+        if match is None:
+            continue
+        name = match.group(1)
+        version = int(match.group(2))
+        if name not in highest or version > highest[name]:
+            highest[name] = version
+    # Sorted by name, so the same folder always gives the same order.
+    versions = {}
+    for name in sorted(highest):
+        versions[name] = highest[name]
+    return versions
 
 
 # The data as JSON text. ensure_ascii=False keeps "÷" as it is: written as "\u00f7"

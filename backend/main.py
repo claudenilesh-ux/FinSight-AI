@@ -32,7 +32,7 @@ from fastapi import FastAPI, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from ai.settings import read_settings
+from ai.settings import read_settings, warn_if_prompts_folder_changed
 
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import database_is_reachable
@@ -68,6 +68,10 @@ def show_ai_log_lines() -> None:
 
 
 show_ai_log_lines()
+
+# One WARNING at start when LLM_PROMPTS_FOLDER points at another prompts folder
+# (spec 09a, R12: only the eval gate's proof does that).
+warn_if_prompts_folder_changed(logging.getLogger("ai.settings"))
 
 # Create the web application. Uvicorn runs this "app" object.
 app = FastAPI(

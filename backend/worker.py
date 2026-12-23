@@ -98,6 +98,8 @@ async def start_first_pool() -> ProcessPoolExecutor | None:
 async def startup(ctx: dict) -> None:
     set_up_job_logging()
     set_up_ai_logging()
+    # One WARNING when LLM_PROMPTS_FOLDER points at another prompts folder (spec 09a, R12).
+    ai.settings.warn_if_prompts_folder_changed(logging.getLogger("ai.settings"))
     ctx["settings"] = SETTINGS
     if SETTINGS.processing_delay_seconds > 0:
         logger.warning(

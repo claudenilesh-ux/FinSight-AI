@@ -10,7 +10,11 @@ Evals check the finished app from the outside, through the real API, with answer
 .venv/bin/python evals/run.py ask --provider ollama          # answers with the real model (Mac)
 .venv/bin/python evals/run.py agent --provider ollama        # the memo agent with the real model (Mac)
 .venv/bin/python evals/run.py multi_agent --provider ollama  # the multi-agent review with the real model (Mac)
+.venv/bin/python evals/run.py --gate        # all suites, then the gate against evals/baseline.json
+.venv/bin/python evals/prove_gate.py        # proof that the gate blocks a worse prompt
 ```
+
+Every run is recorded in the app database (see "Eval history and the gate" below). Add `--no-record` when you only want to see the scores.
 
 The evals use the mock language model and the mock embedding model (`mock-hash-v1`), whatever `.env` says. `--embedding ollama` switches the embedding model to Ollama (`OLLAMA_EMBED_MODEL`, default `nomic-embed-text`); it needs `ollama pull nomic-embed-text` first.
 
@@ -92,3 +96,27 @@ The multi-agent suite gains one row, run last with its own worker in the mock mo
 The other rows are extended: A's normal review has `resumes` 0 and its `agent run:` line ends ` resumes=0`; A's and B's reviews leave no checkpoint row; every `agent run:` line ends ` resumes=<n>` (only a `queue_unavailable` line, written by the API, has none); "within limits" allows 32 + `resumes` steps, and a resumed run's time is checked by its own row; no line of any worker or of the API holds `postgresql://` or any lease token of the suite's runs.
 
 The jobs suite's killed-worker story waits up to 360 s (was 270 s): the review's arq timeout with its checkpoint saves makes the worker lock 310 s at the story's settings.
+
+## Eval history and the gate (spec 09a)
+
+**Metrics.** Every suite reports `rows_passed` (share of rows that passed, pass mark 1.0) and `rows_total` (number of rows), plus its named scores: explanations `explanations_ok` and `explanations_withheld`; retrieval Precision@5, Recall@5 and MRR@5 of the three modes and `leaked_results`; ask `routing_accuracy`, `citation_accuracy`, `citation_validity`, `faithfulness`, `no_answer_abstained`, `key_fact_hits`, `wrong_abstentions` and `leaked_citations`; agent and multi-agent `numbers_match_engine`, `claims_cited`, `runs_within_limits`, `stop_reasons` and `leaked_citations`, and multi-agent `analysts_overlap` and `planted_number_caught`. A full run has 50 metrics. A suite records its scores before its asserts (`evals/metrics.py`), so a failing row still reports them; a score whose row did not run is left out, so the gate reports it missing.
+
+**End of a run.** `run.py` writes a results file (`--results PATH`, default `finsight-eval-workers/eval-results.json` in the temporary folder), runs the gate on it when `--gate` is given, records the run in the app database (one `eval_runs` row with the gate's result and one `eval_scores` row per metric), then prints the gate's report and its verdict. Before the first suite it checks that the app database is at the newest migration, so a long run is never lost; `--no-record` skips the check and the record. A suite that stops with an error outside its rows is recorded with 0 rows and the next suite still runs. Exit codes: 2 when the gate cannot compare, else 1 when a row, the gate or the record failed, else 0.
+
+The record goes to `DATABASE_URL`. Agents never record into `.env`'s `finsight` database: they use the scratch database `finsight_evalcheck` (see `.claude/agents/worker.md`, "Eval runs and the app database").
+
+**The gate** (`evals/gate.py`, no database) compares a results file with `evals/baseline.json`. A metric fails when it is missing from the run, below its pass mark (above, for a lower-is-better count), worse than the baseline at all, or when its pass mark got weaker or its direction changed. A new metric and a better one are reported, not failures. Prompt version changes are printed (`prompt changed: explain_ratio v1 -> v900`); only the scores decide. A run with named suites is compared on those suites only. Only mock runs are gated: an Ollama run is recorded, but `--gate` with `--provider ollama` or `--embedding ollama` is refused.
+
+```bash
+.venv/bin/python evals/gate.py RESULTS                       # the gate on a results file
+.venv/bin/python evals/gate.py --update-baseline RESULTS     # write evals/baseline.json
+.venv/bin/python evals/gate.py --check-baseline-change OLD NEW
+```
+
+**Margins.** The mock language model and the mock embedding are deterministic, so the same code gives the same scores: no drop is allowed (values are rounded to 4 decimals and compared after rounding). Margins for Ollama runs need repeated runs on a Mac and come with spec 09b.
+
+**Raising the baseline.** When a score gets better on purpose, the gate prints `better ...` and passes. Run `gate.py --update-baseline RESULTS` with the results file of a clean full mock run (every row passed, default prompts) and commit `evals/baseline.json`, so the reviewer sees the new values in the diff. A new metric is added the same way.
+
+**Lowering the baseline on purpose.** Start from `main`'s file, so the drop is measured against `main`'s values: `git checkout origin/main -- evals/baseline.json`, then `gate.py --update-baseline RESULTS --allow-drop`. The file's `accepted_drops` then names each lowered value, weaker pass mark or removed metric with its old and new value. CI's baseline step (`--check-baseline-change`) fails a pull request that lowers `baseline.json` against `main` without such an entry, and the reviewer checks every entry.
+
+**The proof.** `evals/prove_gate.py` copies the prompts and `evals/worse_prompts/explain_ratio.v900.md` (v1 without its rule "do not invent a number") into a temporary folder, runs the explanations suite with `--prompts-folder` pointing there (the mock invents a number when the prompt lacks the rule), then runs the gate on that run. It passes only when the gate exits 1 with `explanations/rows_passed` 1.0 → 0.5714, `explanations_ok` 1.0 → 0.0 and `explanations_withheld` 0 → 7. CI runs it on every pull request.

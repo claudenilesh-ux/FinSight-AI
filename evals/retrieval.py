@@ -16,6 +16,7 @@ import json
 import time
 from pathlib import Path
 
+import metrics
 from end_to_end import create_case, find_by_name, get_analysis, upload_sample, wait_for_documents
 
 EVALS = Path(__file__).parent
@@ -272,6 +273,20 @@ def first_answer_names_the_model(api, state: RetrievalState):
     assert answer["mode"] == "hybrid"
 
 
+# Record the nine golden-set scores for the eval history and the gate (spec 09a, R2),
+# before the asserts. Only hybrid Recall@5 and MRR@5 have pass marks.
+def record_golden_scores(scores: dict) -> None:
+    pass_marks = {("hybrid", "recall"): PASS_RECALL, ("hybrid", "mrr"): PASS_MRR}
+    for mode in MODES:
+        for name in ("precision", "recall", "mrr"):
+            value = scores[mode][name]
+            pass_mark = pass_marks.get((mode, name))
+            metric = metrics.score(
+                "retrieval", f"{mode}_{name}_at_5", value, f"{value:.3f}", pass_mark=pass_mark
+            )
+            metrics.record(metric)
+
+
 def golden_set_scores(api, state: RetrievalState):
     """Golden set in case A: hybrid Recall@5 >= 0.80 and MRR@5 >= 0.65; all three modes printed."""
     scores = {}
@@ -294,6 +309,7 @@ def golden_set_scores(api, state: RetrievalState):
     mrr_better = yes_or_no(hybrid["mrr"] > vector["mrr"])
     print(f"        hybrid beats vector-only on Recall@5: {recall_better}")
     print(f"        hybrid beats vector-only on MRR@5: {mrr_better}")
+    record_golden_scores(scores)
 
     assert hybrid["recall"] >= PASS_RECALL, (
         f"hybrid Recall@5 {hybrid['recall']:.3f} < {PASS_RECALL}"
@@ -363,6 +379,7 @@ def isolation_between_cases(api, state: RetrievalState):
                             (question["id"], mode, result["document_id"], result["filename"])
                         )
     print(f"        leaked results: {len(leaks)}")
+    metrics.record(metrics.count("retrieval", "leaked_results", len(leaks), pass_mark=0))
     assert leaks == [], f"results from outside the case: {leaks[:5]}"
 
 

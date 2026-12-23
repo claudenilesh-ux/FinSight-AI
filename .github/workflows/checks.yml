@@ -16,8 +16,10 @@ jobs:
   api:
     name: API tests and evals
     runs-on: ubuntu-latest
-    # 20, not 15: spec 05 adds the retrieval eval and a longer jobs story (R28).
-    timeout-minutes: 20
+    # 30, not 20: spec 09a adds the eval tool tests, the baseline check and the gate's
+    # proof (a second explanations run). Measured locally: API tests 437 s, evals 879 s,
+    # proof 49 s, about 23 minutes; 30 leaves room for a slower CI machine.
+    timeout-minutes: 30
     services:
       db:
         # PostgreSQL 17 with pgvector 1.0.0, the same version as compose.yaml.
@@ -51,7 +53,39 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: python -m pytest
         working-directory: backend
-      - run: python evals/run.py
+      # The evals record each run in the app database: this job's own database
+      # (the service above), never a developer's.
+      - run: python -m alembic upgrade head
+        working-directory: backend
+      - run: python -m pytest evals/tests
+      # The baseline-change check (spec 09a, R19) needs main's evals/baseline.json.
+      # The first checkout keeps no credentials, so read main with a second checkout.
+      - name: Check out main's baseline
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main-tree
+          sparse-checkout: evals/baseline.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # An empty file only when main really has no baseline; any git error fails the
+      # step ("never checked" is not "checked, nothing found").
+      - name: Copy main's baseline
+        shell: bash
+        run: |
+          set -e -o pipefail
+          listed=$(git -C main-tree ls-tree --name-only HEAD -- evals/baseline.json)
+          if [ -z "$listed" ]; then
+            : > "$RUNNER_TEMP/main-baseline.json"
+          else
+            cp main-tree/evals/baseline.json "$RUNNER_TEMP/main-baseline.json"
+          fi
+          # Not part of this branch: keep the working tree clean for the eval record.
+          rm -rf main-tree
+      - run: python evals/gate.py --check-baseline-change "$RUNNER_TEMP/main-baseline.json" evals/baseline.json
+      # All suites once, then the gate against evals/baseline.json, then the record.
+      - run: python evals/run.py --gate --results "$RUNNER_TEMP/eval-results.json"
+      - run: python evals/prove_gate.py
       - run: python -m pytest .claude/loop
 
   web:

@@ -323,4 +323,10 @@ Order: tasks 1, 2 and 3 together (task 2 writes its code first and runs its data
 
 ## Result
 
-Filled in at the end.
+Merged as [PR 13](https://github.com/claudenilesh-ux/FinSight-AI/pull/13) on 2026-12-22 (full process: a risky part).
+- Spec: check 1 FAIL (6 serious: token in arq logs, unguarded saver methods, writes without the lease, sweep races, job timeout, unowned tests); check 2 passed after one fix (an unowned test file).
+- Build verifier: PASS in one round, including a real kill and resume in the app (resumed by itself 157 s after the kill); 3 minor notes handled.
+- Judge: every eval passes; one lost point (screenshots taken before a label change) fixed by retaking them.
+- GitHub review: one round, one important finding fixed (the age backstop ended a review left stopped overnight; now a run ends only after 3 claims whose job never started).
+- Final: 3,436+ API tests, 166 web tests, `multi_agent` 14/14, `jobs` 7/7.
+- Still open: the Ollama run on Nilesh's Mac.

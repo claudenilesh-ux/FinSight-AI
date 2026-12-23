@@ -7,6 +7,7 @@
 #   broken_...   the mock never answers valid JSON
 # ollama_score() runs against a real local model (only with --provider ollama).
 
+import metrics
 from end_to_end import create_case, upload_sample, wait_for_documents
 
 DUBAI_STAR_VALUES = {
@@ -83,6 +84,26 @@ def normal_ratio_without_value(api):
     response = explain(api, case_id, "current_ratio")
     assert response.status_code == 409
     assert response.json()["detail"] == "This ratio has no value to explain."
+
+
+def normal_score_explanations(api):
+    """Mock: the six Dubai Star ratios and Al Noor's current ratio are all explained: 7 of 7 ok, 0 withheld."""
+    statuses = []
+    dubai_star = dubai_star_case(api)
+    for ratio_name in DUBAI_STAR_VALUES:
+        statuses.append(explain(api, dubai_star, ratio_name).json()["status"])
+    al_noor = al_noor_case(api)
+    statuses.append(explain(api, al_noor, "current_ratio").json()["status"])
+
+    ok = statuses.count("ok")
+    withheld = statuses.count("withheld")
+    # Record the scores before the asserts, so a failing row still reports them (spec 09a, R2).
+    metrics.record(metrics.share("explanations", "explanations_ok", ok, len(statuses), pass_mark=1.0))
+    metrics.record(metrics.count("explanations", "explanations_withheld", withheld, pass_mark=0))
+    print(f"        explanations ok: {ok} of {len(statuses)}, withheld: {withheld}")
+
+    assert len(statuses) == 7, f"expected 7 explanations, asked for {len(statuses)}"
+    assert ok == 7, f"{ok} of 7 ok: {statuses}"
 
 
 def invent_number_is_withheld(api):
