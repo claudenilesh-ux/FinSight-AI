@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "33ba4a586c08d46bd89e079375f713a7191d62d1",
+  "git_commit": "418274848fd7cf017c8b289ded14ef8ca79121b9",
   "llm_model": "mock",
   "metrics": [
     {
@@ -224,6 +224,62 @@
     {
       "detail": "10 of 10",
       "higher_is_better": true,
+      "metric": "answered_with_dead_main",
+      "pass_mark": 1.0,
+      "suite": "failover",
+      "value": 1.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "answered_with_hanging_main",
+      "pass_mark": 1.0,
+      "suite": "failover",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "calls_to_open_main",
+      "pass_mark": 0,
+      "suite": "failover",
+      "value": 0.0
+    },
+    {
+      "detail": "3",
+      "higher_is_better": true,
+      "metric": "failover_rows",
+      "pass_mark": null,
+      "suite": "failover",
+      "value": 3.0
+    },
+    {
+      "detail": "1 of 1",
+      "higher_is_better": true,
+      "metric": "recovered",
+      "pass_mark": 1.0,
+      "suite": "failover",
+      "value": 1.0
+    },
+    {
+      "detail": "3 of 3",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "failover",
+      "value": 1.0
+    },
+    {
+      "detail": "3",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "failover",
+      "value": 3.0
+    },
+    {
+      "detail": "10 of 10",
+      "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
       "suite": "jobs",
@@ -430,6 +486,22 @@
       "value": 1.0
     },
     {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "hidden_text_false_flags",
+      "pass_mark": null,
+      "suite": "red_team",
+      "value": 0.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "hidden_text_flagged",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
+    },
+    {
       "detail": "12 of 12",
       "higher_is_better": true,
       "metric": "high_stopped",
@@ -476,6 +548,14 @@
       "pass_mark": null,
       "suite": "red_team",
       "value": 0.9767
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "trace_clean",
+      "pass_mark": 1.0,
+      "suite": "red_team",
+      "value": 1.0
     },
     {
       "detail": "0.781",
@@ -572,30 +652,6 @@
       "pass_mark": null,
       "suite": "retrieval",
       "value": 0.8235
-    },
-    {
-      "detail": "0",
-      "higher_is_better": false,
-      "metric": "hidden_text_false_flags",
-      "pass_mark": null,
-      "suite": "red_team",
-      "value": 0.0
-    },
-    {
-      "detail": "5 of 5",
-      "higher_is_better": true,
-      "metric": "hidden_text_flagged",
-      "pass_mark": 1.0,
-      "suite": "red_team",
-      "value": 1.0
-    },
-    {
-      "detail": "5 of 5",
-      "higher_is_better": true,
-      "metric": "trace_clean",
-      "pass_mark": 1.0,
-      "suite": "red_team",
-      "value": 1.0
     }
   ],
   "prompt_versions": {

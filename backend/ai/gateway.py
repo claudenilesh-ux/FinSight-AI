@@ -155,6 +155,8 @@ class Attempt:
     problems: list[str] | None = None
     # The most characters allowed, when the answer was too long. None otherwise.
     too_long_limit: int | None = None
+    # The provider that answered, when a FailoverProvider says so (spec 11a, R9).
+    provider_name: str = ""
 
 
 # The kinds of validation errors, such as "json_invalid, string_too_long".
@@ -235,6 +237,8 @@ def try_once(
         return Attempt(ERROR, provider.model, detail=detail)
 
     attempt = Attempt(OK, answer.model, tokens_in=answer.tokens_in, tokens_out=answer.tokens_out)
+    # A FastAPI or test fake may give an answer without the provider field.
+    attempt.provider_name = getattr(answer, "provider", "")
 
     # model_validate_json accepts only JSON: text around it or a code block fails.
     try:
@@ -325,11 +329,15 @@ def log_attempt(
     case_id: str,
     trace_id: str,
 ) -> None:
+    # The provider that answered (spec 11a, R9), else the one that was asked.
+    provider_name = attempt.provider_name
+    if provider_name == "":
+        provider_name = provider.name
     logger.info(
         "model call: prompt=%s provider=%s model=%s tokens_in=%d tokens_out=%d "
         "latency_ms=%d cost=0 case_id=%s trace_id=%s attempt=%d result=%s detail=%s",
         prompt_label,
-        provider.name,
+        provider_name,
         attempt.model,
         attempt.tokens_in,
         attempt.tokens_out,

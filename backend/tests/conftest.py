@@ -12,6 +12,8 @@ from alembic.config import Config
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, make_url, text
 
+from ai.breaker import reset_breakers
+
 load_dotenv()
 
 # The tests always use the mock language model, whatever .env says,
@@ -25,6 +27,9 @@ os.environ["EMBED_TIMEOUT_SECONDS"] = "30"
 # The prompts always come from backend/ai/prompts/ (spec 09a, R12): an empty value is
 # the default folder, and load_dotenv never refills a value that is set, even to "".
 os.environ["LLM_PROMPTS_FOLDER"] = ""
+# No backup model (spec 11a, R15): a backup from .env would answer for the model a test
+# names. Set to empty, never removed, so load_dotenv cannot bring the .env value back.
+os.environ["LLM_FALLBACK_PROVIDER"] = ""
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.
@@ -53,6 +58,15 @@ with create_engine(dev_url, isolation_level="AUTOCOMMIT").connect() as connectio
 
 # Building the test tables from the migrations tests the migrations too.
 command.upgrade(Config(Path(__file__).parents[1] / "alembic.ini"), "head")
+
+
+# Spec 11a: every test starts with no circuit breakers, so a breaker one test opened
+# never sends another test's calls to a backup.
+@pytest.fixture(autouse=True)
+def fresh_breakers():
+    reset_breakers()
+    yield
+    reset_breakers()
 
 
 # A fixture is code that runs around a test. autouse=True runs it for every test,

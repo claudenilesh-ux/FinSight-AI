@@ -6,8 +6,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 ## Current checkpoint
 
-- **Position:** hidden text removed at upload, guarded submit tools and a redacted agent trace (spec 10b, **Implemented, not Verified**; roadmap Phase 10, input labelling; see "Hidden text at upload and redacted trace"). Before it: a red-team attack suite and the guard fixes it showed (spec 10a, **Implemented, not Verified** until its pull request merges; roadmap Phase 10, first part): a catalogue of 46 attacks with severities (`evals/attacks/catalogue.v2.json` since spec 10b), attack PDFs built in memory (`evals/attacks/build.py`), a mock model that obeys every planted directive (`LLM_MOCK_MODE=obey_attack`), and a `red_team` eval suite that runs in CI. Output guards added: more decision words in AI text, personal identifiers by shape and check digits (`backend/ai/pii.py`), multiples ("2.33 times"), spelled numbers in a numeric context, and a guard on ratio explanations. Every critical and high attack is stopped; four medium attacks are recorded known gaps. Before it: the LLM judge and gold set (spec 09b, merged as PR 16; its roadmap item stays open until the Mac steps). Specs 03, 05, 06, 07, 08a, 08b and 09b become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** the verifier, the full gate and the pull request of spec 10b (after the pull request of spec 10a). Phase 10 then has left the medium known gaps of 10a and the structured-claim design for ask answers. On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart (the reader changed). On the Mac, when convenient: `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a, Mac-only), the Mac-only steps of spec 09b (in "LLM judge and gold set"), then `alembic upgrade head`, `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
+- **Position:** model failover with a circuit breaker (spec 11a, **Implemented, not Verified** until its pull request merges; roadmap Phase 11, first part; see "Model failover and circuit breaker"). Before it: hidden text at upload, guarded submit tools and a redacted trace (spec 10b, merged as PR 21) and the red-team suite (spec 10a, merged as PR 17), which finished Phase 10 apart from its recorded known gaps. Specs 03, 05, 06, 07, 08a, 08b, 09b and 10a become Verified after their Ollama runs on Nilesh's Mac
+- **Next step:** spec 11b (caching and per-case token budgets), then 11c (OpenTelemetry, Prometheus, Grafana board). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -678,6 +678,30 @@ What it does, in plain words:
 **Mac-only steps** (for Nilesh; they do not block the merge): `git pull`, then `alembic upgrade head` from `backend`, and restart the worker (`arq worker.WorkerSettings`), because the reader changed.
 
 
+## Model failover and circuit breaker
+
+Spec `specs/11a-failover-circuit-breaker.md` (roadmap Phase 11: "Circuit breaker and failover between providers" and the first half of its "Done when"). Size S, faster process (two spec checks: 6 serious findings fixed in the spec). **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- **A backup model.** `LLM_FALLBACK_PROVIDER` names one (`mock`, or a second Ollama model or server). When the main model fails, the call is answered by the backup, so the analyst sees no error. Without a backup nothing changes.
+- **A circuit breaker per model.** After 3 failures in a row, or one full timeout, the main model is switched off for 30 seconds and calls go straight to the backup, with no wait. Then one trial call tries it again; if it answers, it is switched on again.
+- **Only real failures count.** A bad answer (invalid JSON, a failed number check) means the model is up; it is retried on the same model as before.
+- **Visible in the logs.** `model failover:` and `circuit breaker:` lines; the `model call:` line names the model that answered. Counted on the board in spec 11c.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| `CircuitBreaker` with closed, open and half-open states; one trial at a time; per-model registry; a timeout cut short by the deadline counts as an ordinary failure | Implemented | `test_breaker.py` (13 tests, among them 20 threads on a half-open breaker get exactly one trial) |
+| Settings `LLM_FALLBACK_PROVIDER`, `OLLAMA_FALLBACK_MODEL`, `OLLAMA_FALLBACK_URL`, `LLM_BREAKER_COOLDOWN_SECONDS`, checked at start; the same model as the main one is refused | Implemented | `test_failover.py` |
+| `FailoverProvider`: an error goes to the backup in the same attempt with the time left; a full timeout opens the breaker; both open fails at once; the trial's result is always recorded | Implemented | `test_failover.py` |
+| A dead Ollama with a mock backup explains 10 ratios in a row; without a backup it is "unavailable" as before | Implemented | `test_failover.py` (through the explanation route) |
+| Tests and evals never get a backup from `.env` | Implemented | `test_failover.py` (a subprocess with `LLM_FALLBACK_PROVIDER=mock`) |
+| `failover` eval suite: dead main 10 of 10, hanging main 5 of 5, no call to an open main, recovery after the cool-down | Implemented | `evals/run.py failover`: 3 of 3 rows; it fails all three rows when the breaker never opens |
+
+**Results** (2026-12-23, mock): full backend suite **4,678 passed**; full eval gate **PASS**, all 12 suites (the new `failover` suite 3 of 3), the 74 earlier metrics unchanged and the 7 new failover metrics added to `evals/baseline.json` (81 in all). The verifier ran a real API and worker (uvicorn and arq) with Ollama on a closed port and the mock as backup: 10 of 10 explanations answered by the mock, 3 `model failover:` lines and one `circuit breaker: ... to=open` line in the API log; an agent run and a review finished on the backup. It broke the breaker and the wrapper in 15 ways; each was caught by a test or an eval row.
+
+**Mac-only step** (does not block the merge): set `LLM_FALLBACK_PROVIDER` in `.env`, quit Ollama, and ask for an explanation (README, "Keep working when the model stops").
+
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -754,6 +778,11 @@ What it does, in plain words:
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Failover (spec 11a): each process (the API, each worker) has its own breakers, so the worker learns on its own that a model is down (up to 3 fast failures or 1 timeout). A breaker shared through Redis would fix it.
+- Failover (spec 11a): an agent run that switches model half-way keeps the first step's model in `agent_runs.model`, and `rag/ask.py` logs the wrapper's model name; the `model call:` lines say which model answered each step.
+- Failover (spec 11a): with `LLM_TIMEOUT_SECONDS` close to `LLM_DEADLINE_SECONDS`, a timeout of the main model leaves no time for the backup in that call; the next calls are answered.
+- Failover (spec 11a): when the main model was refused (4xx) and the backup is down, the gateway retries (before 11a a refusal stopped at once). The retries go to the backup.
+- Failover (spec 11a): embeddings have no failover (vectors of two models cannot be compared).
 - Hidden text (spec 10b): text hidden by a clipping path, behind an image, or in a colour that matches a coloured background (for example dark-blue text on a dark-blue box) is not found. A pixel comparison would find these; it costs a page render each. (Text drawn with a white stroke only **is** found, as `white`.)
 - Hidden text (spec 10b): text inside an image (scanned pages) is not read at all (OCR is deferred).
 - Hidden text (spec 10b): a near-white line on a coloured (not near-white) box drawn earlier counts as visible, even when the box itself is hidden by another white box drawn over both. Rare; the `covered` rule catches the white box only when it covers the text.

@@ -73,7 +73,8 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 - **Concepts:** prompt injection, data exfiltration, defence in depth, AI security testing.
 - **Done when:** every attack in the suite is blocked or flagged, with results recorded.
 
-## Phase 11: LLMOps
+## Phase 11: LLMOps (started)
+**Status:** spec 11a built failover between a main and a backup model (mock or a second Ollama model) with a circuit breaker per model: stopping Ollama no longer gives the analyst an error. **Still open:** caching and per-case budgets (11b), and tracing, metrics and the Grafana board (11c), the second half of "Done when".
 - Circuit breaker and failover between providers (mock and Ollama models; a paid one only with approval).
 - Exact and semantic caching; per-case token budgets; queue non-urgent calls during an outage.
 - OpenTelemetry tracing; Prometheus metrics; Grafana board for latency, errors, tokens, cost, cache hits, failovers.

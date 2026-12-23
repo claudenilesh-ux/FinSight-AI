@@ -1,7 +1,7 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Eleven suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
-multi_agent, red_team and judge.
+Twelve suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
+multi_agent, red_team, judge and failover.
 For the real local model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
@@ -49,6 +49,7 @@ import agent
 import ask
 import end_to_end
 import explanations
+import failover
 import gate
 import job_stories
 import judge
@@ -75,13 +76,14 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "red_team", "judge",
+    "agent", "multi_agent", "failover", "red_team", "judge",
 ]  # fmt: skip
 # The suites that start their own APIs and workers (the rest share one API), and the
 # judge, which runs in this process with no API, worker, database or Redis (spec 09b).
 # red_team runs part of its rows in this process and starts its own APIs (spec 10a).
 SUITES_WITH_OWN_SETUP = (
     "explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "red_team", "judge",
+    "failover",
 )  # fmt: skip
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
@@ -177,6 +179,9 @@ def set_embedding_env(env: dict) -> None:
 def set_server_env(env: dict) -> None:
     set_embedding_env(env)
     env["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
+    # No backup model (spec 11a, R15): an eval measures the model it names. Empty, not
+    # removed, so load_dotenv cannot bring a .env backup back.
+    env["LLM_FALLBACK_PROVIDER"] = ""
 
 
 # The model name the search answers must show: mock-hash-v1, or the Ollama model.
@@ -723,6 +728,19 @@ def run_red_team_normal_rows(lab: JobLab, state) -> list[bool]:
         return run_rows(red_team.NORMAL_API_ROWS, normal_api, state)
 
 
+# The failover suite (spec 11a). It runs in this process, with a fake clock: no API,
+# no worker, no database. Its rows are in failover.py.
+def run_failover_suite() -> list[bool]:
+    use_run_prompts_in_this_process()
+    state = failover.FailoverState()
+    try:
+        results = run_rows(failover.ROWS, None, state)
+    finally:
+        state.restore()
+    failover.finish_suite(state, results)
+    return results
+
+
 # The judge suite (spec 09b). It runs in this process: no API, no worker, no database.
 # Its rows are in judge.py; judge.finish_suite prints the summary and self-preference.
 def run_judge_suite(provider: str = "mock") -> list[bool]:
@@ -737,6 +755,8 @@ def run_judge_suite(provider: str = "mock") -> list[bool]:
 # .env value. Set to "", never removed: load_dotenv() would refill a missing variable.
 def use_run_prompts_in_this_process() -> None:
     os.environ["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
+    # No backup model in this process either (spec 11a, R15).
+    os.environ["LLM_FALLBACK_PROVIDER"] = ""
 
 
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
@@ -853,6 +873,8 @@ def run_suites(names: list[str]) -> RunOutcome:
         ("ask", run_ask),
         ("agent", run_agent_suite),
         ("multi_agent", run_multi_agent_suite),
+        # Spec 11a: model failover, in this process with a fake clock.
+        ("failover", run_failover_suite),
         ("red_team", run_red_team),
     ]
     for suite, function in later_suites:
