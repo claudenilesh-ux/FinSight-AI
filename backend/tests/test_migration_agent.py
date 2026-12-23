@@ -230,7 +230,8 @@ def test_the_migration_follows_the_chunks_migration():
 
 
 def test_the_stop_reasons_are_the_fifteen_of_the_spec():
-    assert list(AGENT_STOP_REASONS) == SPEC_STOP_REASONS
+    # The sixteenth, "case_budget", came later with its own migration (spec 11b).
+    assert list(AGENT_STOP_REASONS) == SPEC_STOP_REASONS + ["case_budget"]
 
 
 @pytest.mark.parametrize("status", ["queued", "running"])

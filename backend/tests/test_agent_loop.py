@@ -300,13 +300,16 @@ def test_the_memo_rows_hold_the_draft_status(clock, case_a):
 
 def test_every_stop_reason_has_a_message():
     assert STOP_REASONS == list(AGENT_STOP_REASONS)
-    # Spec 07's 13 plus the review's two (spec 08a, R30).
-    assert len(STOP_REASONS) == 15
+    # Spec 07's 13, the review's two (spec 08a, R30) and the case budget (spec 11b).
+    assert len(STOP_REASONS) == 16
     for reason in STOP_REASONS:
         assert STOP_MESSAGES[reason]
     assert STOP_MESSAGES["repeated_tool_call"] == "The agent repeated the same tool call."
     assert STOP_MESSAGES["agent_stopped"] == "An agent of the review stopped before it finished."
     assert STOP_MESSAGES["critic_rounds"] == "The critic refused the memo draft three times."
+    assert STOP_MESSAGES["case_budget"] == (
+        "This case has used its daily model budget. Try again tomorrow."
+    )
 
 
 class CountingProvider(MockProvider):
@@ -754,3 +757,26 @@ def test_the_run_line_ends_with_the_resumes_when_given(caplog):
     without = run_line_of(caplog)
     assert without.endswith(" kind=review stopped_agent=None")
     assert "resumes" not in without
+
+
+# ---------- A case over its daily token budget (spec 11b, found by the handbook) ----------
+
+
+def test_a_case_over_its_budget_ends_case_budget(clock, case_a, monkeypatch):
+    import ai.cache
+
+    case_id = str(case_a["case_id"])
+    monkeypatch.setenv("CASE_DAILY_TOKEN_BUDGET", "10")
+    ai.cache.add_tokens(case_id, 10)
+    try:
+        provider = MockProvider("normal")
+        run_id, reason = start(case_a["case_id"], provider)
+    finally:
+        ai.cache.cache_client().delete(ai.cache.budget_key(case_id))
+    run = load(run_id)
+    assert_stopped(run, "case_budget")
+    assert STOP_MESSAGES["case_budget"] == (
+        "This case has used its daily model budget. Try again tomorrow."
+    )
+    assert run["steps"][0]["summary"] == {"error": "case_budget"}
+    assert len(provider.prompts_received) == 0

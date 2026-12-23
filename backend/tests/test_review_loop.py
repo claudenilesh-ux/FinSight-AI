@@ -16,7 +16,13 @@ from sqlalchemy.orm import Session
 
 import agents.review_loop
 import ai.gateway
-from agents.review_agents import AGENT_LIMITS, ANALYSTS, REVIEW_MOST_STEPS, AgentLimits
+from agents.review_agents import (
+    AGENT_LIMITS,
+    AGENT_TASK_MESSAGES,
+    ANALYSTS,
+    REVIEW_MOST_STEPS,
+    AgentLimits,
+)
 from agents.review_loop import (
     agent_context,
     allowed_pages_for,
@@ -1107,3 +1113,26 @@ def test_an_agent_without_a_lease_is_a_type_error(call):
     with pytest.raises(TypeError) as raised:
         call()
     assert "lease" in str(raised.value)
+
+
+# ---------- A case over its daily token budget (spec 11b, found by the handbook) ----------
+
+
+def test_an_agent_of_a_case_over_its_budget_ends_case_budget(clock, case_a, monkeypatch):
+    import ai.cache
+
+    case_id = str(case_a["case_id"])
+    monkeypatch.setenv("CASE_DAILY_TOKEN_BUDGET", "10")
+    ai.cache.add_tokens(case_id, 10)
+    try:
+        provider = MockProvider("normal")
+        run_id, end = run_one("cash_flow_analyst", case_a["case_id"], provider)
+    finally:
+        ai.cache.cache_client().delete(ai.cache.budget_key(case_id))
+    assert end.reason == "case_budget"
+    assert AGENT_TASK_MESSAGES["case_budget"] == (
+        "This case has used its daily model budget. Try again tomorrow."
+    )
+    assert len(provider.prompts_received) == 0
+    task = task_of(run_id, "cash_flow_analyst")
+    assert task["stop_reason"] == "case_budget"

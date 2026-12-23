@@ -267,6 +267,8 @@ AGENT_STOP_REASONS = (
     # Spec 08a, multi-agent review: one agent stopped, or the critic refused three drafts.
     "agent_stopped",
     "critic_rounds",
+    # The case used its daily token budget (spec 11b).
+    "case_budget",
 )
 
 # The kinds of run: spec 07's single memo agent, or spec 08a's team of agents.

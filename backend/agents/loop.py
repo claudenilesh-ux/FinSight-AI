@@ -33,7 +33,13 @@ from agents.tools import (
     run_tool,
     validated_arguments,
 )
-from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, ModelUnavailableError, generate
+from ai.gateway import (
+    ANSWER_CHECK_FAILED,
+    CaseBudgetExceededError,
+    ModelOutputError,
+    ModelUnavailableError,
+    generate,
+)
 from ai.providers import Embedder, Provider
 from database.connection import engine
 from database.tables import AGENT_STOP_REASONS, CaseRow
@@ -57,6 +63,7 @@ STOP_MESSAGES = {
     "timeout": "The agent ran out of time.",
     "token_budget": "The agent used its whole token budget.",
     "model_unavailable": "The language model could not be reached.",
+    "case_budget": "This case has used its daily model budget. Try again tomorrow.",
     "model_output_unusable": "The language model did not give a usable action.",
     "queue_unavailable": "The job queue could not be reached.",
     "interrupted": "The run was interrupted (the worker stopped). Start a new run.",
@@ -307,6 +314,11 @@ def ask_model(run: Run, provider: Provider, step_number: int, started: float):
             token_budget=run.limits.tokens_left(tokens),
             answer_tokens=AGENT_ANSWER_TOKENS,
         )
+    except CaseBudgetExceededError as error:
+        # Before ModelUnavailableError, which it is a kind of: the case used its daily
+        # token budget (spec 11b), so the run names that instead of "not reached".
+        record_model_error(run, step_number, "case_budget", error, started)
+        return "case_budget"
     except ModelUnavailableError as error:
         record_model_error(run, step_number, "model_unavailable", error, started)
         return "model_unavailable"

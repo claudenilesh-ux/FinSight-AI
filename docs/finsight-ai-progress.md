@@ -721,6 +721,7 @@ What it does, in plain words:
 | Redis on a closed port: every call answered, WARNING lines | Implemented | `test_cache.py` |
 | Explanations and questions use the cache; another case with the same file gets its own answer; document delete clears only its case (also with Redis down); "case_budget" reason for both routes | Implemented | `test_cache_api.py` |
 | `cache_budget` eval suite: 5 of 5 hits, identical answers, 0 cross-case hits, budget of 500 stops call 3 and not another case | Implemented | `evals/run.py cache_budget`: 3 of 3 rows |
+| A memo run or a review agent of a case over its budget stops with its own reason `case_budget` ("This case has used its daily model budget. Try again tomorrow."), not "The language model could not be reached." (fix after PR 23; migration `b8d2f4a6c913` adds the reason to both checks; a downgrade renames it `model_unavailable`) | Implemented | `test_agent_loop.py`, `test_review_loop.py`, `test_migration_case_budget.py` |
 
 **Results** (2026-12-23, mock): full backend suite **4,732 passed** (one earlier test, the fixed list of answer reasons, now names `case_budget`); full eval gate **PASS**, all 13 suites (the new `cache_budget` suite 3 of 3: 5 of 5 hits, identical answers, 0 cross-case hits, 2,070 tokens saved, the budget stops call 3), the 81 earlier metrics unchanged and the 8 new ones added to `evals/baseline.json` (89 in all).
 
