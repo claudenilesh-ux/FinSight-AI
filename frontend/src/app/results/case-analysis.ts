@@ -14,6 +14,8 @@ import {
   Period,
   Ratio,
 } from '../api/cases-api';
+import { CaseCharts } from '../charts/case-charts';
+import { limitText, titleOf, valueText } from './ratio-text';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FREQUENCY_WORDS = {
@@ -57,7 +59,7 @@ function stage(document: CaseDocument) {
 }
 
 @Component({
-  imports: [DecimalPipe, NgTemplateOutlet],
+  imports: [CaseCharts, DecimalPipe, NgTemplateOutlet],
   selector: 'app-case-analysis',
   styleUrl: './case-analysis.css',
   templateUrl: './case-analysis.html',
@@ -237,13 +239,10 @@ export class CaseAnalysis {
     return TYPE_WORDS[check.document_type];
   }
 
-  /** 'total_current_assets' becomes 'Total current assets'. */
-  protected title(name: string) {
-    const words = name.replaceAll('_', ' ');
-    const firstLetter = words[0].toUpperCase();
-    const rest = words.slice(1);
-    return firstLetter + rest;
-  }
+  // Shared with the charts, so both write everything the same way.
+  protected readonly title = titleOf;
+  protected readonly withUnit = valueText;
+  protected readonly limit = limitText;
 
   // The main finding in one sentence. It counts results and never suggests a decision.
   // computed() works it out again whenever the results change.
@@ -279,25 +278,6 @@ export class CaseAnalysis {
     }
     return sentences.join(' ');
   });
-
-  // '1.89' becomes '1.89 times', and '7.50' becomes '7.50%'.
-  protected withUnit(value: string, ratio: Ratio) {
-    if (ratio.unit === 'percent') {
-      return `${value}%`;
-    }
-    return `${value} times`;
-  }
-
-  // The limit as text, such as 'At least 1.25 times', or null if there is no limit.
-  protected limit(ratio: Ratio) {
-    if (ratio.minimum !== null) {
-      return `At least ${this.withUnit(ratio.minimum, ratio)}`;
-    }
-    if (ratio.maximum !== null) {
-      return `At most ${this.withUnit(ratio.maximum, ratio)}`;
-    }
-    return null;
-  }
 
   // Where to draw the dot in the small chart: 0 is the left end and 100 is the right end.
   // The limit is always in the middle, at 50, and better results are further right.

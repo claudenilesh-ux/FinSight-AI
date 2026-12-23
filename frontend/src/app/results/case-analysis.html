@@ -14,9 +14,9 @@
     <p role="alert" class="notice warning">{{ warning }}</p>
   }
 
-  <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
-  <section class="panel" aria-labelledby="ratios">
-    <h2 id="ratios">Ratios</h2>
+  <!-- The main finding in words, then the amounts behind the ratios as charts. -->
+  <section class="panel" aria-labelledby="glance">
+    <h2 id="glance">At a glance</h2>
     <p class="summary">{{ summary() }}</p>
     <!-- One block per ratio, in the order of the table: the sentence above as a picture. -->
     <div class="tally" aria-hidden="true">
@@ -28,6 +28,12 @@
         ></span>
       }
     </div>
+    <app-case-charts [charts]="analysis.value().charts" [ratios]="analysis.value().ratios" />
+  </section>
+
+  <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
+  <section class="panel" aria-labelledby="ratios">
+    <h2 id="ratios">Ratios</h2>
     <table class="ratios">
       <thead>
         <tr>

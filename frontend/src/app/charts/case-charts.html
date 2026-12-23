@@ -1,0 +1,76 @@
+<div class="charts">
+  @for (view of views(); track view.chart.name) {
+    <article class="chart">
+      <h3>{{ view.chart.question }}</h3>
+
+      @if (view.chart.problem !== null) {
+        <!-- No bars: the reason is shown in their place. -->
+        <p class="problem">No chart. {{ view.chart.problem }}</p>
+      } @else {
+        <p class="about">{{ view.chart.period }}, in {{ view.chart.currency }}</p>
+
+        <!-- The ratios that these amounts belong to. -->
+        <ul class="ratio-list">
+          @for (ratio of view.ratios; track ratio.name) {
+            <li>
+              <span class="ratio-name">{{ title(ratio.name) }}</span>
+              @if (ratio.value !== null) {
+                <strong>{{ value(ratio.value, ratio) }}</strong>
+                <span class="about">{{ limit(ratio) ?? 'No limit set' }}</span>
+                @if (ratio.needs_review !== null) {
+                  <span class="pill" [class.review]="ratio.needs_review">
+                    {{ ratio.needs_review ? 'Needs review' : 'Within limit' }}
+                  </span>
+                }
+              } @else {
+                <span class="problem">{{ ratio.problem }}</span>
+              }
+            </li>
+          }
+        </ul>
+
+        <ul class="bars">
+          @for (bar of view.chart.bars; track bar.name; let row = $index) {
+            <li>
+              <p class="bar-name">
+                <span>{{ title(bar.name) }}</span>
+                <strong>{{ bar.total | number: decimals(bar.total) }}</strong>
+              </p>
+              <!-- The picture. The same amounts are in the text around it. A piece below zero
+                   is placed from the right, so it always ends at the zero line. -->
+              <div class="lane" aria-hidden="true">
+                @for (piece of view.lengths.bars[row]; track piece.name) {
+                  <span
+                    [class]="'piece ' + colour(piece.name)"
+                    [class.tiny]="isTiny(piece)"
+                    [style.left.%]="piece.right === null ? piece.left : null"
+                    [style.right.%]="piece.right"
+                    [style.width.%]="piece.width"
+                    [title]="title(piece.name)"
+                  ></span>
+                }
+                @if (view.lengths.zero > 0) {
+                  <span class="zero" [style.left.%]="view.lengths.zero"></span>
+                }
+              </div>
+              @if (hasParts(bar)) {
+                <ul class="parts">
+                  @for (part of bar.parts; track part.name) {
+                    <li>
+                      <span [class]="'key ' + colour(part.name)" aria-hidden="true"></span>
+                      {{ title(part.name) }}
+                      <span class="amount">{{ part.amount | number: decimals(part.amount) }}</span>
+                    </li>
+                  }
+                </ul>
+              }
+            </li>
+          }
+        </ul>
+        @if (view.chart.note !== null) {
+          <p class="problem">{{ view.chart.note }}</p>
+        }
+      }
+    </article>
+  }
+</div>

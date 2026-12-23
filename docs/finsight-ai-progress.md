@@ -7,7 +7,7 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 ## Current checkpoint
 
 - **Position:** an LLM judge grades credit memos against a written rubric (spec 09b, Implemented, not Verified, roadmap Phase 9 part 2): `docs/memo-rubric.md` (four criteria, anchors 1 to 5, pass rule in Python), three new prompts (`judge_memo`, `judge_pair`, `rewrite_memo`), a 36-item gold set built by Python with planted defects, a labelling helper for Nilesh, and a `judge` eval suite with position and length bias tests that runs in CI with the mock. The roadmap item "agreement measured and recorded" **stays open** until Nilesh has labelled the gold set and recorded the Ollama run on his Mac. Before it: eval history and the CI gate (spec 09a, merged as PR 14). Specs 03, 05, 06, 07, 08a and 08b become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** the build verifier and the judge of spec 09b, then its pull request. On the Mac, when convenient: the Mac-only steps of spec 09b (below, in "LLM judge and gold set"), then `alembic upgrade head`, `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
+- **Next step:** the pull request of spec 09b (verifier and judge passed). On the Mac, when convenient: the Mac-only steps of spec 09b (below, in "LLM judge and gold set"), then `alembic upgrade head`, `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -572,13 +572,26 @@ Pass marks are for the real judge (kappa 0.6 is "substantial" agreement, Landis 
 5. After step 2 is merged: a full mock run with `--gate` shows `human_labels` as `better`; update the baseline with `--update-baseline` from that run.
 6. With steps 2 to 4 recorded here, the roadmap item "agreement measured and recorded" is closed.
 
+## Charts of the figures and ratios
+
+Spec `specs/ui-01-charts.md`, asked for by Nilesh. Quick path: one spec check (all findings answered in the spec), one verifier round (PASS; its two Medium findings fixed).
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Four charts at the top of the Analysis tab: cash and loan payments, assets and funding, late customer payments, sales and profit | Verified | `test_charts.py` with hand-calculated amounts; browser with three companies |
+| All amounts come from Python (`charts` in the analysis answer); the web app only works out lengths | Verified | `backend/calculations/charts.py`, `bar-lengths.spec.ts` |
+| The charts use the same checks as the ratios (`figure_checks.py`, moved out of `ratios.py`), and say why a chart or the new-loan bar is missing | Verified | `test_charts.py`; the verifier compared the old and the new code on 6,000 random page sets: no difference in figures, ratios or warnings |
+| Losses, negative cash and negative equity are drawn left of a zero line; very small amounts stay visible | Verified | `bar-lengths.spec.ts`, `case-charts.spec.ts`; browser |
+| Every amount is also text; no page overflow from 375 to 1,280 px; no movement with "reduce motion"; light and dark | Verified | Browser, accessibility tree |
+| No chart library: start-up code grows by 1.7 kB (compressed) | Verified | `npm run build`: 81.95 kB on main, 83.66 kB here |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
 - `backend/routes/`: endpoints. `cases.py` for cases and their analysis, `documents.py` for PDF upload and page text
 - `backend/validations/`: Pydantic request and response models for cases, documents and results
 - `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures and `amounts.py` reads amounts and currencies, `periods.py` works out each figure's period, with no AI
-- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation, `sanity.py` for figures that cannot be true together
+- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation, `figure_checks.py` for whether figures can be used together, `charts.py` for the amounts in the charts, `sanity.py` for figures that cannot be true together
 - `backend/checks/`: decides which documents may feed the ratios. `document_type.py` (statement, policy, notes, unknown), `ownership.py` (does it name the case's company), `document_checks.py` (both together)
 - `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
@@ -740,6 +753,9 @@ Pass marks are for the real judge (kappa 0.6 is "substantial" agreement, Landis 
 - Document types are found from words in the first lines of each page. Statements with other headings are "unknown" and are left out of the ratios.
 - Periods are read from phrases such as "Year ended 31 December 2025", "Quarter ended", "As at" and "Q1 2025". A bare year such as "2025" is not enough. Financial years that do not end in December are only compared by their end date.
 - The screenshots were not retaken for this fix. The results page now has a "Documents checked" table and a "Period" column.
+- The charts show one period. There is no trend, because only the latest period of each figure is used, even when a statement also has last year's column.
+- No chart shows the limit as a line: it is written next to the ratio. No chart shows debt to equity.
+- Negative current assets or current liabilities are not refused by `sanity.py`: the current ratio is still calculated then. The assets chart does refuse them.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
 - Rounded amounts in one file and exact amounts in another are reported as a conflict.
 - Limits are fixed in `backend/calculations/ratio_rules.py`. They cannot be changed per lender or industry.

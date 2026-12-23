@@ -4,6 +4,8 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Before subtracting one figure from another, refuse a total below zero: minus a minus adds.** Current liabilities of (800) made "Debts due later" 1,900 out of 1,100, with no warning. Found by the GitHub review (2026-12-23).
+- **Test drawings with a very small, a zero and a negative amount, and check that the lengths reach the screen, not only the function that works them out.** Amounts below 0.7% of the scale were invisible, a small loss crossed the zero line, and no test noticed a removed length. Found by the verifier and the GitHub review (2026-12-23).
 - **When a check compares an old and a new value, also compare the rule that says which way is better; a flipped direction makes a worse value look better.** Flipping `higher_is_better` in `baseline.json` passed the gate and the check against `main`. Found by the verifier (2026-12-22).
 - **`load_dotenv()` fills in a variable that is missing from the environment, so set a child process's variable to empty instead of removing it.** Removing `LLM_PROMPTS_FOLDER` let the `.env` value come back. Found by the spec verifier (2026-12-22).
 - **Never let an agent write to the developer's own database: record into a scratch database given on the command line.** The first eval-history design recorded every agent's run into `finsight`. Found by the spec verifier (2026-12-22).
