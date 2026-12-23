@@ -526,13 +526,26 @@ Spec `specs/09a-eval-history-gate.md` (roadmap Phase 9: "eval runner stored in `
 | `LLM_PROMPTS_FOLDER` (absolute path only; one WARNING at start; recorded as `prompts_folder_default`) | Implemented | `test_ai_providers.py`, `test_ai_prompts.py`, `test_run_results.py` |
 | Build verifier fixes (F1 to F4): a changed `higher_is_better` in `baseline.json` is a drop of kind `direction` that needs an `accepted_drops` entry; `is_at_head` raises when the database cannot be reached; CI limit 30 minutes; `flock` in `verifier.md` | Implemented | G28 to G31 failed first (10 of 14), then `pytest evals/tests` 152 passed; `test_eval_history.py` 21 passed; `run.py` with an unreachable database printed `The app database could not be checked (OperationalError)`, exit 1, no password |
 
+## Charts of the figures and ratios
+
+Spec `specs/ui-01-charts.md`, asked for by Nilesh. Quick path: one spec check (all findings answered in the spec), one verifier round (PASS; its two Medium findings fixed).
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Four charts at the top of the Analysis tab: cash and loan payments, assets and funding, late customer payments, sales and profit | Verified | `test_charts.py` with hand-calculated amounts; browser with three companies |
+| All amounts come from Python (`charts` in the analysis answer); the web app only works out lengths | Verified | `backend/calculations/charts.py`, `bar-lengths.spec.ts` |
+| The charts use the same checks as the ratios (`figure_checks.py`, moved out of `ratios.py`), and say why a chart or the new-loan bar is missing | Verified | `test_charts.py`; the verifier compared the old and the new code on 6,000 random page sets: no difference in figures, ratios or warnings |
+| Losses, negative cash and negative equity are drawn left of a zero line; very small amounts stay visible | Verified | `bar-lengths.spec.ts`, `case-charts.spec.ts`; browser |
+| Every amount is also text; no page overflow from 375 to 1,280 px; no movement with "reduce motion"; light and dark | Verified | Browser, accessibility tree |
+| No chart library: start-up code grows by 1.7 kB (compressed) | Verified | `npm run build`: 81.95 kB on main, 83.66 kB here |
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
 - `backend/routes/`: endpoints. `cases.py` for cases and their analysis, `documents.py` for PDF upload and page text
 - `backend/validations/`: Pydantic request and response models for cases, documents and results
 - `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures and `amounts.py` reads amounts and currencies, `periods.py` works out each figure's period, with no AI
-- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation, `sanity.py` for figures that cannot be true together
+- `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation, `figure_checks.py` for whether figures can be used together, `charts.py` for the amounts in the charts, `sanity.py` for figures that cannot be true together
 - `backend/checks/`: decides which documents may feed the ratios. `document_type.py` (statement, policy, notes, unknown), `ownership.py` (does it name the case's company), `document_checks.py` (both together)
 - `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
 - `samples/`: fictional statements with the script that builds them. Dubai Star Trading LLC is healthy (one PDF, and the same pages as three PDFs). Al Noor Foods LLC is weaker (four numbered PDFs for step-by-step testing)
@@ -676,6 +689,9 @@ Spec `specs/09a-eval-history-gate.md` (roadmap Phase 9: "eval runner stored in `
 - Document types are found from words in the first lines of each page. Statements with other headings are "unknown" and are left out of the ratios.
 - Periods are read from phrases such as "Year ended 31 December 2025", "Quarter ended", "As at" and "Q1 2025". A bare year such as "2025" is not enough. Financial years that do not end in December are only compared by their end date.
 - The screenshots were not retaken for this fix. The results page now has a "Documents checked" table and a "Period" column.
+- The charts show one period. There is no trend, because only the latest period of each figure is used, even when a statement also has last year's column.
+- No chart shows the limit as a line: it is written next to the ratio. No chart shows debt to equity.
+- Negative current assets or current liabilities are not refused by `sanity.py`: the current ratio is still calculated then. The assets chart does refuse them.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
 - Rounded amounts in one file and exact amounts in another are reported as a conflict.
 - Limits are fixed in `backend/calculations/ratio_rules.py`. They cannot be changed per lender or industry.

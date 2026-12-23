@@ -110,6 +110,27 @@ const ANALYSIS: Analysis = {
     },
   ],
   warnings: ['Check the documents before using these ratios.'],
+  charts: [
+    {
+      name: 'late_customer_payments',
+      question: 'How much of what customers owe is late?',
+      ratios: ['overdue_share'],
+      currency: 'AED',
+      period: 'As at 31 December 2025',
+      bars: [
+        {
+          name: 'owed_by_customers',
+          total: '800',
+          parts: [
+            { name: 'more_than_60_days_late', amount: '100' },
+            { name: 'not_more_than_60_days_late', amount: '700' },
+          ],
+        },
+      ],
+      problem: null,
+      note: null,
+    },
+  ],
   documents_processing: 0,
   documents_failed: 0,
 };
@@ -520,4 +541,21 @@ it('shows the processing note and the failed note together', async () => {
   expect(page.querySelector('p.failed')!.textContent).toContain(
     '1 document could not be processed',
   );
+});
+
+it('puts the notes and warnings first, then the charts, then the ratios', async () => {
+  const { fixture, http, page } = await showResults();
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'queued')]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  await settle(fixture);
+
+  const blocks = page.querySelectorAll('.processing, .warning, app-case-charts, table.ratios');
+  const order = Array.from(blocks).map((block) => block.tagName);
+  expect(order).toEqual(['P', 'P', 'APP-CASE-CHARTS', 'TABLE']);
+  // The main finding is shown once, above the charts.
+  expect(page.querySelectorAll('.summary').length).toBe(1);
+  const glance = page.querySelector('section[aria-labelledby=glance]')!;
+  expect(glance.querySelector('.summary')).not.toBeNull();
+  expect(glance.textContent).toContain('How much of what customers owe is late?');
 });

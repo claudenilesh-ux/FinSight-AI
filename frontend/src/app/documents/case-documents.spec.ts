@@ -40,7 +40,14 @@ const QUEUED: CaseDocument = {
 };
 const LIST = '/api/cases/case-1/documents';
 const ANALYSIS = '/api/cases/case-1/analysis';
-const NOTHING = { documents: [], figures: [], ratios: [], warnings: [], documents_processing: 0 };
+const NOTHING = {
+  documents: [],
+  figures: [],
+  ratios: [],
+  warnings: [],
+  charts: [],
+  documents_processing: 0,
+};
 
 describe('CaseDocuments', () => {
   let fixture: ComponentFixture<CaseDocuments>;

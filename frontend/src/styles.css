@@ -34,6 +34,15 @@
   --review-soft: light-dark(#fcebd8, #3a2a19);
   --danger: light-dark(#b3261e, #ff9d92);
   --danger-soft: light-dark(#fbe7e5, #3d1f1f);
+  /* Chart colours. Blue: what the company has. Pink: what it owes or is late.
+     Violet: the new loan. Teal: what is left for the owners. Checked for colour blindness,
+     and every part of a chart also has its name and amount in text. */
+  --chart-has: light-dark(#2f5fd0, #4f86ee);
+  --chart-has-soft: light-dark(#8fb0f2, #345cae);
+  --chart-owes: light-dark(#b3357f, #e0609f);
+  --chart-owes-soft: light-dark(#e59ac6, #9a4073);
+  --chart-new: light-dark(#6a4ce2, #8f7bee);
+  --chart-left: light-dark(#00917f, #14a58f);
 
   --ring: 0 0 0 3px light-dark(rgb(35 71 173 / 20%), rgb(147 177 255 / 28%));
   --shadow-panel: 0 1px 2px light-dark(rgb(18 26 43 / 5%), rgb(0 0 0 / 30%));

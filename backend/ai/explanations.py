@@ -13,7 +13,7 @@ from ai.number_check import disallowed_numbers, find_numbers
 from ai.prompts import data_as_json
 from ai.providers import Provider
 from calculations.ratio_rules import RATIOS
-from calculations.ratios import describe_period
+from calculations.figure_checks import describe_period
 from validations.results import Analysis, Figure, Ratio
 
 PROMPT_NAME = "explain_ratio"
