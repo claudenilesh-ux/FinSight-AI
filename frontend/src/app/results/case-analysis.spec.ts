@@ -300,37 +300,59 @@ it('explains one ratio at a time and shows the text, sources and model below its
   http.verify();
 });
 
-it('shows the fixed message when the explanation is withheld or unavailable', async () => {
-  const { fixture, http, page } = await showResults();
+// The reasons the API gives for a withheld explanation (backend/routes/explanations.py).
+const NUMBER_NOT_IN_RESULTS = 'The explanation contained a number that is not in the results.';
+const GUARD_WITHHELD =
+  'The explanation was withheld because it broke a safety rule: no credit decision, ' +
+  'no instruction from a document and no personal details.';
 
+// Asks for the Current ratio explanation, answers with this reply and gives the area text.
+async function explainWith(reply: Explanation) {
+  const { fixture, http, page } = await showResults();
   explainButton(page, 'Current ratio')!.click();
-  http.expectOne(EXPLAIN_URL).flush(
-    answer({
-      status: 'withheld',
-      explanation: null,
-      reason: 'The explanation contained a number that is not in the results.',
-    }),
-  );
+  http.expectOne(EXPLAIN_URL).flush(reply);
   await settle(fixture);
-  let area = explanationArea(page, 'Current ratio');
-  expect(area.textContent!.trim()).toBe(
+  const area = explanationArea(page, 'Current ratio');
+  http.verify();
+  return area.textContent!;
+}
+
+it('shows the reason of a withheld explanation that had a number not in the results', async () => {
+  const text = await explainWith(
+    answer({ status: 'withheld', explanation: null, reason: NUMBER_NOT_IN_RESULTS }),
+  );
+  expect(text.trim()).toBe(NUMBER_NOT_IN_RESULTS);
+  expect(text).not.toContain('AI draft');
+});
+
+it('shows the reason of a withheld explanation that broke a safety rule', async () => {
+  const text = await explainWith(
+    answer({ status: 'withheld', explanation: null, reason: GUARD_WITHHELD }),
+  );
+  expect(text.trim()).toBe(GUARD_WITHHELD);
+  expect(text).not.toContain('a number that is not in the results');
+  expect(text).not.toContain('AI draft');
+});
+
+it('shows the fixed message when a withheld explanation has no reason', async () => {
+  const text = await explainWith(answer({ status: 'withheld', explanation: null, reason: null }));
+  expect(text.trim()).toBe(
     'The explanation was held back because it contained a number that is not in the results.',
   );
+});
 
-  explainButton(page, 'Current ratio')!.click();
-  http.expectOne(EXPLAIN_URL).flush(
+it('shows the fixed message when explanations are unavailable, whatever the reason', async () => {
+  const text = await explainWith(
     answer({
       status: 'unavailable',
       explanation: null,
       reason: 'The language model could not be reached.',
     }),
   );
-  await settle(fixture);
-  area = explanationArea(page, 'Current ratio');
-  expect(area.textContent!.trim()).toBe(
+  expect(text.trim()).toBe(
     'Explanations are not available right now. The results above do not depend on them.',
   );
-  expect(area.textContent).not.toContain('AI draft');
+  expect(text).not.toContain('AI draft');
 });
 
 it('shows one general message for any failed request, and clears it on the next click', async () => {

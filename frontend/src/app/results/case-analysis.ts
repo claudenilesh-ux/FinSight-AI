@@ -31,6 +31,16 @@ const UNAVAILABLE_MESSAGE =
   'Explanations are not available right now. The results above do not depend on them.';
 const FAILED_MESSAGE = 'Could not get an explanation. Please try again.';
 
+// The message for a withheld explanation: the API's reason says which check it broke
+// (a number not in the results, or a safety rule). The fixed message is only for an
+// answer that gives no reason.
+function withheldMessage(answer: Explanation) {
+  if (answer.reason === null) {
+    return WITHHELD_MESSAGE;
+  }
+  return answer.reason;
+}
+
 // What is shown under one ratio row after the user clicked "Explain".
 interface ShownExplanation {
   /** The ratio it belongs to, such as 'current_ratio'. */
@@ -190,7 +200,7 @@ export class CaseAnalysis {
       return null;
     }
     if (shown.answer.status === 'withheld') {
-      return WITHHELD_MESSAGE;
+      return withheldMessage(shown.answer);
     }
     return UNAVAILABLE_MESSAGE;
   }
