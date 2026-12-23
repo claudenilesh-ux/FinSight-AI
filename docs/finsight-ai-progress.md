@@ -697,6 +697,8 @@ What it does, in plain words:
 | Tests and evals never get a backup from `.env` | Implemented | `test_failover.py` (a subprocess with `LLM_FALLBACK_PROVIDER=mock`) |
 | `failover` eval suite: dead main 10 of 10, hanging main 5 of 5, no call to an open main, recovery after the cool-down | Implemented | `evals/run.py failover`: 3 of 3 rows; it fails all three rows when the breaker never opens |
 
+**Results** (2026-12-23, mock): full backend suite **4,678 passed**; full eval gate **PASS**, all 12 suites (the new `failover` suite 3 of 3), the 74 earlier metrics unchanged and the 7 new failover metrics added to `evals/baseline.json` (81 in all). The verifier ran a real API and worker (uvicorn and arq) with Ollama on a closed port and the mock as backup: 10 of 10 explanations answered by the mock, 3 `model failover:` lines and one `circuit breaker: ... to=open` line in the API log; an agent run and a review finished on the backup. It broke the breaker and the wrapper in 15 ways; each was caught by a test or an eval row.
+
 **Mac-only step** (does not block the merge): set `LLM_FALLBACK_PROVIDER` in `.env`, quit Ollama, and ask for an explanation (README, "Keep working when the model stops").
 
 

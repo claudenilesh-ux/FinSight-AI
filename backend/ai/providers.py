@@ -32,7 +32,7 @@ from decimal import Decimal
 import httpx2
 
 from ai import mock_judge
-from ai.breaker import breaker_for
+from ai.breaker import CircuitBreaker, breaker_for
 from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
 from ai.pii import personal_identifiers
@@ -1600,8 +1600,9 @@ class FailoverProvider(Provider):
 
         started = now()
         try:
-            answer = ask_with_breaker(self.main, self.main_breaker, arguments, timeout,
-                                      self.full_timeout_seconds)
+            answer = ask_with_breaker(
+                self.main, self.main_breaker, arguments, timeout, self.full_timeout_seconds
+            )
         except ProviderTimeout:
             # The attempt's time is used up; generate() tries again.
             raise
@@ -1624,8 +1625,9 @@ class FailoverProvider(Provider):
             raise ProviderUnavailable(
                 "no model is available: the main and the backup model are both failing"
             )
-        answer = ask_with_breaker(self.backup, self.backup_breaker, arguments, timeout,
-                                  self.full_timeout_seconds)
+        answer = ask_with_breaker(
+            self.backup, self.backup_breaker, arguments, timeout, self.full_timeout_seconds
+        )
         answer.provider = self.backup.name
         return answer
 
@@ -1633,8 +1635,13 @@ class FailoverProvider(Provider):
 # Asks one provider and tells its breaker how it went. The result is recorded in every
 # case, also for an error nobody expected (a BaseException such as a cancelled task),
 # so a half-open breaker never waits for a trial that will never report (R4b).
-def ask_with_breaker(provider, breaker, arguments: tuple, timeout: float,
-                     full_timeout_seconds: float) -> ProviderAnswer:
+def ask_with_breaker(
+    provider: Provider,
+    breaker: CircuitBreaker,
+    arguments: tuple,
+    timeout: float,
+    full_timeout_seconds: float,
+) -> ProviderAnswer:
     prompt, schema, attempt, answer_tokens, context_tokens = arguments
     limits = {}
     if answer_tokens != MAX_ANSWER_TOKENS:

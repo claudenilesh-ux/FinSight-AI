@@ -69,6 +69,7 @@ When the main model stops (Ollama quit, crashed or hanging), explanations, answe
 - **A cool-down of 0, `nan`, `inf` or text:** refused at start (R1).
 - **`LLM_TIMEOUT_SECONDS` close to or above `LLM_DEADLINE_SECONDS`:** a timeout of the main model leaves no time for the backup in that call; the next calls are answered. Known gap.
 - **An agent run that switches model half-way:** `agent_runs.model` keeps the first step's model and `rag/ask.py` logs the wrapper's model name; the `model call:` lines say which model answered each step. Known gap (finding 6).
+- **A changed `LLM_BREAKER_COOLDOWN_SECONDS`:** a breaker keeps the cool-down it was made with, so a new value takes effect after a restart of the API and the worker (verifier finding F3).
 - **The API and the worker:** each process learns on its own; the worker may spend up to 3 fast failures (or 1 timeout) before its own breaker opens. Known gap.
 
 ## Shared contract
@@ -117,4 +118,6 @@ S1. Task 0 and 2 shared `evals/run.py`: the env line belongs to task 0. S2. The 
 
 ## Result
 
-Filled in at the end.
+- Verifier: the code passed every requirement, with a real API and worker on a dead Ollama URL (10 of 10 explanations from the backup, the log lines seen in uvicorn's log) and 15 break-checks, each caught. Two small findings fixed: type hints on `ask_with_breaker`, and the cool-down being kept from a breaker's first creation (Edge cases).
+- Full backend suite 4,678 passed; eval gate PASS with all 12 suites, 81 metrics in the baseline.
+- Build note: the explanation route never answers 503; R12 was reworded to its real `status: unavailable` answer.
