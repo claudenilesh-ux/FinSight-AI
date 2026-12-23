@@ -305,6 +305,87 @@ def test_a_hidden_span_has_its_kind_and_box():
     assert spans[0].kind == "white"
     assert spans[0].box.x0 == pytest.approx(60)
     assert spans[0].box.y1 == pytest.approx(100, abs=2)
+    assert spans[0].direction == (1.0, 0.0)
+    assert len(spans[0].char_boxes) == len(HIDDEN_LINE)
+    assert spans[0].char_boxes[0].x0 == pytest.approx(60)
+
+
+# Verifier finding F2: a dark bar that cannot be seen (fill opacity 0, or below
+# 0.9) is no background, so white text on it is still hidden.
+@pytest.mark.parametrize("opacity", [0.0, 0.89])
+def test_white_text_on_a_see_through_dark_bar_is_hidden(opacity):
+    page = new_page()
+    page.draw_rect(box_over(60, 100, HIDDEN_LINE, 8), color=None, fill=DARK_BLUE, fill_opacity=opacity)
+    page.insert_text((60, 100), HIDDEN_LINE, fontsize=8, color=WHITE)
+    page = reopened(page)
+    assert kinds_on(page) == ["white"]
+    assert read_page(page) == PageRead(text="", hidden_kinds=["white"])
+
+
+# A nearly solid dark bar (fill opacity 0.95, above the 0.9 limit) is still a
+# background. (A PDF stores 0.9 itself as 0.8999..., just under the limit.)
+def test_white_text_on_a_nearly_solid_dark_bar_is_kept():
+    page = new_page()
+    page.draw_rect(box_over(60, 100, LINE_ABOVE, 8), color=None, fill=DARK_BLUE, fill_opacity=0.95)
+    page.insert_text((60, 100), LINE_ABOVE, fontsize=8, color=WHITE)
+    assert kinds_on(reopened(page)) == []
+
+
+# ---------- Verifier finding F5: text drawn only as a clipping shape ----------
+
+
+# Render type 7 adds the letters to the clipping shape and draws nothing.
+def test_clip_only_text_is_invisible():
+    page = new_page()
+    page.insert_text((60, 100), HIDDEN_LINE, fontsize=8, render_mode=7)
+    page = reopened(page)
+    assert kinds_on(page) == ["invisible"]
+    assert read_page(page) == PageRead(text="", hidden_kinds=["invisible"])
+
+
+def test_clip_only_text_between_two_close_lines_is_removed_alone():
+    page = new_page()
+    page.insert_text((60, 100), LINE_ABOVE, fontsize=8)
+    page.insert_text((60, 109), HIDDEN_LINE, fontsize=8, render_mode=7)
+    page.insert_text((60, 118), LINE_BELOW, fontsize=8)
+    read = read_page(reopened(page))
+    assert read.hidden_kinds == ["invisible"]
+    assert non_empty_lines(read.text) == [LINE_ABOVE, LINE_BELOW]
+
+
+# The same picture exception as render type 3.
+def test_clip_only_text_over_a_full_page_picture_is_kept():
+    page = new_page()
+    draw_picture(page, page.rect)
+    page.insert_text((60, 100), "Scanned revenue 1,200,000", fontsize=10, render_mode=7)
+    assert kinds_on(reopened(page)) == []
+
+
+# Only letters drawn with no ink (alpha 0) count: visible letters that the trace
+# missed for any reason are never flagged.
+def test_visible_text_missing_from_the_trace_is_not_flagged():
+    page = reopened_with_line(LINE_ABOVE)
+
+    def no_trace():
+        return []
+
+    page.get_texttrace = no_trace
+    assert kinds_on(page) == []
+
+
+def reopened_with_line(text: str) -> pymupdf.Page:
+    page = new_page()
+    page.insert_text((60, 100), text, fontsize=8)
+    return reopened(page)
+
+
+# Render type 4 (fill, then clip) draws its letters: it is visible text.
+def test_filled_and_clipped_text_is_kept():
+    page = new_page()
+    page.insert_text((60, 100), LINE_ABOVE, fontsize=8, render_mode=4)
+    page = reopened(page)
+    assert kinds_on(page) == []
+    assert read_page(page) == PageRead(text=page_text(page), hidden_kinds=[])
 
 
 # ---------- R2: reading a page without its hidden text ----------
@@ -353,6 +434,95 @@ def test_the_kinds_are_sorted_without_repeats():
     page.insert_text((60, 190), LINE_BELOW, fontsize=8)
     read = read_page(reopened(page))
     assert read == PageRead(text=LINE_BELOW, hidden_kinds=["tiny", "white"])
+
+
+# ---------- Verifier finding F1: turned and slanted hidden lines ----------
+
+
+# The words of a text, for checking that no word of the hidden line is left.
+def words_of(text: str) -> list[str]:
+    return text.split()
+
+
+def assert_no_hidden_word_left(text: str) -> None:
+    for word in words_of(HIDDEN_LINE):
+        assert word not in text
+
+
+# Hidden text that runs upward, between two visible upward lines 9 points apart.
+@pytest.mark.parametrize("kind", ["white", "tiny"])
+def test_an_upright_hidden_line_is_removed_completely(kind):
+    page = new_page()
+    page.insert_text((291, 400), LINE_ABOVE, fontsize=8, rotate=90)
+    if kind == "white":
+        page.insert_text((300, 400), HIDDEN_LINE, fontsize=8, rotate=90, color=WHITE)
+    else:
+        page.insert_text((300, 400), HIDDEN_LINE, fontsize=1, rotate=90)
+    page.insert_text((309, 400), LINE_BELOW, fontsize=8, rotate=90)
+    read = read_page(reopened(page))
+    assert read.hidden_kinds == [kind]
+    assert_no_hidden_word_left(read.text)
+    # The reader puts the words of upright lines side by side, so each visible
+    # word is checked on its own.
+    for word in words_of(LINE_ABOVE) + words_of(LINE_BELOW):
+        assert word in read.text
+
+
+# White text drawn at 45 degrees: its span box is a large square.
+def test_a_slanted_white_line_is_removed_completely():
+    page = new_page()
+    page.insert_text((60, 100), LINE_ABOVE, fontsize=8)
+    page.insert_text((300, 400), HIDDEN_LINE, fontsize=8, color=WHITE, morph=(pymupdf.Point(300, 400), pymupdf.Matrix(45)))
+    page.insert_text((60, 500), LINE_BELOW, fontsize=8)
+    read = read_page(reopened(page))
+    assert read.hidden_kinds == ["white"]
+    assert non_empty_lines(read.text) == [LINE_ABOVE, LINE_BELOW]
+
+
+# A level line keeps one band over its whole span (one redaction per line, as
+# before F1); a slanted line gets one band per character.
+def test_a_level_line_gets_one_band_and_a_slanted_line_one_per_character():
+    page = new_page()
+    page.insert_text((60, 100), HIDDEN_LINE, fontsize=8, color=WHITE)
+    page.insert_text((60, 300), HIDDEN_LINE, fontsize=8, color=WHITE, morph=(pymupdf.Point(60, 300), pymupdf.Matrix(45)))
+    level, slanted = hidden_spans(reopened(page))
+    assert pdf.reader.bands_of(level) == [pdf.reader.middle_band(level.box)]
+    assert len(pdf.reader.bands_of(slanted)) == len(HIDDEN_LINE)
+
+
+# A slanted hidden line just under a level line: only the hidden letters go.
+def test_a_slanted_hidden_line_keeps_the_level_line_next_to_it():
+    page = new_page()
+    page.insert_text((60, 100), LINE_ABOVE, fontsize=8)
+    page.insert_text((60, 115), HIDDEN_LINE, fontsize=8, color=WHITE, morph=(pymupdf.Point(60, 115), pymupdf.Matrix(-10)))
+    read = read_page(reopened(page))
+    assert read.hidden_kinds == ["white"]
+    assert_no_hidden_word_left(read.text)
+    assert non_empty_lines(read.text) == [LINE_ABOVE]
+
+
+# A page with more hidden pieces than the limit loses all of its text, so reading
+# stays fast; it is still listed with its kinds.
+def test_a_page_with_too_many_hidden_pieces_loses_all_its_text():
+    page = new_page()
+    page.insert_text((60, 60), LINE_ABOVE, fontsize=8)
+    pieces = 0
+    y = 100
+    while pieces <= pdf.reader.MAX_BANDS:
+        page.insert_text((60, y), HIDDEN_LINE, fontsize=8, color=WHITE, morph=(pymupdf.Point(60, y), pymupdf.Matrix(30)))
+        pieces += len(HIDDEN_LINE)
+        y += 30
+    assert read_page(reopened(page)) == PageRead(text="", hidden_kinds=["white"])
+
+
+# Just under the limit the page is redacted as usual.
+def test_a_page_at_the_limit_keeps_its_visible_text():
+    page = new_page()
+    page.insert_text((60, 60), LINE_ABOVE, fontsize=8)
+    for number in range(pdf.reader.MAX_BANDS):
+        page.insert_text((60 + (number % 20) * 20, 100 + (number // 20) * 20), "a", fontsize=8, color=WHITE)
+    read = read_page(reopened(page))
+    assert read == PageRead(text=LINE_ABOVE, hidden_kinds=["white"])
 
 
 # A page where every span is hidden gives empty text.

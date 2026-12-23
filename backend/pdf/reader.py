@@ -86,9 +86,17 @@ def page_text(page: pymupdf.Page) -> str:
     return clean_text(text).strip()
 
 
-# A redaction covers this share of a hidden span's height, above and below its middle:
+# A redaction covers this share of a hidden line's height, above and below its middle:
 # 0.2 up and 0.2 down, so 40% in all. It does not reach the lines above and below.
 BAND_HALF_HEIGHT = 0.2
+
+# A part of a line's direction smaller than this counts as zero: the line is level
+# (it runs left or right) or upright (it runs up or down).
+STRAIGHT = 0.01
+
+# Each redaction costs more on a page that already has many, so a page with more
+# hidden pieces than this loses all of its text instead (it is still listed).
+MAX_BANDS = 200
 
 
 # The text of one page as stored, and the kinds of hidden text removed from it
@@ -106,11 +114,43 @@ def middle_band(box: pymupdf.Rect) -> pymupdf.Rect:
     return pymupdf.Rect(box.x0, centre - half, box.x1, centre + half)
 
 
-# Remove the hidden spans' text from this in-memory page. Pictures and lines stay;
-# the file itself is never changed.
-def remove_text(page: pymupdf.Page, spans: list) -> None:
+# The middle column of a box: its full height, 40% of its width around the centre.
+# An upright line's letters sit side by side across its width.
+def middle_column(box: pymupdf.Rect) -> pymupdf.Rect:
+    centre = (box.x0 + box.x1) / 2
+    half = BAND_HALF_HEIGHT * box.width
+    return pymupdf.Rect(centre - half, box.y0, centre + half, box.y1)
+
+
+# The boxes to redact for one hidden span, across the middle of its line.
+# A level line gets one band over the whole span, an upright line one column.
+# A slanted line has a span box that is a large square, so one band over it would
+# miss most letters (verifier finding F1): each character gets its own band.
+def bands_of(span) -> list[pymupdf.Rect]:
+    across, down = span.direction
+    if abs(down) < STRAIGHT:
+        return [middle_band(span.box)]
+    if abs(across) < STRAIGHT:
+        return [middle_column(span.box)]
+    bands = []
+    for char_box in span.char_boxes:
+        bands.append(middle_band(char_box))
+    return bands
+
+
+# Every box to redact on the page.
+def bands_of_page(spans: list) -> list[pymupdf.Rect]:
+    bands = []
     for span in spans:
-        page.add_redact_annot(middle_band(span.box))
+        bands.extend(bands_of(span))
+    return bands
+
+
+# Remove the hidden text inside the bands from this in-memory page. Pictures and
+# lines stay; the file itself is never changed.
+def remove_text(page: pymupdf.Page, bands: list) -> None:
+    for band in bands:
+        page.add_redact_annot(band)
     page.apply_redactions(
         images=pymupdf.PDF_REDACT_IMAGE_NONE,
         graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
@@ -134,7 +174,10 @@ def read_page(page: pymupdf.Page) -> PageRead:
     spans = hidden_spans(page)
     if not spans:
         return PageRead(text=page_text(page), hidden_kinds=[])
-    remove_text(page, spans)
+    bands = bands_of_page(spans)
+    if len(bands) > MAX_BANDS:
+        return PageRead(text="", hidden_kinds=kinds_of(spans))
+    remove_text(page, bands)
     return PageRead(text=page_text(page), hidden_kinds=kinds_of(spans))
 
 

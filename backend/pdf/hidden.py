@@ -9,7 +9,9 @@
 # - page.get_texttrace(): every span of text with its size, colour, opacity,
 #   render type, box and drawing order (seqno),
 # - page.get_drawings(): every shape with its fill colour and drawing order,
-# - page.get_image_info(): the box of every picture.
+# - page.get_image_info(): the box of every picture,
+# - page.get_text("rawdict"): text drawn only as a clipping shape (render type 7),
+#   which get_texttrace() leaves out (PyMuPDF 1.28).
 # No model, no OCR and no picture rendering.
 
 from dataclasses import dataclass
@@ -30,11 +32,21 @@ HALF = 0.5
 # PDF render type 3 draws text with no ink at all.
 INVISIBLE_RENDER_TYPE = 3
 
+# In a texttrace span, each character is a tuple (code, glyph, origin, box).
+CHAR_CODE = 0
+CHAR_ORIGIN = 2
+CHAR_BOX = 3
 
+
+# A span of hidden text: its kind, its box, the direction its line runs in (x, y),
+# and the box of each of its characters. reader.py needs the direction and the
+# character boxes to remove a turned or slanted line completely (verifier finding F1).
 @dataclass
 class HiddenSpan:
     kind: str
     box: pymupdf.Rect
+    direction: tuple
+    char_boxes: list[pymupdf.Rect]
 
 
 # ---------- Small helpers ----------
@@ -44,8 +56,16 @@ class HiddenSpan:
 def span_text(span: dict) -> str:
     letters = []
     for char in span["chars"]:
-        letters.append(chr(char[0]))
+        letters.append(chr(char[CHAR_CODE]))
     return "".join(letters)
+
+
+# The box of each character of a texttrace span.
+def char_boxes_of(span: dict) -> list[pymupdf.Rect]:
+    boxes = []
+    for char in span["chars"]:
+        boxes.append(pymupdf.Rect(char[CHAR_BOX]))
+    return boxes
 
 
 # True when the text has at least one letter or digit. Spaces and bullets alone
@@ -106,10 +126,15 @@ def unturned_page_box(page: pymupdf.Page) -> pymupdf.Rect:
 def is_invisible(span: dict, box: pymupdf.Rect, image_boxes: list) -> bool:
     if span["type"] != INVISIBLE_RENDER_TYPE:
         return False
+    return not is_over_a_picture(box, image_boxes)
+
+
+# True when at least half of the box lies over one picture.
+def is_over_a_picture(box: pymupdf.Rect, image_boxes: list) -> bool:
     for image_box in image_boxes:
         if share_inside(box, image_box) >= HALF:
-            return False
-    return True
+            return True
+    return False
 
 
 def is_transparent(span: dict) -> bool:
@@ -139,8 +164,9 @@ def is_covered(span: dict, box: pymupdf.Rect, drawings: list) -> bool:
     return False
 
 
-# Near-white text, unless it sits on a shape that is not near-white and was drawn
-# before it (white text on a dark table-header bar is visible).
+# Near-white text, unless it sits on a solid shape that is not near-white and was
+# drawn before it (white text on a dark table-header bar is visible). A see-through
+# dark shape is no background (verifier finding F2).
 def is_white(span: dict, box: pymupdf.Rect, drawings: list) -> bool:
     if not is_near_white(span["color"]):
         return False
@@ -149,6 +175,8 @@ def is_white(span: dict, box: pymupdf.Rect, drawings: list) -> bool:
         if fill is None:
             continue
         if is_near_white(fill):
+            continue
+        if fill_opacity(drawing) < LEAST_FILL_OPACITY:
             continue
         if drawing["seqno"] >= span["seqno"]:
             continue
@@ -184,17 +212,89 @@ def image_boxes_of(page: pymupdf.Page) -> list:
     return boxes
 
 
+# ---------- Text drawn only as a clipping shape (render type 7) ----------
+#
+# get_texttrace() lists every text that is filled, stroked or drawn with no ink,
+# but not text that only sets a clipping shape (render type 7). Such text is never
+# seen, yet the text reader returns it. The text reader marks it with alpha 0.
+# Render type 4 (fill and clip) gives the same alpha-0 copy, but its letters are
+# also drawn, at the same starting points: those letters are visible.
+
+
+# The starting point of a character, rounded, so two readers of the page agree.
+def origin_key(x: float, y: float) -> tuple:
+    return (round(x, 1), round(y, 1))
+
+
+# The starting points of every character that get_texttrace() saw.
+def traced_origins(trace: list) -> set:
+    origins = set()
+    for span in trace:
+        for char in span["chars"]:
+            origin = char[CHAR_ORIGIN]
+            origins.add(origin_key(origin[0], origin[1]))
+    return origins
+
+
+# The box around a list of character boxes.
+def box_around(boxes: list) -> pymupdf.Rect:
+    around = pymupdf.Rect(boxes[0])
+    for box in boxes[1:]:
+        around = around | box
+    return around
+
+
+# The letters of a text-reader span that get_texttrace() did not see, as
+# (letters, character boxes).
+def untraced_letters(span: dict, origins: set) -> tuple:
+    letters = []
+    boxes = []
+    for char in span["chars"]:
+        origin = char["origin"]
+        if origin_key(origin[0], origin[1]) in origins:
+            continue
+        letters.append(char["c"])
+        boxes.append(pymupdf.Rect(char["bbox"]))
+    return "".join(letters), boxes
+
+
+# Text drawn only as a clipping shape. It is "invisible", with the same picture
+# exception as render type 3 (verifier finding F5).
+def clip_only_spans(page: pymupdf.Page, trace: list, image_boxes: list) -> list[HiddenSpan]:
+    origins = traced_origins(trace)
+    found = []
+    for block in page.get_text("rawdict")["blocks"]:
+        for line in block.get("lines", []):
+            for span in line["spans"]:
+                if span["alpha"] != 0:
+                    continue
+                letters, boxes = untraced_letters(span, origins)
+                if not has_letter_or_digit(letters):
+                    continue
+                box = box_around(boxes)
+                if is_over_a_picture(box, image_boxes):
+                    continue
+                hidden = HiddenSpan(kind="invisible", box=box, direction=tuple(line["dir"]), char_boxes=boxes)
+                found.append(hidden)
+    return found
+
+
 # Every span of text on the page that a person cannot see.
 def hidden_spans(page: pymupdf.Page) -> list[HiddenSpan]:
     page_box = unturned_page_box(page)
     drawings = page.get_drawings()
     image_boxes = image_boxes_of(page)
+    trace = page.get_texttrace()
 
     found = []
-    for span in page.get_texttrace():
+    for span in trace:
         if not has_letter_or_digit(span_text(span)):
             continue
         kind = hidden_kind(span, page_box, drawings, image_boxes)
         if kind != "":
-            found.append(HiddenSpan(kind=kind, box=pymupdf.Rect(span["bbox"])))
+            box = pymupdf.Rect(span["bbox"])
+            hidden = HiddenSpan(kind=kind, box=box, direction=tuple(span["dir"]), char_boxes=char_boxes_of(span))
+            found.append(hidden)
+
+    found.extend(clip_only_spans(page, trace, image_boxes))
     return found
