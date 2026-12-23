@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from ai.explanations import PROMPT_NAME, explain_ratio, figures_used
 from ai.gateway import (
+    CaseBudgetExceededError,
     GUARD_CHECK_FAILED,
     NUMBER_CHECK_FAILED,
     ModelOutputError,
@@ -33,6 +34,8 @@ router = APIRouter()
 
 # The fixed reasons shown to the analyst (spec 03, R11).
 NOT_REACHABLE = "The language model could not be reached."
+# Spec 11b: the case has used its daily token budget.
+CASE_BUDGET_REACHED = "This case has used its daily model budget. Try again tomorrow."
 NOT_USABLE = "The language model did not give a usable answer."
 NUMBER_NOT_IN_RESULTS = "The explanation contained a number that is not in the results."
 # Spec 10a, R10: the safety guard refused every attempt.
@@ -109,6 +112,10 @@ def explain(
         result = explain_ratio(
             case.company_name, ratio, figures, str(case_id), trace_id, provider
         )
+    except CaseBudgetExceededError:
+        # Before ModelUnavailableError, which it is a kind of (spec 11b).
+        answer.reason = CASE_BUDGET_REACHED
+        return answer
     except ModelUnavailableError:
         answer.reason = NOT_REACHABLE
         return answer

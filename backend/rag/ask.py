@@ -21,7 +21,12 @@ from fastapi import HTTPException, status
 from fastapi.sse import ServerSentEvent
 from sqlalchemy.orm import Session
 
-from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, ModelUnavailableError
+from ai.gateway import (
+    ANSWER_CHECK_FAILED,
+    CaseBudgetExceededError,
+    ModelOutputError,
+    ModelUnavailableError,
+)
 from ai.prompts import load_prompt
 from ai.providers import Embedder, Provider
 from database.connection import DATABASE_DOWN, DATABASE_DOWN_ERRORS, engine
@@ -72,6 +77,8 @@ CASE_NOT_FOUND = (
     "This case no longer exists. It may have been deleted while the question was being "
     "answered."
 )
+# Spec 11b: the case has used its daily token budget.
+CASE_BUDGET = "This case has used its daily model budget. Try again tomorrow."
 MESSAGES = {
     "no_searchable_documents": NO_SEARCHABLE_DOCUMENTS,
     "not_in_documents": NOT_IN_DOCUMENTS,
@@ -82,6 +89,7 @@ MESSAGES = {
     "model_unavailable": MODEL_UNAVAILABLE,
     "model_output_unusable": MODEL_OUTPUT_UNUSABLE,
     "case_not_found": CASE_NOT_FOUND,
+    "case_budget": CASE_BUDGET,
 }
 
 
@@ -310,6 +318,13 @@ def model_outcome(
     }
     try:
         result = answer_from_documents(question, found.results, case_id, trace_id, provider)
+    except CaseBudgetExceededError as error:
+        # Before ModelUnavailableError, which it is a kind of (spec 11b).
+        answer = make_answer(
+            question, "documents", trace_id, "unavailable", reason="case_budget",
+            attempts=error.attempts, **failure_fields,
+        )  # fmt: skip
+        return Outcome(answer)
     except ModelUnavailableError as error:
         answer = make_answer(
             question, "documents", trace_id, "unavailable", reason="model_unavailable",

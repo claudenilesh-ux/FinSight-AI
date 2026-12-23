@@ -33,6 +33,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, ValidationError
 
+from ai import cache as answer_cache
 from ai.mock_embedding import DIMENSIONS
 from ai.prompts import build_prompt, load_prompt
 from ai.providers import (
@@ -91,7 +92,9 @@ class GatewayResult:
     tokens_in: int  # all attempts added up
     tokens_out: int
     # How many attempts were made. generate() always sets it; 0 is only a default.
+    # A cached answer (spec 11b) has 0 attempts and 0 tokens.
     attempts: int = 0
+    cached: bool = False
 
 
 class ModelOutputError(Exception):
@@ -136,6 +139,14 @@ class ModelUnavailableError(Exception):
         self.tokens_out = tokens_out
 
 
+class CaseBudgetExceededError(ModelUnavailableError):
+    """The case has used its daily token budget (spec 11b), so no model was asked.
+    A kind of ModelUnavailableError, so every caller already stops cleanly."""
+
+
+CASE_BUDGET_MESSAGE = "This case has used its daily model budget."
+
+
 # What happened in one attempt.
 @dataclass
 class Attempt:
@@ -157,6 +168,8 @@ class Attempt:
     too_long_limit: int | None = None
     # The provider that answered, when a FailoverProvider says so (spec 11a, R9).
     provider_name: str = ""
+    # True when the backup answered (spec 11b): such an answer is never cached.
+    from_backup: bool = False
 
 
 # The kinds of validation errors, such as "json_invalid, string_too_long".
@@ -239,6 +252,7 @@ def try_once(
     attempt = Attempt(OK, answer.model, tokens_in=answer.tokens_in, tokens_out=answer.tokens_out)
     # A FastAPI or test fake may give an answer without the provider field.
     attempt.provider_name = getattr(answer, "provider", "")
+    attempt.from_backup = getattr(answer, "from_backup", False)
 
     # model_validate_json accepts only JSON: text around it or a code block fails.
     try:
@@ -350,6 +364,89 @@ def log_attempt(
     )
 
 
+# ---------- The answer cache and the case budget (spec 11b) ----------
+
+
+def log_cache(result: str, prompt_label: str, case_id: str, trace_id: str) -> None:
+    logger.info(
+        "model cache: result=%s prompt=%s case_id=%s trace_id=%s",
+        result,
+        prompt_label,
+        case_id,
+        trace_id,
+    )
+
+
+# A cached answer as a GatewayResult, or None. The stored answer is checked again with
+# the output model, the check and the guard of this call: a cached answer never skips
+# today's rules. One that fails is deleted, and the call goes to the model.
+def cached_result(
+    key: str,
+    output_model: type[BaseModel],
+    check: Callable | None,
+    guard: Callable | None,
+    where: tuple[str, str, str],
+) -> GatewayResult | None:
+    stored = answer_cache.read_cached(key)
+    if stored is None:
+        return None
+    output = still_valid_output(stored, output_model, check, guard)
+    if output is None:
+        answer_cache.delete(key)
+        prompt_label, case_id, trace_id = where
+        log_cache("rejected", prompt_label, case_id, trace_id)
+        return None
+    return GatewayResult(
+        output=output,
+        model=str(stored.get("model", "")),
+        prompt_version=str(stored.get("prompt_version", "")),
+        tokens_in=0,
+        tokens_out=0,
+        attempts=0,
+        cached=True,
+    )
+
+
+# The stored output when it still passes every rule, else None.
+def still_valid_output(
+    stored: dict, output_model: type[BaseModel], check: Callable | None, guard: Callable | None
+) -> BaseModel | None:
+    try:
+        output = output_model.model_validate(stored.get("output"))
+    except ValidationError:
+        return None
+    if check is not None and check(output):
+        return None
+    if guard is not None and guard(output):
+        return None
+    return output
+
+
+def store_result(key: str, attempt: Attempt, prompt_label: str, ttl_seconds: int) -> None:
+    value = {
+        "output": attempt.output.model_dump(mode="json"),
+        "model": attempt.model,
+        "prompt_version": prompt_label,
+    }
+    answer_cache.store(key, value, ttl_seconds)
+
+
+# Raises CaseBudgetExceededError when the case has used its daily budget. No budget set:
+# nothing is read.
+def stop_if_over_budget(
+    budget: int | None, case_id: str, attempts: int, tokens_in: int, tokens_out: int
+) -> None:
+    if budget is None:
+        return
+    used = answer_cache.tokens_used_today(case_id)
+    if used < budget:
+        return
+    logger.warning("case budget: used=%d budget=%d case_id=%s", used, budget, case_id)
+    raise CaseBudgetExceededError(
+        CASE_BUDGET_MESSAGE, attempts=attempts, tokens_in=tokens_in, tokens_out=tokens_out
+    )
+
+
 # The one function every model call uses.
 #   prompt_name    the prompt file to use, such as "explain_ratio"
 #   data           what the model may use; it goes into the prompt as JSON
@@ -369,6 +466,7 @@ def log_attempt(
 #   guard          a function that gets the answer (after the check passed) and returns
 #                  the safety rules it broke; problems make the attempt
 #                  GUARD_CHECK_FAILED (spec 10a, R9)
+#   cache          True to use the answer cache (spec 11b): explanations and answers only
 def generate(
     prompt_name: str,
     data: dict,
@@ -383,12 +481,27 @@ def generate(
     answer_tokens: int | None = None,
     context_tokens: int | None = None,
     guard: Callable | None = None,
+    cache: bool = False,
 ) -> GatewayResult:
     if provider is None:
         provider = get_provider()
     settings = read_settings()
     prompt = load_prompt(prompt_name, version)
     prompt_text = build_prompt(prompt, data)
+
+    # Spec 11b: the cache is read first, so a cached answer comes even over budget.
+    cache_key = None
+    if cache and settings.cache_on:
+        cache_key = answer_cache.cache_key(
+            case_id, prompt.label, prompt_text, output_model, provider,
+            answer_tokens, context_tokens,
+        )  # fmt: skip
+        where = (prompt.label, case_id, trace_id)
+        cached = cached_result(cache_key, output_model, check, guard, where)
+        if cached is not None:
+            log_cache("hit", prompt.label, case_id, trace_id)
+            return cached
+        log_cache("miss", prompt.label, case_id, trace_id)
     # The prompt for the current attempt. The first attempt uses the plain prompt.
     attempt_prompt = prompt_text
 
@@ -411,6 +524,11 @@ def generate(
         if timeout <= 0:
             break
 
+        # Spec 11b: no attempt starts once the case has used its daily budget.
+        stop_if_over_budget(
+            settings.case_daily_token_budget, case_id, attempts_made, tokens_in, tokens_out
+        )
+
         started = now()
         attempt = try_once(
             provider,
@@ -431,8 +549,14 @@ def generate(
         tokens_in = tokens_in + attempt.tokens_in
         tokens_out = tokens_out + attempt.tokens_out
         last_result = attempt.result
+        if settings.case_daily_token_budget is not None:
+            answer_cache.add_tokens(case_id, attempt.tokens_in + attempt.tokens_out)
 
         if attempt.result == OK:
+            # Spec 11b: only the main model's answer is kept (never the backup's).
+            if cache_key is not None and not attempt.from_backup:
+                store_result(cache_key, attempt, prompt.label, settings.cache_ttl_seconds)
+                log_cache("stored", prompt.label, case_id, trace_id)
             return GatewayResult(
                 output=attempt.output,
                 model=attempt.model,
