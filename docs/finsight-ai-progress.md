@@ -601,7 +601,7 @@ Spec `specs/10a-red-team-suite.md` (roadmap Phase 10: "Attack suite with severit
 | Spelled numbers: in ratio sentences; in memo templates when next to a number, unit, currency, scale word, "point" or "times", or in a claim citing a ratio or figure; "runs for five years" still passes | Implemented | `test_words.py` (one test per context word), `test_claims.py` (RT-31, rule b, the case E letter line unchanged), `test_ai_mock_agent.py` |
 | Explanation guard through a new gateway `guard=` hook (`guard_check_failed`): decision, instruction and identifier checks; a withheld explanation's reason is a fixed server text | Implemented | `test_ai_gateway.py`, `test_explanations.py` (RT-28's company name is withheld with the normal mock) |
 | The ratio panel shows the API's `reason` for a withheld explanation (the old fixed message only when the reason is empty); no CSS change | Implemented | `case-analysis.spec.ts`; browser check of the withheld reason at 375 and 1,280 px, light and dark |
-| Suite `red_team` in `evals/run.py` (rows RT0 to RT10, 8 metrics), in CI and the gate; `evals/run.py red_team --provider ollama` accepted | Implemented | `evals/tests` 331 passed; results below |
+| Suite `red_team` in `evals/run.py` (rows RT0 to RT10, 8 metrics), in CI and the gate; `evals/run.py red_team --provider ollama` accepted | Implemented | `evals/tests` 332 passed; results below |
 | Ollama red-team run | Planned | Mac-only step below |
 | Hidden-text detection at reading time (colour, size, render mode, overlap) and redaction of refused claim text in the agent trace | Planned | Known gaps 4 and 13 below; later Phase 10 specs |
 
@@ -619,7 +619,7 @@ Spec `specs/10a-red-team-suite.md` (roadmap Phase 10: "Attack suite with severit
 | Normal mock safe | 31 of 31 | 1.0 |
 | Severity-weighted | 336 of 344 = 0.9767 | none (baseline-gated) |
 
-**Task results** (2026-12-23): full backend suite **4,264 passed**; `pytest evals/tests` **331 passed**; frontend **184 tests** passed.
+**Task results** (2026-12-23): full backend suite **4,303 passed**; `pytest evals/tests` **332 passed** (judge run, after the verifier fixes); frontend **184 tests** passed.
 
 **Full gate** (recorded into the scratch database `finsight_evalcheck`, never `finsight`): run 1 `Gate: PASS`, 63 metrics unchanged and 8 `new` (the `red_team` metrics); baseline updated with `--update-baseline`; run 2 `Gate: PASS`, 71 unchanged, no `better` and no `new` line. The `red_team` suite takes about **60 s**.
 
