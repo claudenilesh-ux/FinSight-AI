@@ -809,7 +809,7 @@ Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`)
 Part 2 of the fix (branch `fix/gemini-memo-agents-2`):
 - **Why a draft is refused, in the logs.** Every `agent step:` line ends with `problems=`: the refused step's problems as fixed codes (`unsupported:2,digits:1`, from `agents/problem_codes.py`), never the problem text, which can name what the model wrote. The `agent` and `multi_agent` evals print one `refused` line per refused step for a real-model run, so the next rerun shows which check the critic refuses on.
 - **The risk analyst quotes at least one line** when a page it read has one (prompt `risk_analyst v2`): with no quote the review cannot write "From the documents". An empty list is still allowed when no page it read has such a line (spec 07's case B). The checks are unchanged.
-- **Pacing and longer waits.** Each process asks Gemini at most once per `GEMINI_SECONDS_BETWEEN_CALLS` (default 4 s, shared by the analysts' threads); a 429 may now be waited out up to 60 s when the attempt has the time; every busy answer writes a `gemini busy:` line with its numbers.
+- **Pacing and longer waits.** Each process asks Gemini at most once per `GEMINI_SECONDS_BETWEEN_CALLS` (default 4 s, shared by the analysts' threads); a 429 may now be waited out up to 60 s when the attempt has the time; every busy answer writes a `gemini busy:` line with its numbers. A turn that does not fit in the attempt (minus the backup's share) is not taken and counts as a busy Gemini, so the backup is asked (PR 30 review).
 
 | Item | Status | Evidence (2026-12-23) |
 |---|---|---|

@@ -1537,13 +1537,26 @@ PACE_LOCK = threading.Lock()
 PACE = {"next_request_at": 0.0}
 
 
-# Takes the next free turn and returns the seconds to wait for it.
-def reserve_turn(gap: float) -> float:
+PACE_MESSAGE = "Gemini is busy at this process's pace."
+
+
+class NoPaceTurn(ProviderUnavailable):
+    """No turn of the pace fits in the attempt's time; no request was sent."""
+
+
+# Takes the next free turn when it comes within `longest_wait` seconds and returns the
+# seconds to wait for it. A turn that does not fit is not taken (the queue does not
+# grow for a caller that gives up): NoPaceTurn, which the failover and the gateway's
+# retries treat like a busy Gemini (found by the PR 30 review).
+def reserve_turn(gap: float, longest_wait: float) -> float:
     with PACE_LOCK:
         current = now()
         start = max(current, PACE["next_request_at"])
+        wait = start - current
+        if wait >= longest_wait:
+            raise NoPaceTurn(PACE_MESSAGE)
         PACE["next_request_at"] = start + gap
-        return start - current
+        return wait
 
 
 # ----- a 429's delay -----
@@ -1665,9 +1678,8 @@ class GeminiProvider(Provider):
         if timeout <= 0:
             raise ProviderTimeout("No time was left to ask the language model.")
         if self.seconds_between_calls > 0:
-            pace = reserve_turn(self.seconds_between_calls)
-            if pace >= timeout:
-                raise ProviderTimeout("No time was left to ask Gemini at its pace.")
+            # The wait for a turn leaves the backup its time, like the busy waits.
+            pace = reserve_turn(self.seconds_between_calls, timeout - self.keep_for_backup_seconds)
             if pace > 0:
                 rate_limit_wait(pace)
                 timeout = timeout - pace
@@ -1736,7 +1748,11 @@ class GeminiProvider(Provider):
                 break
             rate_limit_wait(delay)
             time_left = timeout - (now() - started)
-            response = self.send(body, time_left)
+            try:
+                response = self.send(body, time_left)
+            except NoPaceTurn:
+                # No turn left after the wait: still the busy answer, not a timeout.
+                break
             if response.status_code not in BUSY_CODES:
                 return response
         if response.status_code == 429:

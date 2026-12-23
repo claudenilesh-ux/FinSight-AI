@@ -747,12 +747,53 @@ def test_two_providers_of_one_process_share_the_pace(pace_clock):
     assert pace_clock["waits"] == [4.0]
 
 
-def test_a_turn_later_than_the_attempt_fails_as_a_timeout(pace_clock):
+def test_a_turn_later_than_the_attempt_is_busy_not_a_timeout(pace_clock):
     ai.providers.PACE["next_request_at"] = pace_clock["now"] + 50
-    provider = paced_provider(4.0, [ok()])
-    with pytest.raises(ProviderTimeout) as caught:
+    seen = []
+    provider = provider_with([ok()], seen)
+    provider.seconds_between_calls = 4.0
+    with pytest.raises(ProviderUnavailable) as caught:
         provider.complete("p", SCHEMA, timeout=30)
-    assert str(caught.value) == "No time was left to ask Gemini at its pace."
+    assert not isinstance(caught.value, ProviderTimeout)
+    assert str(caught.value) == "Gemini is busy at this process's pace."
+    assert seen == []
+
+
+def test_a_turn_that_does_not_fit_is_not_taken(pace_clock):
+    # PR 30 review: a caller that gives up must not push the queue further out.
+    ai.providers.PACE["next_request_at"] = pace_clock["now"] + 50
+    provider = paced_provider(4.0, [])
+    for _ in range(3):
+        with pytest.raises(ProviderUnavailable):
+            provider.complete("p", SCHEMA, timeout=30)
+    assert ai.providers.PACE["next_request_at"] == pace_clock["now"] + 50
+
+
+def test_the_pace_wait_leaves_the_backup_its_time(pace_clock):
+    ai.providers.PACE["next_request_at"] = pace_clock["now"] + 20
+    provider = paced_provider(4.0, [ok()])
+    provider.keep_for_backup_seconds = 15.0
+    # 20 s of the 30 s would leave the backup less than its 15 s.
+    with pytest.raises(ProviderUnavailable):
+        provider.complete("p", SCHEMA, timeout=30)
+
+
+def test_a_missed_turn_after_a_busy_wait_stays_the_busy_answer(pace_clock, monkeypatch):
+    seen = []
+    provider = provider_with([error_response(429, headers={"Retry-After": "10"}), ok()], seen)
+    provider.seconds_between_calls = 4.0
+    real_wait = ai.providers.rate_limit_wait
+
+    def wait_while_others_queue(seconds):
+        real_wait(seconds)
+        # Other threads take every turn while this one waits out the 429.
+        ai.providers.PACE["next_request_at"] = pace_clock["now"] + 100
+
+    monkeypatch.setattr(ai.providers, "rate_limit_wait", wait_while_others_queue)
+    with pytest.raises(ProviderUnavailable) as caught:
+        provider.complete("p", SCHEMA, timeout=60)
+    assert str(caught.value) == "Gemini rate limit (429)."
+    assert len(seen) == 1
 
 
 def test_the_pace_wait_comes_off_the_request_time(pace_clock, monkeypatch):
