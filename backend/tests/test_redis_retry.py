@@ -55,8 +55,9 @@ def test_an_error_that_waiting_cannot_fix_is_raised_at_once(error):
 
 
 def test_a_long_outage_writes_two_log_lines_without_the_address(monkeypatch, caplog):
-    monkeypatch.setattr(logging.getLogger("jobs"), "propagate", True)
-    caplog.set_level(logging.INFO, logger="jobs")
+    # A logger of its own: other tests change the handlers of the shared "jobs" logger.
+    monkeypatch.setattr(redis_retry, "logger", logging.getLogger("test_redis_retry"))
+    caplog.set_level(logging.INFO)
     command = FakeCommand([redis.ConnectionError("Error connecting to secret-host:6379")] * 5)
     asyncio.run(WaitForRedis().call_with_retry(command.do, command.fail))
     assert caplog.messages == [
