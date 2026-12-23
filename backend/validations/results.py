@@ -76,12 +76,43 @@ class DocumentCheck(BaseModel):
     problem: str | None = None
 
 
+# One piece of a bar, such as the interest inside all loan payments.
+class ChartPart(BaseModel):
+    name: str
+    amount: Decimal
+
+
+# One bar of a chart. The total is the sum of its parts.
+class ChartBar(BaseModel):
+    name: str
+    total: Decimal
+    parts: list[ChartPart]
+
+
+# One chart: a few amounts to compare. Python works out every amount, and the screen
+# only turns them into lengths.
+class Chart(BaseModel):
+    name: str
+    question: str
+    # The names of the ratios this chart belongs to.
+    ratios: list[str]
+    currency: str | None = None
+    # The period in words, such as "Year ended 31 December 2025".
+    period: str | None = None
+    bars: list[ChartBar] = []
+    # Why there are no bars. Empty when there are bars.
+    problem: str | None = None
+    # What is left out of a chart that does have bars, and why.
+    note: str | None = None
+
+
 # Everything the results screen needs.
 class Analysis(BaseModel):
     documents: list[DocumentCheck] = []
     figures: list[Figure]
     ratios: list[Ratio]
     warnings: list[str]
+    charts: list[Chart] = []
     # Documents still "queued" or "processing". Their figures are not included yet.
     # The default 0 lets code that builds an Analysis without it keep working.
     documents_processing: int = 0

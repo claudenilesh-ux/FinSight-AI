@@ -113,12 +113,42 @@ export interface Ratio {
   needs_review: boolean | null;
 }
 
+// One piece of a bar, such as the interest inside all loan payments.
+export interface ChartPart {
+  name: string;
+  amount: string;
+}
+
+// One bar of a chart. The total is the sum of its parts.
+export interface ChartBar {
+  name: string;
+  total: string;
+  parts: ChartPart[];
+}
+
+// The amounts of one chart. The API works out all of them.
+export interface Chart {
+  name: string;
+  question: string;
+  /** The names of the ratios this chart belongs to. */
+  ratios: string[];
+  currency: string | null;
+  /** In words, such as 'Year ended 31 December 2025'. */
+  period: string | null;
+  bars: ChartBar[];
+  /** Why there are no bars. null when there are bars. */
+  problem: string | null;
+  /** What is left out of a chart that does have bars, and why. */
+  note: string | null;
+}
+
 // The full result for one case.
 export interface Analysis {
   documents: DocumentCheck[];
   figures: Figure[];
   ratios: Ratio[];
   warnings: string[];
+  charts: Chart[];
   /** Documents still waiting or being read. Their figures are not included yet. */
   documents_processing: number;
   /** Documents that failed. They are left out of the results. */

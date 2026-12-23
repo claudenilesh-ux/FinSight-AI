@@ -18,7 +18,7 @@ section > h2 {
 .tally {
   display: flex;
   gap: 0.1875rem;
-  margin: 0.75rem 0 0.5rem;
+  margin: 0.75rem 0 1rem;
 }
 
 .tally span {
