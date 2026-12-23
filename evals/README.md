@@ -38,6 +38,7 @@ Run them from the project folder with the database started. They use their own d
 | Judge | Does the LLM judge grade credit memos the way the rubric says, without position or length bias, and does document text stay data? | `judge.py`, `gold/memo_judgements.json` |
 | Failover | When the main model stops or hangs, does the backup answer every call, does the circuit breaker stop asking the main model while it is open, and does one trial call switch it back on once it returns? (Spec 11a; in this process with a fake clock, about two seconds.) | `failover.py` |
 | Cache and budget | Does a repeated explanation come from the cache (5 of 5 after the first call, the same answer), does another case never get it, and does a case over a 500-token budget get no more model calls while another case still does? (Spec 11b; in this process with the mock model and the evals' Redis database 1, about a second; mock only.) | `cache_budget.py` |
+| Observability | Do the Prometheus metrics move exactly as the events happen (a good call, three bad answers, a cache hit, three failovers and a breaker opening, a budget refusal), does every query of the Grafana board name real metrics and labels, and does no label hold a case id, a company name, an address or prompt text? (Spec 11c; in this process with the mock model and the evals' Redis database 1, about a second; mock only.) | `observability_eval.py` |
 
 ## Retrieval suite (spec 05)
 

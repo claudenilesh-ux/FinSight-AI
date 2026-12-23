@@ -1,0 +1,10 @@
+# Grafana's data source: the Prometheus of compose.yaml (spec 11c).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: finsight-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

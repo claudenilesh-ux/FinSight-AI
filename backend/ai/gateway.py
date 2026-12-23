@@ -46,6 +46,7 @@ from ai.providers import (
     get_provider,
 )
 from ai.settings import read_settings
+from observability import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -362,6 +363,18 @@ def log_attempt(
         attempt.result,
         attempt.detail,
     )
+    # The same event for Prometheus (spec 11c): once per attempt, like the line above.
+    metrics.count_model_call(
+        prompt_label,
+        provider_name,
+        attempt.model,
+        attempt.result,
+        attempt.tokens_in,
+        attempt.tokens_out,
+        latency_ms / 1000,
+    )
+    if getattr(attempt, "from_backup", False):
+        metrics.count_backup_answer(provider_name, attempt.model)
 
 
 # ---------- The answer cache and the case budget (spec 11b) ----------
@@ -375,6 +388,7 @@ def log_cache(result: str, prompt_label: str, case_id: str, trace_id: str) -> No
         case_id,
         trace_id,
     )
+    metrics.count_cache(result)
 
 
 # A cached answer as a GatewayResult, or None. The stored answer is checked again with
@@ -442,6 +456,7 @@ def stop_if_over_budget(
     if used < budget:
         return
     logger.warning("case budget: used=%d budget=%d case_id=%s", used, budget, case_id)
+    metrics.count_budget_refusal()
     raise CaseBudgetExceededError(
         CASE_BUDGET_MESSAGE, attempts=attempts, tokens_in=tokens_in, tokens_out=tokens_out
     )

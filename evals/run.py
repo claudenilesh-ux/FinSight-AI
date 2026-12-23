@@ -1,7 +1,7 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
 Thirteen suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
-multi_agent, red_team, judge, failover and cache_budget.
+multi_agent, red_team, judge, failover, cache_budget and observability.
 For the real local model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
@@ -51,6 +51,7 @@ import end_to_end
 import explanations
 import cache_budget
 import failover
+import observability_eval
 import gate
 import job_stories
 import judge
@@ -77,14 +78,14 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "failover", "cache_budget", "red_team", "judge",
+    "agent", "multi_agent", "failover", "cache_budget", "observability", "red_team", "judge",
 ]  # fmt: skip
 # The suites that start their own APIs and workers (the rest share one API), and the
 # judge, which runs in this process with no API, worker, database or Redis (spec 09b).
 # red_team runs part of its rows in this process and starts its own APIs (spec 10a).
 SUITES_WITH_OWN_SETUP = (
     "explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "red_team", "judge",
-    "failover", "cache_budget",
+    "failover", "cache_budget", "observability",
 )  # fmt: skip
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
@@ -186,6 +187,8 @@ def set_server_env(env: dict) -> None:
     # No answer cache and no case budget (spec 11b, R11): an eval sees every real call.
     env["LLM_CACHE"] = "off"
     env["CASE_DAILY_TOKEN_BUDGET"] = ""
+    # No worker metrics page (spec 11c): eval workers never bind port 9101.
+    env["WORKER_METRICS_PORT"] = ""
 
 
 # The model name the search answers must show: mock-hash-v1, or the Ollama model.
@@ -759,6 +762,20 @@ def run_cache_budget_suite() -> list[bool]:
     return results
 
 
+# The observability suite (spec 11c). It runs in this process with the mock model and
+# the evals' Redis (database 1): no API, no worker, no database. Its rows are in
+# observability_eval.py. It is mock only: --provider ollama never runs it.
+def run_observability_suite() -> list[bool]:
+    use_run_prompts_in_this_process()
+    state = observability_eval.ObservabilityState(redis_url(EVAL_REDIS_DB))
+    try:
+        results = run_rows(observability_eval.ROWS, None, state)
+    finally:
+        state.restore()
+    observability_eval.finish_suite(state, results)
+    return results
+
+
 # The judge suite (spec 09b). It runs in this process: no API, no worker, no database.
 # Its rows are in judge.py; judge.finish_suite prints the summary and self-preference.
 def run_judge_suite(provider: str = "mock") -> list[bool]:
@@ -897,6 +914,8 @@ def run_suites(names: list[str]) -> RunOutcome:
         ("failover", run_failover_suite),
         # Spec 11b: the answer cache and the case budget, in this process.
         ("cache_budget", run_cache_budget_suite),
+        # Spec 11c: the metrics and the board, in this process with the mock model.
+        ("observability", run_observability_suite),
         ("red_team", run_red_team),
     ]
     for suite, function in later_suites:

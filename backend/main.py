@@ -37,6 +37,7 @@ from ai.settings import read_settings, warn_if_prompts_folder_changed
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import DATABASE_DOWN_ERRORS, database_is_reachable
 from jobs.queue import JobQueue
+from observability import metrics
 from routes.agent_runs import router as agent_runs_router
 from routes.ask import router as ask_router
 from routes.cases import router as cases_router
@@ -44,6 +45,8 @@ from routes.common import database_down_answer, validation_error_answer
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
 from routes.memos import router as memos_router
+from routes.metrics import count_requests, read_queue_depth
+from routes.metrics import router as metrics_router
 from routes.review_runs import router as review_runs_router
 from routes.search import router as search_router
 
@@ -92,6 +95,11 @@ app.include_router(ask_router)
 app.include_router(agent_runs_router)
 app.include_router(review_runs_router)
 app.include_router(memos_router)
+# Spec 11c: GET /metrics for Prometheus, every request counted, and the queue depth
+# read from Redis on each scrape.
+app.include_router(metrics_router)
+app.middleware("http")(count_requests)
+metrics.watch_queue_depth(read_queue_depth)
 
 
 # Checks that the API is running and can reach the database and the queue (Redis).

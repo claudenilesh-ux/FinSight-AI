@@ -1,0 +1,26 @@
+# For Linux only (spec 11c). On Linux, host.docker.internal is the Docker bridge, which
+# an API bound to 127.0.0.1 does not answer. So Prometheus and Grafana run on the
+# host's network here, and both listen on 127.0.0.1 only:
+#
+#   docker compose -f compose.yaml -f monitoring/compose.linux.yaml --profile observability up -d --wait
+#
+# Paths are relative to the project folder (the folder of compose.yaml).
+services:
+  prometheus:
+    network_mode: host
+    ports: !reset []
+    extra_hosts: !reset []
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:9090
+    volumes: !override
+      - ./monitoring/prometheus.linux.yml:/etc/prometheus/prometheus.yml:ro
+  grafana:
+    network_mode: host
+    ports: !reset []
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+    volumes: !override
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/provisioning/datasources.linux:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

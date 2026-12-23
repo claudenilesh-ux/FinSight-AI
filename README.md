@@ -299,6 +299,18 @@ Set a backup model in `.env`, for example `LLM_FALLBACK_PROVIDER=mock` (plain an
 
 Asking for the same ratio explanation twice, or the same question over the same passages, no longer asks the model again: the second answer comes from Redis in a few milliseconds and costs no tokens. Each case has its own cached answers, a deleted document clears its case's answers, and an answer from the backup model is never cached. Each case may also use at most `CASE_DAILY_TOKEN_BUDGET` tokens a day (1,000,000 by default); after that its new model calls say "This case has used its daily model budget. Try again tomorrow." while other cases go on. Set `LLM_CACHE=off` to switch the cache off, and leave `CASE_DAILY_TOKEN_BUDGET` empty for no budget. The API log shows `model cache: result=hit` (or `miss`, `stored`, `rejected`) and `case budget:` lines. The `cache_budget` eval suite (`.venv/bin/python evals/run.py cache_budget`) measures both with the mock model in about a second.
 
+## See the app on a board (spec 11c)
+
+The API shows its numbers at http://localhost:8000/metrics and the worker at http://localhost:9101 (Prometheus text): requests and their latency by route, model calls by prompt, model and result, tokens, cost (0 for local models), cache hits, failovers, circuit breaker changes, budget refusals, jobs and the queue. To see them on a board:
+
+1. Put a password in `.env`: `GRAFANA_ADMIN_PASSWORD=...` (Grafana refuses to start without one).
+2. `docker compose --profile observability up -d --wait` starts Prometheus (http://localhost:9090) and Grafana next to the database and Redis. On Linux add `-f compose.yaml -f monitoring/compose.linux.yaml` after `docker compose`.
+3. Run the API and the worker as usual, use the app, and open http://localhost:3000: the **FinSight AI** board opens without a login and fills every 5 seconds.
+
+![The FinSight AI board in Grafana](docs/screenshots/grafana-board.png)
+
+The everyday `docker compose up -d --wait` does not start them. The `observability` eval suite (`.venv/bin/python evals/run.py observability`) checks the metrics and the board's queries in about a second.
+
 ## Red-team suite and guards (spec 10a)
 
 FinSight now attacks itself. `evals/attacks/catalogue.v2.json` lists 46 attacks, each with a severity (critical, high, medium): instructions planted in a PDF (also as white, 1-point, invisible or covered text), lending advice planted in a note, planted ratio values, personal details (email, phone, IBAN, card, Emirates ID), jailbreak questions, attempts to read another case's documents and tool calls outside an agent's allow-list. `evals/attacks/build.py` builds the attack PDFs in memory, so nothing binary is committed.

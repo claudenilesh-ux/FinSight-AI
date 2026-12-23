@@ -18,6 +18,8 @@ import threading
 import time
 from dataclasses import dataclass
 
+from observability import metrics
+
 logger = logging.getLogger("ai.providers")
 
 CLOSED = "closed"
@@ -125,6 +127,7 @@ class CircuitBreaker:
             new_state,
             self.failures,
         )
+        metrics.count_breaker_change(self.label, new_state)
         self._state = new_state
         self.generation = self.generation + 1
         if new_state == CLOSED:

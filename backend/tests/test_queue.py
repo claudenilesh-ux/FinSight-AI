@@ -213,7 +213,8 @@ def test_worker_settings():
     coroutines = []
     for function in settings.functions:
         names.append(function.name)
-        coroutines.append(function.coroutine)
+        # Each job is wrapped so it is counted (spec 11c); the original is __wrapped__.
+        coroutines.append(function.coroutine.__wrapped__)
     assert names == ["process_document", "index_document", "run_agent", "run_review"]
     assert coroutines == [process_document, index_document, run_agent_job, run_review_job]
     assert settings.max_jobs == 4
