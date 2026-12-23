@@ -389,8 +389,9 @@ it('shows the general text for a 404 and a 500, and the API sentence of an error
 it('says to try again in a minute when the database is down', () => {
   const { fixture, api, panel } = setUp();
   askQuestion(fixture, panel, 'Which bank?');
+  // The question's request asks for plain text, so Angular gives the body as a string.
   const detail = 'The database is not available right now. Please try again in a minute.';
-  api.streams[0].error(new HttpErrorResponse({ status: 503, error: { detail } }));
+  api.streams[0].error(new HttpErrorResponse({ status: 503, error: JSON.stringify({ detail }) }));
   fixture.detectChanges();
   expect(panel.querySelector('[role=alert]')!.textContent).toBe(detail);
 });
