@@ -85,9 +85,12 @@ async def count_requests(request: Request, call_next):
 redis_failing = False
 
 
-# Its own function, so a test can see the options it gets.
+# Its own function, so a test can see the options it gets. The options go to a pool,
+# not to redis.Redis: a rediss:// address adds "connection_class" (TLS), which only the
+# pool takes (PR 25 review; as jobs/queue.py health_check_client).
 def new_redis_client(options: dict) -> redis.Redis:
-    return redis.Redis(**options)
+    connection_pool = redis.ConnectionPool(**options)
+    return redis.Redis(connection_pool=connection_pool)
 
 
 def read_queue_depth() -> int | None:
@@ -103,7 +106,9 @@ def read_queue_depth() -> int | None:
         try:
             depth = client.zcard(QUEUE_KEY)
         finally:
+            # The pool is this scrape's own: close its connection too.
             client.close()
+            client.connection_pool.disconnect()
     except (OSError, redis.RedisError, SettingsError, TypeError, ValueError) as error:
         if not redis_failing:
             logger.warning("queue depth: redis unavailable (%s)", type(error).__name__)

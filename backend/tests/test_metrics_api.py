@@ -116,7 +116,13 @@ def test_a_redis_option_cannot_make_the_scrape_slow(monkeypatch):
     # Options in the address cannot override the 0.5 s timeouts (mistakes.md).
     seen = {}
 
+    class FakePool:
+        def disconnect(self):
+            return None
+
     class FakeRedis:
+        connection_pool = FakePool()
+
         def zcard(self, key):
             return 7
 
@@ -132,3 +138,12 @@ def test_a_redis_option_cannot_make_the_scrape_slow(monkeypatch):
     assert routes.metrics.read_queue_depth() == 7
     assert seen["socket_timeout"] == 0.5
     assert seen["socket_connect_timeout"] == 0.5
+
+
+def test_a_tls_redis_address_makes_a_working_client():
+    # rediss:// adds connection_class, which redis.Redis(**options) refuses (PR 25 review).
+    from redis.connection import SSLConnection, parse_url
+
+    client = routes.metrics.new_redis_client(parse_url("rediss://127.0.0.1:6379/0"))
+    assert client.connection_pool.connection_class is SSLConnection
+    client.close()
