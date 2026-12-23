@@ -843,7 +843,7 @@ Spec `specs/10a-red-team-suite.md` (roadmap Phase 10: "Attack suite with severit
 - Only one job reads in the page-reading pool at a time. Under heavy load a job that waits too long for its turn retries without counting a try; arq stops after 50 runs, and then the sweep picks it up (after about 19 minutes). Small files are no longer read side by side.
 - arq's 570-second limit for a job assumes database steps take under 30 seconds; database calls in the worker have no statement timeout yet.
 - A database error while saving pages never counts a try, so an error that repeats on every save would keep a file "Processing…" (no such error is known today).
-- The worker waits for Redis without a limit; it only writes a log line when the wait starts and ends. If Redis drops the connection in the few milliseconds while a job is being taken from the queue, arq still stops the worker (redis-py raises `WatchError`, which arq does not catch there); start it again, no file is lost.
+- The worker waits for Redis without a limit once it has started (Redis must run when the worker starts: it gives up after about 5 seconds); it only writes a log line when the wait starts and ends. If Redis drops the connection in the few milliseconds while a job is being taken from the queue, arq still stops the worker (redis-py raises `WatchError`, which arq does not catch there); start it again, no file is lost.
 - When the worker dies, a file left unfinished waits for the old job's lock (up to 760 s) when Redis kept its data, or for the document sweep (1,520 s after it started, plus up to a minute) when Redis lost it.
 - The job queue has no screen of its own: no list of jobs and no way to cancel one.
 - The README run steps need three terminals: API, worker and web app.

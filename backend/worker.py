@@ -14,6 +14,7 @@
 import asyncio
 import logging
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 
 from arq import cron, func
 
@@ -106,7 +107,10 @@ async def startup(ctx: dict) -> None:
     # One WARNING when LLM_PROMPTS_FOLDER points at another prompts folder (spec 09a, R12).
     ai.settings.warn_if_prompts_folder_changed(logging.getLogger("ai.settings"))
     # arq runs this function in its main task, which ends when the worker must stop.
-    WAIT_FOR_REDIS.stop_waiting_after(asyncio.current_task())
+    main_task = asyncio.current_task()
+    if "redis" in ctx:
+        WAIT_FOR_REDIS.start(ctx["redis"].connection_pool, main_task, WorkerSettings.cron_jobs)
+    main_task.add_done_callback(partial(stop_pool_without_redis, ctx))
     ctx["settings"] = SETTINGS
     if SETTINGS.processing_delay_seconds > 0:
         logger.warning(
@@ -140,6 +144,13 @@ async def startup(ctx: dict) -> None:
         await sweep_review_runs(ctx)
     except Exception as error:
         logger.warning("The startup review sweep failed: %s", type(error).__name__)
+
+
+# Runs when the worker is asked to stop. arq calls shutdown (below) only after it has
+# talked to Redis, so while Redis is away the reading processes are stopped here.
+def stop_pool_without_redis(ctx: dict, main_task: asyncio.Task) -> None:
+    if WAIT_FOR_REDIS.away and "shared_pool" in ctx:
+        stop_pool(ctx["shared_pool"].pool)
 
 
 # Runs once when the worker stops.

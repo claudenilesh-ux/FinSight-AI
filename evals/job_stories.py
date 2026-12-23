@@ -326,6 +326,12 @@ def story_redis_stops_in_the_middle_of_a_job(api, lab):
             " WHERE case_id = :case_id",
             older,
         )
+        # Redis is starting: it accepts connections and drops them. That is not "back".
+        gate.open_but_hang_up()
+        time.sleep(3)
+        assert worker.process.poll() is None, "the worker stopped"
+        assert "Redis is back" not in worker.log()
+        gate.close()
         gate.open()
         wait_for_log(worker, ["Redis is back"], 10)
         for document_id, page_count in page_counts.items():
@@ -372,16 +378,21 @@ def story_redis_loses_its_data_and_the_worker_dies(api, lab):
 
 
 def story_a_worker_can_be_stopped_while_redis_is_down(api, lab):
-    """SIGTERM (or Ctrl+C) still stops a worker that is waiting for Redis."""
+    """SIGTERM (or Ctrl+C) still stops a worker that waits for Redis, and its reading processes."""
     gate = RedisGate(lab.redis_url)
     try:
-        worker = lab.start_worker(None, gate.url)
-        wait_for_log(worker, ["Index sweep found"], 20)
+        worker = lab.start_worker({"PROCESSING_DELAY_SECONDS": "20"}, gate.url)
+        case_id = create_case(api)
+        start_two_long_files(api, case_id)
+        pool = child_processes(worker.process.pid)
+        assert pool, "the worker has no pool processes to check"
         gate.close()
         wait_for_log(worker, ["Redis is not reachable"], 10)
         worker.process.send_signal(signal.SIGTERM)
         # wait raises an error when the worker does not stop in time.
         worker.process.wait(timeout=10)
+        for pid in pool:
+            assert not is_running(pid), f"pool process {pid} still runs"
     finally:
         gate.close()
 

@@ -10,6 +10,7 @@
 
 import asyncio
 import logging
+from datetime import datetime
 
 import redis
 from arq.connections import RedisSettings
@@ -30,34 +31,64 @@ class WaitForRedis(Retry):
     def __init__(self) -> None:
         # -1 means "no limit" to redis-py.
         super().__init__(ConstantBackoff(SECONDS_BETWEEN_TRIES), -1, REDIS_AWAY_ERRORS)
-        # True once the worker is stopping: then a failed command must not wait.
-        self.stopping = False
+        # True only while the worker runs (see start). Before that and after it, a failed
+        # command is an error at once, so "arq --check" and Ctrl+C never wait for Redis.
+        self.waiting = False
         # True while Redis is away, so the log gets one line and not one per second.
         self.away = False
+        # The worker's sweeps (arq's cron jobs).
+        self.cron_jobs = []
 
     # redis-py copies the Retry object for every connection. All connections must
-    # see the same "stopping" and "away", so the copy is the object itself.
+    # see the same "waiting" and "away", so the copy is the object itself.
     def __deepcopy__(self, memo: dict) -> "WaitForRedis":
         return self
+
+    # Start waiting for Redis. The worker calls this once, when it starts.
+    #   main_task  arq's main task: it ends when the worker must stop (Ctrl+C or SIGTERM).
+    #              From then on nothing waits, because arq's own clean-up needs Redis too.
+    def start(self, connection_pool, main_task: asyncio.Task, cron_jobs: list) -> None:
+        self.waiting = True
+        self.cron_jobs = cron_jobs
+        main_task.add_done_callback(self.stop)
+        self.wait_for_connections_of(connection_pool)
+
+    def stop(self, main_task: asyncio.Task) -> None:
+        self.waiting = False
+
+    # redis-py asks its Retry object only about the network connection and the commands,
+    # not about the greeting in between (password, database number). A Redis that is just
+    # starting can accept a connection and drop it during the greeting. So getting a
+    # connection from the pool, greeting included, waits as a whole too.
+    def wait_for_connections_of(self, connection_pool) -> None:
+        get_connection = connection_pool.get_connection
+
+        async def get_connection_and_wait(*args, **options):
+            async def do():
+                return await get_connection(*args, **options)
+
+            connection = await self.call_with_retry(do, no_clean_up)
+            # Only now is it sure that Redis answers.
+            self.note_back()
+            return connection
+
+        connection_pool.get_connection = get_connection_and_wait
 
     #   do    runs the command
     #   fail  redis-py's own clean-up after a failed try
     async def call_with_retry(self, do, fail):
         while True:
             try:
-                result = await do()
+                return await do()
             except redis.AuthenticationError:
                 # A wrong password. Waiting would not help.
                 raise
             except REDIS_AWAY_ERRORS as error:
                 await fail(error)
-                if self.stopping:
+                if not self.waiting:
                     raise
                 self.note_away(error)
                 await asyncio.sleep(SECONDS_BETWEEN_TRIES)
-            else:
-                self.note_back()
-                return result
 
     def note_away(self, error: Exception) -> None:
         if not self.away:
@@ -69,16 +100,22 @@ class WaitForRedis(Retry):
         if self.away:
             self.away = False
             logger.warning("Redis is back. The worker carries on.")
+            self.run_missed_sweeps_once()
 
-    # Watch arq's main task: it ends when the worker is asked to stop (Ctrl+C or SIGTERM).
-    # Without this, a worker could not be stopped while Redis is away, because arq's own
-    # clean-up would wait for Redis too.
-    def stop_waiting_after(self, main_task: asyncio.Task) -> None:
-        self.stopping = False
-        main_task.add_done_callback(self.worker_is_stopping)
+    # arq would run every sweep again for each minute that Redis was away: thousands
+    # after a night. One run now is enough, because a sweep looks at everything.
+    def run_missed_sweeps_once(self) -> None:
+        for cron_job in self.cron_jobs:
+            if cron_job.next_run is None:
+                continue
+            now = datetime.now(tz=cron_job.next_run.tzinfo)
+            if cron_job.next_run < now:
+                cron_job.next_run = now
 
-    def worker_is_stopping(self, main_task: asyncio.Task) -> None:
-        self.stopping = True
+
+# Getting a connection cleans up after itself, so there is nothing to do here.
+async def no_clean_up(error: Exception) -> None:
+    pass
 
 
 # The worker's Redis settings: the address from REDIS_URL, and wait when it is away.

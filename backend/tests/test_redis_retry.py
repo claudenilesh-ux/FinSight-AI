@@ -4,12 +4,15 @@
 import asyncio
 import copy
 import logging
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import redis
+from arq import cron
 
 import worker
 from jobs import redis_retry
+from jobs.documents import sweep_documents
 from jobs.redis_retry import WaitForRedis, worker_redis_settings
 
 
@@ -35,13 +38,28 @@ class FakeCommand:
         self.clean_ups = self.clean_ups + 1
 
 
+# A connection pool whose get_connection is the command above.
+class FakePool:
+    def __init__(self, command: FakeCommand) -> None:
+        self.get_connection = command.do
+
+
+# Start waiting, the way worker.startup does, and get one connection from the pool.
+async def get_connection(waiting: WaitForRedis, command: FakeCommand, cron_jobs: list) -> str:
+    pool = FakePool(command)
+    waiting.start(pool, asyncio.current_task(), cron_jobs)
+    return await pool.get_connection()
+
+
 @pytest.mark.parametrize(
     "error",
     [redis.ConnectionError("down"), redis.TimeoutError("slow"), ConnectionRefusedError("down"), TimeoutError("slow")],
 )
 def test_a_failed_command_is_tried_until_redis_is_back(error):
     command = FakeCommand([error] * 20)
-    assert asyncio.run(WaitForRedis().call_with_retry(command.do, command.fail)) == "PONG"
+    waiting = WaitForRedis()
+    waiting.waiting = True
+    assert asyncio.run(waiting.call_with_retry(command.do, command.fail)) == "PONG"
     assert command.calls == 21
     assert command.clean_ups == 20
 
@@ -50,6 +68,14 @@ def test_a_failed_command_is_tried_until_redis_is_back(error):
 def test_an_error_that_waiting_cannot_fix_is_raised_at_once(error):
     command = FakeCommand([error])
     with pytest.raises(type(error)):
+        asyncio.run(get_connection(WaitForRedis(), command, []))
+    assert command.calls == 1
+
+
+# "arq --check" and the first connection use the same settings, but must not wait.
+def test_nothing_waits_before_the_worker_has_started():
+    command = FakeCommand([redis.ConnectionError("down")])
+    with pytest.raises(redis.ConnectionError):
         asyncio.run(WaitForRedis().call_with_retry(command.do, command.fail))
     assert command.calls == 1
 
@@ -59,7 +85,7 @@ def test_a_long_outage_writes_two_log_lines_without_the_address(monkeypatch, cap
     monkeypatch.setattr(redis_retry, "logger", logging.getLogger("test_redis_retry"))
     caplog.set_level(logging.INFO)
     command = FakeCommand([redis.ConnectionError("Error connecting to secret-host:6379")] * 5)
-    asyncio.run(WaitForRedis().call_with_retry(command.do, command.fail))
+    asyncio.run(get_connection(WaitForRedis(), command, []))
     assert caplog.messages == [
         "Redis is not reachable (ConnectionError). The worker waits for it.",
         "Redis is back. The worker carries on.",
@@ -74,8 +100,8 @@ def test_no_waiting_once_the_main_task_has_ended():
 
     async def run() -> None:
         main_task = asyncio.create_task(asyncio.sleep(60))
-        waiting.stop_waiting_after(main_task)
-        assert copied.stopping is False
+        waiting.start(FakePool(command), main_task, [])
+        assert copied.waiting is True
         main_task.cancel()
         await asyncio.gather(main_task, return_exceptions=True)
         await copied.call_with_retry(command.do, command.fail)
@@ -83,6 +109,23 @@ def test_no_waiting_once_the_main_task_has_ended():
     with pytest.raises(redis.ConnectionError):
         asyncio.run(run())
     assert command.calls == 1
+
+
+# Redis was away for 8 hours: each sweep runs once now, not once for every missed minute.
+def test_missed_sweeps_run_only_once():
+    now = datetime.now(tz=timezone.utc)
+    missed = cron(sweep_documents, second=0)
+    missed.next_run = now - timedelta(hours=8)
+    later = cron(sweep_documents, second=0)
+    later.next_run = now + timedelta(seconds=30)
+    never_planned = cron(sweep_documents, second=0)
+
+    command = FakeCommand([redis.ConnectionError("down")])
+    asyncio.run(get_connection(WaitForRedis(), command, [missed, later, never_planned]))
+    assert missed.next_run >= now
+    assert missed.next_run < now + timedelta(seconds=10)
+    assert later.next_run == now + timedelta(seconds=30)
+    assert never_planned.next_run is None
 
 
 def test_the_worker_uses_it_and_keeps_the_address():
