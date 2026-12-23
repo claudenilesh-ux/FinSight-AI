@@ -3,7 +3,7 @@
   <!-- tabindex="-1" lets the code move the focus here after a delete. -->
   <h2 id="documents" tabindex="-1">Documents</h2>
   @if (documentList() === undefined && documents.error()) {
-    <p role="alert" class="error">Documents could not be loaded. Select the case again.</p>
+    <p role="alert" class="error">{{ listError() }}</p>
   } @else if (documentList()?.length) {
     <ul>
       @for (document of documentList(); track document.id) {
@@ -155,7 +155,7 @@
       } @else if (document.status !== 'ready') {
         <p class="note busy">Pages are not ready yet.</p>
       } @else if (pages.error()) {
-        <p role="alert" class="error">The text could not be loaded.</p>
+        <p role="alert" class="error">{{ pagesError() }}</p>
       } @else if (pages.hasValue()) {
         @for (page of pages.value(); track page.page_number) {
           <article #article [id]="'page-' + page.page_number" tabindex="-1">

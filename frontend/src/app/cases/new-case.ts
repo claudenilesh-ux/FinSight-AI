@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { CaseCreate, CasesApi, CreditCase } from '../api/cases-api';
+import { tryAgainMessage } from '../api/try-again';
 
 @Component({
   imports: [ReactiveFormsModule],
@@ -121,8 +122,11 @@ export class NewCase {
             'The API rejected these details. Check the company name and loan details.',
           );
         } else {
+          // When the database stopped, we cannot be sure that nothing was saved, so the
+          // API's own sentence is shown alone.
           this.saveError.set(
-            'The case was not saved. Check that the API is running, then try again.',
+            tryAgainMessage(error) ??
+              'The case was not saved. Check that the API is running, then try again.',
           );
         }
       },

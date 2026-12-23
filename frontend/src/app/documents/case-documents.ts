@@ -20,6 +20,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { CaseAnalysis } from '../results/case-analysis';
 import { CaseDocument, CasesApi, CreditCase, DocumentPage, Figure } from '../api/cases-api';
+import { failedMessage } from '../api/try-again';
 
 // 10 MB. The API has the same limit and checks it again.
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -175,6 +176,15 @@ export class CaseDocuments {
     return this.documents.error() !== undefined;
   });
 
+  // What to show when the list could not be loaded at all.
+  protected readonly listError = computed(() =>
+    failedMessage(
+      'Documents could not be loaded.',
+      this.documents.error(),
+      'Select the case again.',
+    ),
+  );
+
   // The opened PDF as it is in the newest list, so its status is up to date.
   protected readonly shownDocument = computed(() => {
     const opened = this.openedDocument();
@@ -215,6 +225,11 @@ export class CaseDocuments {
     }
     return `/api/cases/${document.case_id}/documents/${document.id}/pages`;
   });
+
+  // What to show when the pages could not be loaded.
+  protected readonly pagesError = computed(() =>
+    failedMessage('The text could not be loaded.', this.pages.error(), ''),
+  );
 
   // The button that opened the side panel, to give the focus back when it closes.
   private opener: HTMLElement | undefined;
@@ -362,14 +377,15 @@ export class CaseDocuments {
     // Remember the case now, because the user may open another one while we wait.
     const caseId = this.case().id;
     this.deleting.set(true);
-    let failed = false;
+    // What to show when the delete fails. Empty means it worked.
+    let failed = '';
     try {
       await firstValueFrom(this.api.deleteDocument(caseId, document.id));
     } catch (error) {
       // 404: the file was already deleted, for example in another tab. That is what the
       // user wanted, so we only load the list again.
       if ((error as HttpErrorResponse).status !== 404) {
-        failed = true;
+        failed = failedMessage('Could not delete the file.', error, 'Please try again.');
       }
     }
 
@@ -380,7 +396,7 @@ export class CaseDocuments {
     this.deleting.set(false);
     if (failed) {
       // Keep the row and its question, so the user can press "Yes" again.
-      this.error.set('Could not delete the file. Please try again.');
+      this.error.set(failed);
       return;
     }
     this.confirming.set(undefined);

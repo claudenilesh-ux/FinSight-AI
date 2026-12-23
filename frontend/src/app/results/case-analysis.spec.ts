@@ -6,6 +6,10 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CaseAnalysis } from './case-analysis';
 import { Analysis, CaseDocument, Explanation, Figure } from '../api/cases-api';
 
+// The API's answer when its database is down.
+const DOWN = { detail: 'The database is not available right now. Please try again in a minute.' };
+const UNAVAILABLE = { status: 503, statusText: 'Service Unavailable' };
+
 // One ratio needs review, one is within its limit and one could not be calculated.
 const ANALYSIS: Analysis = {
   documents: [
@@ -372,6 +376,12 @@ it('shows one general message for any failed request, and clears it on the next 
     await settle(fixture);
     expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe(FAILED);
   }
+
+  // The database is down: the API's own sentence.
+  explainButton(page, 'Current ratio')!.click();
+  http.expectOne(EXPLAIN_URL).flush(DOWN, UNAVAILABLE);
+  await settle(fixture);
+  expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe(DOWN.detail);
 
   // No network at all.
   explainButton(page, 'Current ratio')!.click();

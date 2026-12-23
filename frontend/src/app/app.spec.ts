@@ -12,6 +12,10 @@ import {
 import { App } from './app';
 import { CreditCase } from './api/cases-api';
 
+// The API's answer when its database is down.
+const DOWN = { detail: 'The database is not available right now. Please try again in a minute.' };
+const UNAVAILABLE = { status: 503, statusText: 'Service Unavailable' };
+
 // A made-up case that the pretend API returns.
 const SAVED: CreditCase = {
   id: 'b35f6d21-4f44-4cfd-9c7d-ba41108c84c8',
@@ -187,6 +191,14 @@ describe('App', () => {
     expect(page.querySelector<HTMLInputElement>('#company')!.value).toBe('Dubai Star Trading LLC');
   });
 
+  it('says to try saving again in a minute when the database is down', async () => {
+    http.expectOne(FIRST_PAGE).flush([]);
+    await fillAndSubmit('Dubai Star Trading LLC', '100');
+    http.expectOne({ method: 'POST', url: '/api/cases' }).flush(DOWN, UNAVAILABLE);
+    await fixture.whenStable();
+    expect(page.querySelector('form [role=alert]')!.textContent).toBe(DOWN.detail);
+  });
+
   // --- The tabs of a case ---
 
   // The parts of the case that are not hidden.
@@ -309,6 +321,14 @@ describe('App', () => {
     expect(page.querySelector('main')!.textContent).toContain('No cases yet');
     expect(page.querySelector('.rail')!.textContent).not.toContain('No more cases');
     expect(page.querySelector('.pager')).toBeNull();
+  });
+
+  it('says to try again in a minute when the database is down', async () => {
+    http.expectOne(FIRST_PAGE).flush(DOWN, UNAVAILABLE);
+    await render();
+    expect(page.querySelector('.rail [role=alert]')!.textContent).toBe(
+      `Cases could not be loaded. ${DOWN.detail}`,
+    );
   });
 
   it('"Try again" loads the same page again', async () => {

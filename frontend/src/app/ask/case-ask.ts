@@ -8,6 +8,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { AskAnswer, AskCitation, AskEvent, AskStage, CasesApi, CreditCase } from '../api/cases-api';
+import { tryAgainMessage } from '../api/try-again';
 
 // The API has the same limit and checks it again.
 export const MOST_QUESTION_CHARACTERS = 500;
@@ -196,7 +197,8 @@ export class CaseAsk {
       this.running.set(false);
       this.stage.set(null);
     } else if (askEvent.event === 'error') {
-      this.error.set(GENERAL_ERROR);
+      // One of the API's own fixed sentences, such as "... Please try again in a minute."
+      this.error.set(askEvent.data.detail);
       this.running.set(false);
       this.stage.set(null);
     }
@@ -211,7 +213,7 @@ export class CaseAsk {
     if (error instanceof HttpErrorResponse && error.status === 422) {
       this.error.set(validationMessage(error.error));
     } else {
-      this.error.set(GENERAL_ERROR);
+      this.error.set(tryAgainMessage(error) ?? GENERAL_ERROR);
     }
   }
 

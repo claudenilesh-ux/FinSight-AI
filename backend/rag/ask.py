@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, ModelUnavailableError
 from ai.prompts import load_prompt
 from ai.providers import Embedder, Provider
-from database.connection import engine
+from database.connection import DATABASE_DOWN, DATABASE_DOWN_ERRORS, engine
 from rag.answers import ASK_SOURCES, PROMPT_NAME, answer_from_documents, answer_parts
 from rag.ratio_answers import failed_sentence, processing_sentence, ratio_answer
 from rag.routing import route_question
@@ -429,7 +429,10 @@ def ask_events(
         logger.error(
             "ask failed: case_id=%s trace_id=%s error=%s", case_id, trace_id, type(error).__name__
         )
-        yield ServerSentEvent(event="error", data={"detail": GENERAL_ERROR})
+        detail = GENERAL_ERROR
+        if isinstance(error, DATABASE_DOWN_ERRORS):
+            detail = DATABASE_DOWN
+        yield ServerSentEvent(event="error", data={"detail": detail})
     finally:
         if session is not None:
             session.close()
