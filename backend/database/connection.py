@@ -7,25 +7,49 @@ from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import Depends
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import URL, Engine, create_engine, event, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
+
+from database.limited_connection import connect_with_limit
 
 logger = logging.getLogger(__name__)
 
 # Read settings, such as the database password, from the .env file.
 load_dotenv()
 
+# The most time one query may take, in seconds. A person waits for the API, so its limit is
+# short. Nobody waits for the worker, and saving the search index of a big file is slow
+# (4 seconds measured for one query), so the worker sets a longer limit when it starts.
+API_QUERY_SECONDS = 10
+query_seconds = API_QUERY_SECONDS
+
+
+# The worker calls this before its first query. It works for connections opened later.
+def set_query_limit(seconds: float) -> None:
+    global query_seconds
+    query_seconds = seconds
+
+
+# SQLAlchemy calls this each time it needs a new connection. We open it ourselves, so
+# that it has the time limit (database/limited_connection.py).
+def open_limited_connection(dialect, connection_record, arguments, settings):
+    return connect_with_limit(query_seconds, *arguments, **settings)
+
+
 # pool_pre_ping replaces connections that died, for example when the container restarted.
-# connect_timeout=3 gives up after 3 seconds when the database does not answer at all,
-# so a health check never hangs.
-engine = create_engine(
-    os.environ["DATABASE_URL"],
-    pool_pre_ping=True,
-    connect_args={"connect_timeout": 3},
-)
+# connect_timeout=3 gives up after 3 seconds when no connection can be made.
+def new_engine(url: str | URL) -> Engine:
+    limited_engine = create_engine(
+        url, pool_pre_ping=True, connect_args={"connect_timeout": 3}
+    )
+    event.listen(limited_engine, "do_connect", open_limited_connection)
+    return limited_engine
+
+
+engine = new_engine(os.environ["DATABASE_URL"])
 
 
 # A small, separate engine only for the health check.
@@ -59,7 +83,7 @@ def database_is_reachable(engine_to_check: Engine = health_engine) -> bool:
 DATABASE_DOWN = "The database is not available right now. Please try again in a minute."
 
 # The errors that mean "the database itself has a problem", so trying again can help:
-#   OperationalError   it cannot be reached, it stopped during our work, or it is overloaded
+#   OperationalError   it cannot be reached, it stopped or froze during our work, or it is overloaded
 #   PoolTimeoutError   all our connections stayed busy for 30 seconds
 # Other database errors, such as a wrong query, are bugs. They stay a general server error.
 DATABASE_DOWN_ERRORS = (OperationalError, PoolTimeoutError)

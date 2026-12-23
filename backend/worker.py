@@ -20,6 +20,7 @@ from arq import cron, func
 
 import ai.settings
 import jobs.settings
+from database.connection import set_query_limit
 from jobs.agent import run_agent_job, sweep_agent_runs
 from jobs.documents import SharedPool, process_document, sweep_documents
 from jobs.indexing import INDEX_ARQ_MOST_TRIES, IndexingTurn, index_document, sweep_search_index
@@ -28,6 +29,7 @@ from jobs.redis_retry import WaitForRedis, worker_redis_settings
 from jobs.review import run_review_job, sweep_review_runs
 from jobs.settings import JobSettings, read_job_settings
 from jobs.time_limits import (
+    DATABASE_WORK_SECONDS,
     JOBS_AT_ONCE,
     arq_agent_timeout,
     arq_index_timeout,
@@ -102,6 +104,8 @@ async def start_first_pool() -> ProcessPoolExecutor | None:
 
 # Runs once when the worker starts: logging, the process pool, then the first sweep.
 async def startup(ctx: dict) -> None:
+    # Before the first query: the worker may wait longer for the database than the API.
+    set_query_limit(DATABASE_WORK_SECONDS)
     set_up_job_logging()
     set_up_ai_logging()
     # One WARNING when LLM_PROMPTS_FOLDER points at another prompts folder (spec 09a, R12).
