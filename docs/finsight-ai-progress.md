@@ -765,7 +765,7 @@ What it does, in plain words:
 - **A third provider.** `GeminiProvider` in `backend/ai/providers.py` calls Google's `generateContent` API, as the main or the backup model, behind the same gateway, checks, retries, failover, cache and budget. Off unless `LLM_PROVIDER` or `LLM_FALLBACK_PROVIDER` is `gemini`.
 - **The key stays secret.** Sent only in the `x-goog-api-key` header, never in the URL; `Settings` and the provider print without it; errors name only the kind of error, the status code and Google's status word, never the body's message (it can repeat the prompt).
 - **Sending JSON schemas Gemini understands.** `inline_schema` replaces Pydantic's `$defs` and `$ref` with copies, turns `const` into a one-value `enum` and leaves out formats Gemini does not know; every output model of the app is checked against Google's keyword list.
-- **Rate limits.** A 429 that says how long to wait (at most 30 s) is waited out once when the attempt has the time; otherwise the gateway retries and the failover takes over.
+- **Rate limits.** A 429 or 503 is asked again up to twice when the attempt has the time: after the 429's own delay (at most 30 s), else after 3 s and then 8 s; otherwise the gateway retries and the failover takes over (changed after the real runs).
 - **Cost.** `ai/pricing.py` works out a `Decimal` cost from `GEMINI_PRICE_IN/OUT_PER_MILLION` (0 on the free tier) for the `model call:` line and the cost metric.
 
 | Item | Status | Evidence (2026-12-23) |
@@ -782,6 +782,27 @@ Verifier (one round): **PASS**. It ran a fake Gemini server on this computer and
 **Results** (2026-12-23, mock): full backend suite passed (4,492, plus the 775 tests that failed only because `finsight_test` hit PostgreSQL's 1,600-column limit, re-run after rebuilding it); `evals/tests` 376, `.claude/loop` 63; eval gate **PASS**, 95 metrics unchanged.
 
 **Mac-only steps** (Nilesh, one at a time, the key's quota is shared): in `.env` set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=<key>`; then `.venv/bin/python evals/run.py --provider gemini` (at least 10 of 12 explanations `ok`), then `ask`, `agent`, `multi_agent`, `red_team` and `judge` with `--provider gemini` (each suite's real-model marks). Whether Google accepts every FinSight schema is first known from these runs.
+
+## Gemini real runs and the memo fix
+
+The real-model evals ran on Nilesh's Mac on 2026-12-23 (main at `fe02c62`, `gemini-3.5-flash-lite`, sample data only). Explanations 12 of 12; ask 17 of 18 (its isolation row could not run: see below); the judge's rows passed but it is below the "usable" bar (position consistency 10 of 14); red team: 1 of 30 attacks blocked, 28 not followed by the model. **No credit memo was finished**, by the memo agent or by a review: 23 answers wrote a citation as plain text instead of an object, and 10 answers 429 and 13 answers 503 ended runs as `model_unavailable`.
+
+The fix (branch `fix/gemini-memo-agents`):
+- **The schema shows each tool's arguments.** The schema sent with an agent step is now one choice per tool, each with that tool's own argument fields, so a citation's three shapes (`{"document_id", "page"}`, `{"ratio"}`, `{"case": "loan_request"}`) are in the schema. Each review agent gets a schema of only its own tools. The checks are unchanged: the answer is still checked with the same strict argument models.
+- **One clear repair note for a citation.** Pydantic named three classes per wrong citation; the note now says once which three objects are allowed (fixed text, never the model's words). A bad `document_id` keeps its own detail.
+- **Waits when Gemini is busy.** A 429 or 503 is asked again after 3 s and then 8 s (or the 429's own delay) while the attempt has the time.
+- **Honest real-model scores.** The agent suite fails when no run completed, and the multi-agent suite fails when no review made a memo (both used to pass with no memo at all). Their labels name the real provider (`A gemini`), not "ollama".
+- **Isolation with a real model.** B's questions are Dubai Star's, and B holds Al Noor's documents, so a real model rightly abstains on most of them; with Gemini the setup now needs 2 answered questions (was 10; Ollama keeps 10) before the leak check, which still checks every citation of all 17 answers (spec 06 amended).
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Per-tool action schemas, the citation shapes in them, one class per review agent, checks unchanged, the citation repair note | Implemented | `test_action_schemas.py` (8 tests); `test_gemini_provider.py` checks every schema against Google's keywords |
+| 429 and 503 waits | Implemented | `test_gemini_provider.py` |
+| Real-model rows of `agent`, `multi_agent` and `ask` | Planned (Mac) | rerun `agent`, `multi_agent` and `ask` with `--provider gemini` |
+
+- **The backup keeps its time.** With a failover, Gemini's busy waits stop while half of the attempt's time is left, so a backup model still has time to answer (found by the PR review).
+
+Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`); the rerun on the Mac shows whether it accepts the per-tool schemas.
 
 ## Traces in Jaeger
 
@@ -1068,5 +1089,6 @@ The `tracing` suite was written together with the code, not seen failing before 
 - Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
+- Ask isolation with Gemini: its setup needs only 2 answered questions in case B (B's questions are about another company), so the leak check covers few citations; questions about B's own documents would make it stronger.
 - Traces: a job's trace is separate from the request that queued it (found by the same document or run id); a streamed `/ask` answer's model spans end after their HTTP span; no sampling, so every request is traced while `TRACING=on`; spans are lost when Jaeger is restarted (memory storage).
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

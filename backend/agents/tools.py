@@ -16,10 +16,18 @@
 # "untrusted_section", cut to a fixed size as it appears in the prompt (R8).
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal, Union
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+    field_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -83,6 +91,24 @@ PAGE_NOT_FOUND = {"error": "page_not_found"}
 # ---------- The action and its arguments (R7) ----------
 
 
+# The JSON schema the model is asked to follow for one action: one choice per tool, each
+# with that tool's own argument fields. With only "arguments: object", a real model
+# (Gemini) did not know the shape of a citation and wrote it as plain text, so no memo
+# was ever finished (Gemini run on the Mac, 2026-12-23). The answer is still checked
+# with the strict argument models below: the schema only shows the model the shape.
+def tool_action_schema(tool_models: dict) -> dict:
+    choices = []
+    for tool, arguments_model in tool_models.items():
+        choice = create_model(
+            "Action_" + tool,
+            __config__=ConfigDict(extra="forbid"),
+            tool=(Literal[tool], ...),
+            arguments=(arguments_model, ...),
+        )
+        choices.append(choice)
+    return TypeAdapter(Union[tuple(choices)]).json_schema()
+
+
 class AgentAction(BaseModel):
     """One step of the agent: the tool to call and its arguments."""
 
@@ -92,6 +118,11 @@ class AgentAction(BaseModel):
         "get_figures", "get_ratios", "search_documents", "get_page", "draft_memo_section", "finish"
     ]
     arguments: dict
+
+    # The schema sent to the model names each tool's arguments (see tool_action_schema).
+    @classmethod
+    def model_json_schema(cls, *args, **kwargs) -> dict:
+        return tool_action_schema(ARGUMENT_MODELS)
 
 
 # get_figures, get_ratios and finish take no arguments: only {}.
@@ -182,13 +213,53 @@ TOOL_CATALOGUE = [
 # One problem of the arguments, such as "arguments for get_page: case_id extra_forbidden".
 # Only the field and the kind of error: never the value, which is the model's text.
 def describe_argument_error(tool: str, error: dict) -> str:
+    location = list(error["loc"])
+    if is_citation_error(location):
+        return describe_citation_error(tool, location, error["type"])
     places = []
-    for part in error["loc"]:
+    for part in location:
         places.append(str(part))
     place = ".".join(places)
     if place == "":
         place = "arguments"
     return f"arguments for {tool}: {place} {error['type']}"
+
+
+# The three citation shapes, said the same way in every repair note (fixed text, never
+# the model's own words). A real model wrote citations as plain text (Gemini, 2026-12-23).
+CITATION_SHAPES = (
+    'must be an object: {"document_id": "<id of a page you read>", "page": <page number>}, '
+    '{"ratio": "<ratio name>"} or {"case": "loan_request"}'
+)
+CITATION_MEMBERS = {
+    "DocumentCitationIn": ["document_id", "page"],
+    "RatioCitationIn": ["ratio"],
+    "CaseCitationIn": ["case"],
+}
+
+
+# An error inside one citation: (..., "citations", <number>, <shape name>, ...).
+def is_citation_error(location: list) -> bool:
+    for index in range(len(location) - 1):
+        if location[index] == "citations" and isinstance(location[index + 1], int):
+            return True
+    return False
+
+
+# Pydantic gives one error per shape the citation did not match, so a note listed three
+# errors that each named a class. The note now says once which shapes are allowed; only
+# an error in a field of the shape the model chose (a bad document_id) keeps its detail.
+def describe_citation_error(tool: str, location: list, error_type: str) -> str:
+    index = location.index("citations")
+    place_parts = []
+    for part in location[: index + 2]:
+        place_parts.append(str(part))
+    place = ".".join(place_parts)
+    rest = location[index + 2 :]
+    if len(rest) == 2 and rest[0] in CITATION_MEMBERS:
+        if rest[1] in CITATION_MEMBERS[rest[0]] and error_type != "missing":
+            return f"arguments for {tool}: {place}.{rest[1]} {error_type}"
+    return f"arguments for {tool}: {place} {CITATION_SHAPES}"
 
 
 # The gateway's check of an action (R7): the problems of its arguments, or [].
@@ -650,6 +721,32 @@ class ReviewAction(BaseModel):
 
     tool: str
     arguments: dict
+
+    # The tools whose arguments the schema shows; each review agent has its own subclass
+    # (review_action_model). The plain class shows every review tool.
+    schema_tools: ClassVar[list[str] | None] = None
+
+    @classmethod
+    def model_json_schema(cls, *args, **kwargs) -> dict:
+        tool_models = {}
+        for tool, arguments_model in REVIEW_ARGUMENT_MODELS.items():
+            if cls.schema_tools is None or tool in cls.schema_tools:
+                tool_models[tool] = arguments_model
+        return tool_action_schema(tool_models)
+
+
+# One ReviewAction class per agent, made once: the same checks, but the schema sent to
+# the model shows only that agent's tools, in the agent's order.
+REVIEW_ACTION_MODELS = {}
+
+
+def review_action_model(agent_tools: list[str]) -> type[ReviewAction]:
+    key = ",".join(agent_tools)
+    if key not in REVIEW_ACTION_MODELS:
+        made = type("ReviewAction_" + key.replace(",", "_"), (ReviewAction,), {})
+        made.schema_tools = list(agent_tools)
+        REVIEW_ACTION_MODELS[key] = made
+    return REVIEW_ACTION_MODELS[key]
 
 
 # The claims an analyst (submit_findings) or the risk analyst (submit_risks) hands in.

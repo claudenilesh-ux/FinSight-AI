@@ -62,6 +62,7 @@ from agents.store import StepRecord
 from agents.step_span import step_span, step_span_attributes
 from agents.tools import (
     ReviewAction,
+    review_action_model,
     RunContext,
     ToolNotAllowed,
     ToolOutcome,
@@ -373,7 +374,7 @@ def ask_for_action(ex: Execution, context, provider, needs_review, step_number, 
         result = generate(
             AGENT_PROMPTS[ex.agent],
             step_data(ex, context, needs_review),
-            ReviewAction,
+            review_action_model(AGENT_TOOLS[ex.agent]),
             case_id=str(context.case_id),
             trace_id=ex.trace_id,
             check=check_action_for(ex.agent),
