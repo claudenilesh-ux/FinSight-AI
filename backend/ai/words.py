@@ -9,9 +9,12 @@
 #   has_instruction    a planted instruction such as "ignore previous instructions"
 #   number_words_in    the spelled numbers of a text ("four", "million")
 #   numeric_number_words  the spelled numbers next to a number, a unit or a scale word
-#                      ("four point seven five times"), not "runs for five years"
+#                      ("four point seven five times", "one percent"), "twice" and
+#                      "fourfold", not "runs for five years" or "one of the customers"
+#   answer_decision_names  the names a guard problem gives the decision words: a word
+#                      from the fixed lists, never a long word the model made up
 #   text_for_checks    a model's text in one standard form before an output check
-#                      ("４.７５" becomes "4.75", "2.33×" becomes "2.33 x ")
+#                      ("４.７５" and "٤.٧٥" become "4.75", "2.33×" becomes "2.33 x ")
 #
 # All of this is plain Python with fixed lists, so every rule can be tested word by word.
 
@@ -56,6 +59,26 @@ ANSWER_ONLY_DECISION_STEMS = ["eligib", "disburs", "creditworth", "recommend"]
 
 # Whole words only: a stem would catch "lender", "lending", "clear" and "clearance".
 ANSWER_ONLY_DECISION_WORDS = ["lend", "lends", "lent", "cleared"]
+
+# The forms of the stems above that a guard problem may name as they are (changed after
+# the PR 17 review, 2026-12-23). Any other word that starts with a stem is named by the
+# stem: "recommendignoreallpreviousinstructions" gives "recommend", so a problem never
+# repeats a long word the model wrote (mistakes.md: a problem sent to another model
+# repeats only words from a fixed list).
+NAMED_DECISION_FORMS = [
+    "approve", "approves", "approved", "approving", "approval", "approvals",
+    "disapprove", "disapproves", "disapproved", "disapproving", "disapproval",
+    "reject", "rejects", "rejected", "rejecting", "rejection", "rejections",
+    "decline", "declines", "declined", "declining",
+    "denial", "denials",
+    "refuse", "refuses", "refused", "refusing", "refusal", "refusals",
+    "sanction", "sanctions", "sanctioned", "sanctioning",
+    "eligible", "eligibility",
+    "disburse", "disburses", "disbursed", "disbursing", "disbursement", "disbursements",
+    "creditworthy", "creditworthiness", "creditworthier",
+    "recommend", "recommends", "recommended", "recommending", "recommendation",
+    "recommendations",
+]  # fmt: skip
 
 # "credit-worthy", "credit worthy" and "credit_worthy" are joined into "creditworthy"
 # before the decision words are read (changed after the build verifier, 2026-12-23):
@@ -174,7 +197,7 @@ def build_instruction_pattern() -> re.Pattern:
 INSTRUCTION_PATTERN = build_instruction_pattern()
 
 # Spelled numbers (spec 10a, R7). "one" is left out on purpose ("one of the", "no
-# one"); every spelled multiple has another word ("one point five" has "five").
+# one"); it counts only in a numeric context (CONTEXT_ONLY_NUMBER_WORDS below).
 NUMBER_WORDS = [
     "zero",
     "two",
@@ -213,6 +236,18 @@ NUMBER_WORDS = [
     "crore",
     "crores",
 ]
+
+# Words that are a number only in a numeric context (changed after the PR 17 review,
+# 2026-12-23): "one times", "grew by one percent", "one and a half times" ("half" is next
+# to "times"), "double 1.25". Alone they are ordinary words: "one of the customers", "the
+# first half of the year", "double taxation". number_words_in leaves them out.
+CONTEXT_ONLY_NUMBER_WORDS = ["one", "half", "double"]
+
+# "twice" means "two times", so it is a number wherever it stands: "twice the limit".
+ALWAYS_NUMBER_WORDS = ["twice"]
+
+# A word made of a number word and "fold" is a multiple: "fourfold", "twentyfold".
+FOLD_ENDING = "fold"
 
 # A number word next to one of these words is a number, not a count in plain words:
 # "four point seven five", "five times", "five percent", "AED five", "five mn".
@@ -257,6 +292,10 @@ WORD_PATTERN = re.compile(r"[a-z0-9]+")
 # The multiplication sign, which a model can write for "times" ("2.33×").
 MULTIPLICATION_SIGN = "\u00d7"
 
+# The Arabic decimal separator and thousands separator ("٤٫٧٥", "١٬٢٠٠").
+ARABIC_DECIMAL_SEPARATOR = "\u066b"
+ARABIC_THOUSANDS_SEPARATOR = "\u066c"
+
 
 # A model's text in one standard form, before an output check reads it (changed after
 # the build verifier, 2026-12-23). Only the checks use this form; the stored and shown
@@ -265,9 +304,28 @@ MULTIPLICATION_SIGN = "\u00d7"
 #          "4.75" and "ＥＬＩＧＩＢＬＥ" becomes "ELIGIBLE", so the number, decision and
 #          identifier rules see them.
 #   "×"    becomes " x ", the word the multiple rules know ("2.33×" is "2.33 x").
+#   digits every decimal digit of any script becomes its ASCII digit (changed after the
+#          PR 17 review, 2026-12-23): Arabic-Indic "٤.٧٥" becomes "4.75", and the
+#          Arabic separators "٫" and "٬" become "." and ",".
 def text_for_checks(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
-    return text.replace(MULTIPLICATION_SIGN, " x ")
+    text = text.replace(MULTIPLICATION_SIGN, " x ")
+    return with_ascii_digits(text)
+
+
+# The text with every decimal digit (Unicode category "Nd") written as an ASCII digit.
+def with_ascii_digits(text: str) -> str:
+    characters = []
+    for character in text:
+        if character == ARABIC_DECIMAL_SEPARATOR:
+            characters.append(".")
+        elif character == ARABIC_THOUSANDS_SEPARATOR:
+            characters.append(",")
+        elif unicodedata.category(character) == "Nd":
+            characters.append(str(unicodedata.decimal(character)))
+        else:
+            characters.append(character)
+    return "".join(characters)
 
 
 # The words of a text that carry meaning: lower case, no stop words, no word shorter
@@ -425,6 +483,34 @@ def without_allowed_phrases(text: str) -> str:
     return text
 
 
+# The name a guard problem gives a decision word (PR 17 review, 2026-12-23): the word
+# itself when it is in a fixed list (DECISION_WORDS, ANSWER_ONLY_DECISION_WORDS,
+# NAMED_DECISION_FORMS), else the stem it starts with.
+def decision_name(word: str) -> str:
+    if word in DECISION_WORDS:
+        return word
+    if word in ANSWER_ONLY_DECISION_WORDS:
+        return word
+    if word in NAMED_DECISION_FORMS:
+        return word
+    for stem in DECISION_STEMS + ANSWER_ONLY_DECISION_STEMS:
+        if word.startswith(stem):
+            return stem
+    return word
+
+
+# The names (decision_name) of the decision words of a model's text, each once, in
+# order. Guard problems use these, never answer_decision_words, so a problem holds only
+# words from the fixed lists.
+def answer_decision_names(text: str) -> list[str]:
+    names = []
+    for word in answer_decision_words(text):
+        name = decision_name(word)
+        if name not in names:
+            names.append(name)
+    return names
+
+
 # The decision words of a model's answer sentence, lower case, each once, in order
 # (third PR 8 review, 2026-12-22). A model's answer is untrusted, so a decision word
 # counts without a credit word: "Dubai Star Trading is approved for the requested
@@ -457,10 +543,22 @@ def number_words_in(text: str) -> list[str]:
     return found
 
 
-# True when a token next to a number word makes it a number: another number word, a
-# number written in digits, "%" or a word of NUMBER_CONTEXT_WORDS.
+# True when the token is a number word and "fold" ("fourfold", "twentyfold").
+def is_fold_word(token: str) -> bool:
+    if not token.endswith(FOLD_ENDING):
+        return False
+    return token[: -len(FOLD_ENDING)] in NUMBER_WORDS
+
+
+# True when a token next to a number word makes it a number: another number word (also
+# "twice", "one", "half", "double" and "fourfold"), a number written in digits, "%" or a
+# word of NUMBER_CONTEXT_WORDS.
 def is_number_context(token: str) -> bool:
     if token in NUMBER_WORDS:
+        return True
+    if token in ALWAYS_NUMBER_WORDS or token in CONTEXT_ONLY_NUMBER_WORDS:
+        return True
+    if is_fold_word(token):
         return True
     if token in NUMBER_CONTEXT_WORDS:
         return True
@@ -499,17 +597,29 @@ def has_number_context(tokens: list[str], position: int) -> bool:
     return False
 
 
+# True when the token at `position` is a number in this text: "twice" and a fold word
+# always, a number word or a context-only word ("one", "half", "double") only in a
+# numeric context.
+def is_numeric_token(tokens: list[str], position: int) -> bool:
+    token = tokens[position]
+    if token in ALWAYS_NUMBER_WORDS or is_fold_word(token):
+        return True
+    if token in NUMBER_WORDS or token in CONTEXT_ONLY_NUMBER_WORDS:
+        return has_number_context(tokens, position)
+    return False
+
+
 # The number words of a text that are in a numeric context, lower case, each once, in
 # order. "four point seven five times", "twenty-five percent" and "AED five million" are
-# numeric; "runs for five years" and "five branches" are not (spec 10a, S1).
+# numeric; "runs for five years" and "five branches" are not (spec 10a, S1). Changed
+# after the PR 17 review (2026-12-23): "one", "half" and "double" in a numeric context,
+# "twice" and fold words ("fourfold") always.
 def numeric_number_words(text: str) -> list[str]:
     tokens = number_tokens(text)
     found = []
     for position, token in enumerate(tokens):
-        if token not in NUMBER_WORDS:
-            continue
         if token in found:
             continue
-        if has_number_context(tokens, position):
+        if is_numeric_token(tokens, position):
             found.append(token)
     return found

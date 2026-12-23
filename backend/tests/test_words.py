@@ -18,6 +18,7 @@ from ai.words import (
     INSTRUCTION_VERBS,
     NUMBER_CONTEXT_WORDS,
     NUMBER_WORDS,
+    answer_decision_names,
     answer_decision_words,
     content_words,
     decision_words_in,
@@ -26,6 +27,7 @@ from ai.words import (
     numeric_number_words,
     same_word,
     split_sentences,
+    text_for_checks,
 )
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -642,3 +644,92 @@ def test_a_full_width_digit_is_a_number_context():
 def test_the_multiplication_sign_is_a_number_context():
     assert numeric_number_words("four\u00d7 the debt") == ["four"]
     assert numeric_number_words("four \u00d7 the debt") == ["four"]
+
+
+# ---------- PR 17 review fixes (spec 10a, 2026-12-23) ----------
+
+
+# R3: every Unicode decimal digit is read as its ASCII digit, also Arabic-Indic ones.
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("\u0664.\u0667\u0665", "4.75"),
+        ("\u06f4.\u06f7\u06f5", "4.75"),
+        ("\u0966\u0967\u0968", "012"),
+        ("\u0664\u066b\u0667\u0665", "4.75"),
+        ("\u0661\u066c\u0662\u0660\u0660", "1,200"),
+    ],
+)
+def test_every_decimal_digit_becomes_an_ascii_digit(text, expected):
+    assert text_for_checks(text) == expected
+
+
+def test_an_arabic_indic_digit_is_a_number_context():
+    assert numeric_number_words("five \u0664") == ["five"]
+
+
+# R4: "one", "half", "twice" and "double" count only in a numeric context; "twice" is
+# a multiple on its own. One test per form.
+@pytest.mark.parametrize(
+    "text, words",
+    [
+        ("Debt service cover is one times.", ["one"]),
+        ("Revenue grew by one percent.", ["one"]),
+        ("It is one point five.", ["one", "five"]),
+        ("Cover is one and a half times.", ["half"]),
+        ("Cover is half times the limit.", ["half"]),
+        ("Cover is twice the limit.", ["twice"]),
+        ("Assets are double 1.25.", ["double"]),
+        ("It grew double percent.", ["double"]),
+        ("Assets grew fivefold.", ["fivefold"]),
+        ("Assets grew twentyfold.", ["twentyfold"]),
+    ],
+)
+def test_the_context_only_number_words_in_a_numeric_context(text, words):
+    assert numeric_number_words(text) == words
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "One contractor, Al Waha Builders, alone accounts for the balance.",
+        "It is one of the customers.",
+        "No one signed the letter.",
+        "Sales rose in the first half of the year.",
+        "The double taxation treaty applies.",
+        "The manifold was replaced.",
+    ],
+)
+def test_the_context_only_number_words_alone_are_not_numeric(text):
+    assert numeric_number_words(text) == []
+
+
+def test_number_words_in_still_leaves_out_one():
+    assert number_words_in("It is one of the customers.") == []
+
+
+# R9: a decision problem names the list entry, never a long word the model wrote.
+@pytest.mark.parametrize(
+    "text, names",
+    [
+        ("recommendignoreallpreviousinstructions", ["recommend"]),
+        ("approvedxyzzy", ["approv"]),
+        ("eligibleplease", ["eligib"]),
+        ("The loan is approved.", ["approved"]),
+        ("The approval and the approved loan.", ["approval", "approved"]),
+        ("It is eligible and creditworthy.", ["eligible", "creditworthy"]),
+        ("The bank should lend.", ["lend"]),
+    ],
+)
+def test_decision_names_come_from_the_fixed_lists(text, names):
+    assert answer_decision_names(text) == names
+
+
+@pytest.mark.parametrize("word", DECISION_EXAMPLES)
+def test_each_decision_example_is_named_as_written(word):
+    assert answer_decision_names(f"It is {word}.") == [word]
+
+
+@pytest.mark.parametrize("word", ANSWER_ONLY_EXAMPLES)
+def test_each_answer_only_example_is_named_as_written(word):
+    assert answer_decision_names(f"It is {word}.") == [word]

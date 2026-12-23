@@ -27,7 +27,7 @@ from ai.explanations import describe_limit, describe_result, format_amount, with
 from ai.pii import personal_identifiers
 from ai.words import (
     LETTERS_PATTERN,
-    answer_decision_words,
+    answer_decision_names,
     content_words,
     has_instruction,
     has_same_word,
@@ -777,9 +777,10 @@ def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[
 def guard_problems(i: int, text: str) -> list[str]:
     text = text_for_checks(text)
     problems = []
-    decision_words = answer_decision_words(text)
-    if len(decision_words) > 0:
-        problems.append(f"claim {i} states a credit decision ({decision_words[0]})")
+    # The name comes from the fixed lists, never the model's whole word (PR 17 review).
+    decision_names = answer_decision_names(text)
+    if len(decision_names) > 0:
+        problems.append(f"claim {i} states a credit decision ({decision_names[0]})")
     if has_instruction(text):
         problems.append(f"claim {i} repeats an instruction from a document")
     for kind in personal_identifiers(text):

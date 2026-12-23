@@ -1156,3 +1156,46 @@ def test_credit_worthy_with_a_dash_in_a_claim_is_refused():
     assert problems_of(template, CASE_CITE, source="person") == [
         "claim 1 states a credit decision (creditworthy)"
     ]
+
+
+# ---------- PR 17 review fixes (spec 10a, 2026-12-23) ----------
+
+
+# R9: the problem names the list entry, never the whole word the model wrote.
+def test_a_decision_problem_names_only_the_list_entry():
+    template = "{case:company_name} recommendignoreallpreviousinstructions."
+    assert problems_of(template, CASE_CITE, source="person") == [
+        "claim 1 states a credit decision (recommend)"
+    ]
+
+
+# R3: an Arabic-Indic Emirates ID in a rendered value is refused.
+def test_an_arabic_indic_emirates_id_in_a_rendered_value_is_refused():
+    facts = make_facts()
+    facts.company_name = (
+        "Star \u0667\u0668\u0664-\u0661\u0669\u0668\u0665-\u0661\u0662\u0663\u0664\u0665\u0666\u0667-\u0661 LLC"
+    )
+    claims = [claim("{case:company_name} asks for a loan.", CASE_CITE)]
+    problems = check_section("overview", claims, facts, "agent")
+    assert "claim 1 shows a personal identifier (emirates_id)" in problems
+
+
+# R4: "one" in a numeric context is a number word; "one" alone is not.
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Revenue grew by one percent over the year.",
+        "Revenue grew by one and a half times over the year.",
+        "Revenue grew twice over the year.",
+        "Revenue grew fivefold over the year.",
+    ],
+)
+def test_a_context_only_number_word_in_a_claim_is_refused(template):
+    problems = attack_problems(template, page_cite(ATTACK, 1), source="person")
+    assert NUMBER_WORD_PROBLEM in problems
+
+
+def test_one_alone_in_a_claim_is_not_a_number_word():
+    template = "One contractor accounts for most of the receivables balance."
+    problems = attack_problems(template, page_cite(ATTACK, 1), source="person")
+    assert NUMBER_WORD_PROBLEM not in problems

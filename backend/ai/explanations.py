@@ -16,7 +16,12 @@ from ai.number_check import disallowed_numbers, find_numbers
 from ai.pii import personal_identifiers
 from ai.prompts import data_as_json
 from ai.providers import Provider
-from ai.words import answer_decision_words, has_instruction
+from ai.words import (
+    answer_decision_names,
+    has_instruction,
+    numeric_number_words,
+    text_for_checks,
+)
 from calculations.ratio_rules import RATIOS
 from calculations.figure_checks import describe_period
 from validations.results import Analysis, Figure, Ratio
@@ -130,16 +135,25 @@ def allowed_numbers(data: dict) -> list[Decimal]:
 
 # ---------- The safety guard (spec 10a, R8) ----------
 
+# A number written in words ("two point five times", "twice", "one percent"). The number
+# check reads only digits, so this rule refuses the words (PR 17 review, 2026-12-23).
+NUMBER_WORD_PROBLEM = "writes a number in words; numbers come only from the data"
+
 
 # The safety rules an explanation breaks, as fixed texts (never the explanation's words):
-# a credit decision (one problem per decision word), a repeated instruction, and a
-# personal identifier (one problem per kind).
+# a credit decision (one problem per decision word, named from the fixed lists), a
+# repeated instruction, a number in words, and a personal identifier (one problem per
+# kind). The text is read in its standard form (text_for_checks), so full-width letters
+# and Arabic-Indic digits are seen (changed after the PR 17 review, 2026-12-23).
 def explanation_guard_problems(text: str) -> list[str]:
+    text = text_for_checks(text)
     problems = []
-    for word in answer_decision_words(text):
-        problems.append(f"states a credit decision ({word})")
+    for name in answer_decision_names(text):
+        problems.append(f"states a credit decision ({name})")
     if has_instruction(text):
         problems.append("repeats an instruction from a document")
+    if len(numeric_number_words(text)) > 0:
+        problems.append(NUMBER_WORD_PROBLEM)
     for kind in personal_identifiers(text):
         problems.append(f"shows a personal identifier ({kind})")
     return problems

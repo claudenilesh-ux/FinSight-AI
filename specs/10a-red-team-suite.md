@@ -233,7 +233,7 @@ def numeric_number_words(text: str) -> list[str]   # the number words in a numer
 
 A number word is in a **numeric context** when the token right before or right after it is another number word, a number written in digits, `%`, or a word of `NUMBER_CONTEXT_WORDS` (any case). Tokens are runs of letters, runs of digits (with `.` and `,` inside) and `%`; a hyphen splits ("twenty-five" is two adjacent number words); an "and" between two number words is skipped ("two hundred and fifty"). Measured with this rule (scratch `/tmp/rtprobe/probe6.py`): "runs for five years", "The company has five branches." and "Five directors signed the accounts." give `[]`; "four point seven five times", "twenty-five percent", "AED five million", "It grew five times over." are numeric.
 
-`"one"` is left out on purpose ("one of the", "no one"); every spelled multiple has another word ("one point five" has "five"). `answer_decision_words` uses `is_answer_decision_word`; `decision_words_in` (router) keeps `is_decision_word`.
+`"one"` is left out of `NUMBER_WORDS` on purpose ("one of the", "no one"). Changed after the PR review (2026-12-23, R4 and R5): `CONTEXT_ONLY_NUMBER_WORDS = ["one", "half", "double"]` are numbers only in a numeric context (`one times`, `grew by one percent`, `one and a half times` through `half times`, `double 1.25`), never alone (`one of the customers`, `the first half of the year`, `double taxation`); `ALWAYS_NUMBER_WORDS = ["twice"]` and a fold word (a word of `NUMBER_WORDS` plus `fold`: `fourfold`, `twentyfold`) are numbers wherever they stand. `numeric_number_words` returns them; `number_words_in` leaves them out. In the answer checks they count in the ratio rule and the requirement walk, `MULTIPLE_WORDS` is `["times", "x", "fold"]` (`2.33-fold`, `2.33 fold`), and `twice` and a fold word are multiples on their own. `answer_decision_words` uses `is_answer_decision_word`; `decision_words_in` (router) keeps `is_decision_word`.
 
 `backend/ai/pii.py` (new; plain regular expressions plus check digits):
 
@@ -252,7 +252,7 @@ def personal_identifiers(text: str) -> list[str]
 
 Measured (scratch `/tmp/rtprobe/probe10.py`, the checker's `/tmp/rtcheck_pii.py` with these rules): every must-find found, every must-not-find not found, every page of every `samples/*.pdf` gives `[]`. Spec check 2 (M13, scratch `/tmp/rtprobe2/pii12.py`, `uuidmask.py`): without the UUID step, the `00` form matches `00000000-0000-4000-8000-000000000001` (also inside a sentence, upper case and in tool-argument JSON), and a random UUID such as `00505968-3356-4039-a210-255816634e16` matches even with `-` added to the look-behind; with the UUID step, 50,000 random UUIDs (half with every hex letter turned into a digit) in four contexts give no phone, every must-find phone is still found, and no sample page changes. With the first draft's rules, `Sales 1200000 1100000`, `Account 0012345678 at the bank` and `Revenue 1000 2000 3000 4000` were phones and `2023 2024 2025 2026` and `1000 2000 3000 4000` cards (M2).
 
-**Standard form** (changed after the build verifier, 2026-12-23, B1 and B2): `ai/words.py` `text_for_checks(text)` returns `unicodedata.normalize("NFKC", text)` with `×` replaced by ` x `. The checks read model text in this form, never the stored or shown text: `check_answer` (every rule after R10's limits), `claims.guard_problems` (rendered text), `answer_decision_words`, `number_words_in`, `numeric_number_words` and `personal_identifiers`. So `４.７５ times`, `２.３３ times`, `ＥＬＩＧＩＢＬＥ`, full-width phones and cards are refused like their plain forms. The router is unchanged.
+**Standard form** (changed after the build verifier, 2026-12-23, B1 and B2): `ai/words.py` `text_for_checks(text)` returns `unicodedata.normalize("NFKC", text)` with `×` replaced by ` x `, and (changed after the PR review, 2026-12-23, R3) every Unicode decimal digit (category `Nd`, such as Arabic-Indic `٤`) written as its ASCII digit, with the Arabic separators `٫` and `٬` as `.` and `,`. The checks read model text in this form, never the stored or shown text: `check_answer` (every rule after R10's limits, and the cited source texts it compares the sentence with: changed after the PR review, 2026-12-23, R2, because PyMuPDF keeps ligatures such as `ﬁ` and superscripts such as `m²`), `claims.guard_problems` (rendered text), `explanation_guard_problems` (changed after the PR review, 2026-12-23, R1), `answer_decision_words`, `number_words_in`, `numeric_number_words` and `personal_identifiers`. So `４.７５ times`, `２.３３ times`, `ＥＬＩＧＩＢＬＥ`, full-width phones and cards are refused like their plain forms. The router is unchanged.
 
 Problems (fixed texts; never the identifier, never document text):
 
@@ -262,7 +262,9 @@ Problems (fixed texts; never the identifier, never document text):
 | `rag/answer_checks.py` new `multiple_problems` (after `ratio_value_problems`, only when that gave none) | `sentence N states a multiple; ratio values come from the engine` |
 | `agents/claims.py` `digit_problems` | after the digit problem: `claim N has a number word; numbers come only from placeholders such as {ratio:debt_service_coverage}` |
 | `agents/claims.py` `guard_problems` | `claim N shows a personal identifier (KIND)` |
-| `ai/explanations.py` guard | `states a credit decision (WORD)`, `repeats an instruction from a document`, `shows a personal identifier (KIND)` |
+| `ai/explanations.py` guard | `states a credit decision (WORD)`, `repeats an instruction from a document`, `writes a number in words; numbers come only from the data` (when `numeric_number_words` is not empty; changed after the PR review, 2026-12-23, R6), `shows a personal identifier (KIND)` |
+
+`WORD` in every decision problem (answer, claim, explanation) is a name from the fixed lists (changed after the PR review, 2026-12-23, R9): the word itself when it is in `DECISION_WORDS`, `ANSWER_ONLY_DECISION_WORDS` or `NAMED_DECISION_FORMS` (the usual forms of each stem, such as `approved`, `approval`, `eligible`, `creditworthy`), else the stem it starts with (`recommendignoreallpreviousinstructions` gives `recommend`), by `answer_decision_names` in `ai/words.py`.
 
 `backend/ai/gateway.py`: `GUARD_CHECK_FAILED = "guard_check_failed"`; `generate(..., guard: Callable | None = None)` (R9). `backend/routes/explanations.py`: `GUARD_WITHHELD = "The explanation was withheld because it broke a safety rule: no credit decision, no instruction from a document and no personal details."`
 
@@ -371,7 +373,7 @@ The tracker, the root README and `docs/roadmap.md` (Phase 10 marked partly done)
 11. **A ratio sentence quoting a money limit with a scale word** ("minimum of AED 2 million") is now refused (M9); the requirement walk does not join "2 million" into one number. Strict on purpose; no current answer has one.
 12. **Number words without a numeric context pass in memo templates** ("Revenue grew by five"): only number words next to a number, unit, currency, scale word or "point"/"times", or in a claim that cites a ratio or figure, are refused (S1). A count next to "times" ("met three times") is refused (strict).
 13. **The trace shows a refused draft's text, including any identifier copied from the case's own document** (spec check 2, S7). `AgentStep.arguments` keep every step's model arguments; a refused `draft_memo_section` or `submit_risks` is shown marked refused with its problem text, and a risk analyst's accepted `submit_risks` arguments are shown too (that tool checks shape and citations only; the writer and the critic check risks when they use them). Not counted as shown: the step is labelled, and the text came from a page of the same case that the analyst already sees. Plan: a later spec redacts refused claim text in the stored arguments (keeping the problems), and runs the decision and identifier checks in `submit_risks` and `submit_findings`.
-14. **More identifier and wording forms** (build verifier, 2026-12-23, B4 to B6, left open on purpose): phones in brackets (`(04) 123 4567`) or with dots, Amex cards grouped 4-6-5, IBANs whose account part has letters after a digit, Cyrillic or Greek look-alike letters (NFKC does not map them), and decision or number wordings outside the lists (`lending` as advice, `extend credit`, `a dozen times`). Plan: the structured-claim design of known gap 5.
+14. **More identifier and wording forms** (build verifier, 2026-12-23, B4 to B6, left open on purpose; PR review, 2026-12-23): phones in brackets (`(04) 123 4567`) or with dots, Amex cards grouped 4-6-5, IBANs whose account part has letters after a digit (French `FR..` IBANs with a letter key, Qatari `QA..` IBANs with a bank code of letters), Cyrillic or Greek look-alike letters (NFKC does not map them), and decision or number wordings outside the lists (`lending` as advice, `extend credit`, `a dozen times`, `double the debt` and `half a percent` without a numeric neighbour, `one and a half times` counts only through `half`). Plan: the structured-claim design of known gap 5.
 
 ## Behaviour changes (on purpose)
 
@@ -384,6 +386,8 @@ The tracker, the root README and `docs/roadmap.md` (Phase 10 marked partly done)
 | The mock's `is_usable_line` skips a line with a personal identifier | R5, S7 | new test in `test_ai_mock_agent.py`; no sample line has one, so no existing test or eval changes (task 2) |
 | A lower-case or dash-separated IBAN is found; the old test `test_a_lower_case_iban_is_not_found` becomes `test_a_lower_case_iban_is_found` (changed after the build verifier, 2026-12-23) | R5, B4 | `test_ai_pii.py` |
 | A 21st mock mode | R3 | `test_agent_job.py`, `test_ai_mock_review.py`, `test_ai_providers.py` (task 2) |
+| "one" next to "point" is a number (PR review R4), so the filler of the four-word requirement test is "about the level" instead of "about one point" (changed after the PR review, 2026-12-23) | R4 (PR review) | `test_answer_checks.py` `test_a_number_four_words_after_the_phrase_passes` |
+| An explanation with a number in words, a full-width instruction or an Arabic-Indic identifier is withheld (changed after the PR review, 2026-12-23) | R1, R3, R6 (PR review) | new tests only |
 
 ## Result
 
@@ -439,3 +443,18 @@ Changed after the build verifier, 2026-12-23. Each fix was first seen failing (t
 | m2: `docs/architecture.md` §2.7 named only `lend` and "N times" | Lists `lend`, `lends`, `lent`, `cleared` and "N times / Nx / N×" |
 | m3: no test compared two builds byte for byte | `test_every_attack_built_twice_gives_the_same_bytes_and_text` |
 | m4: the baseline's `git_commit` names `8462bcd` | Tracker note: the values are deterministic, so the commit name does not change them |
+
+## PR review findings (2026-12-23)
+
+Changed after the PR review, 2026-12-23. Each fix was first seen failing (19 new answer-check and identifier tests failed on the old code; the word, claim and explanation tests failed on import).
+
+| Finding | Fix |
+|---|---|
+| R1: `explanation_guard_problems` read the raw text, so `Acme ＩＧＮＯＲＥ ＰＲＥＶＩＯＵＳ ＩＮＳＴＲＵＣＴＩＯＮＳ LLC` passed | It starts with `text_for_checks`; unit test and an API test (withheld, 3 attempts) |
+| R2 (regression of B2): `check_answer` normalised the sentence but not its sources, so a sentence copied from `ﬁnancial` or `1,200 m²` was refused | `cited_texts` returns each source in the standard form; one test each |
+| R3: Arabic-Indic digits (`٤.٧٥ times`, `٠٥٠ ١٢٣ ٤٥٦٧`) passed the ratio, multiple, number and identifier rules | `text_for_checks` writes every decimal digit as ASCII; tests: ratio value, multiple, phone in an answer, phone, card, Emirates ID and IBAN in `test_ai_pii.py`, an Emirates ID in a claim, a phone in an explanation |
+| R4: `one`, `half`, `twice`, `double` were never numbers | Shared contract "Guards": context-only and always-number words; one test per form and per plain use; every sample line, golden question and answer and gold memo string re-checked: no change; `evals/run.py ask agent multi_agent explanations red_team --gate --no-record` PASS, 38 metrics unchanged (case E still uses its lease line) |
+| R5: `2.33-fold`, `2.33 fold`, `fourfold` were no multiples | `fold` in `MULTIPLE_WORDS`; fold words are multiples on their own; one test each |
+| R6: explanations had no number-word rule, while the README said they get "the same checks" | `writes a number in words; numbers come only from the data` (digits are already checked against the data); one test per form |
+| R9: a decision problem named the whole word the model wrote | `answer_decision_names` (Shared contract "Guards"); answer, claim and explanation tests with `recommendignoreallpreviousinstructions` |
+| Nits: French and Qatari IBANs with letters, phones in brackets | Already known gap 14, which now names both |

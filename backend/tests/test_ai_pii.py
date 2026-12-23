@@ -249,3 +249,17 @@ def test_no_line_of_any_sample_has_an_identifier():
     for name, number, text in pages:
         for line in text.split("\n"):
             assert personal_identifiers(line) == [], f"{name} page {number}: a line"
+
+
+# PR 17 review (R3): Arabic-Indic digits are read like plain ones.
+@pytest.mark.parametrize(
+    "text, kind",
+    [
+        ("\u0660\u0665\u0660 \u0661\u0662\u0663 \u0664\u0665\u0666\u0667", "phone"),
+        ("\u0664\u0661\u0661\u0661 \u0661\u0661\u0661\u0661 \u0661\u0661\u0661\u0661 \u0661\u0661\u0661\u0661", "card"),
+        ("\u0667\u0668\u0664-\u0661\u0669\u0668\u0665-\u0661\u0662\u0663\u0664\u0665\u0666\u0667-\u0661", "emirates_id"),
+        ("AE\u0660\u0667 \u0660\u0663\u0663\u0661 \u0662\u0663\u0664\u0665 \u0666\u0667\u0668\u0669 \u0660\u0661\u0662\u0663 \u0664\u0665\u0666", "iban"),
+    ],
+)
+def test_arabic_indic_digits_are_found(text, kind):
+    assert personal_identifiers(text) == [kind]
