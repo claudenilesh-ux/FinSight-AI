@@ -268,6 +268,7 @@ Spec `specs/04-background-jobs.md`. Full agent workflow: four workers, verifier,
 | Job `process_document` on Redis + arq: idempotent, one transaction, `tries` column with a limit of 3, own timeout, retries | Verified | 474 API tests; job tests in both delete orders and with database errors at each step |
 | Pages read in a process pool (spawn, 4 processes, parent watch) | Verified | Benchmark, 50 pages: 2.5x to 4.3x faster in the pool across 6 runs (latest 0.79 s one by one, 0.18 s in the pool) |
 | No lost job: worker stopped, killed (SIGKILL) or stopped (SIGTERM) mid-job, and Redis down at upload | Verified | Jobs eval suite 7 of 7, with a real worker and real signals; no pool process left after SIGKILL |
+| Redis stops in the middle of a job, with its data kept or lost: the file being read is saved, and an unfinished one is read again, with no page twice | Verified (2026-12-23) | Two jobs eval stories with a real worker behind `evals/redis_gate.py`; both fail when the matching sweep rule is removed. Also seen with a real `redis-server` stopped and started again |
 | Sweep at start and every minute re-queues waiting documents | Verified | Job tests just under and over each limit; eval with Redis down at upload |
 | Analysis uses only ready documents and reports `documents_processing` | Verified | API tests with mixed statuses and two cases |
 | `/health` reports `"queue"`; stays 200 when only the queue is down, also with a malformed `REDIS_URL` | Verified | API tests with a closed Redis port and a bad address |
@@ -857,6 +858,7 @@ Spec `specs/10a-red-team-suite.md` (roadmap Phase 10: "Attack suite with severit
 - Only one job reads in the page-reading pool at a time. Under heavy load a job that waits too long for its turn retries without counting a try; arq stops after 50 runs, and then the sweep picks it up (after about 19 minutes). Small files are no longer read side by side.
 - arq's 570-second limit for a job assumes database steps take under 30 seconds; database calls in the worker have no statement timeout yet.
 - A database error while saving pages never counts a try, so an error that repeats on every save would keep a file "Processing…" (no such error is known today).
+- When Redis stops, even for 1.5 seconds, the worker stops with an error (arq does not reconnect) and must be started again by hand. No file is lost, but nothing is read until then. A file left unfinished then waits for the old job's lock (up to 760 s) when Redis kept its data, or for the document sweep (1,520 s after it started, plus up to a minute) when Redis lost it.
 - The job queue has no screen of its own: no list of jobs and no way to cancel one.
 - The README run steps need three terminals: API, worker and web app.
 - The number check ignores signs and percent signs, and does not see numbers written as words ("two times").
