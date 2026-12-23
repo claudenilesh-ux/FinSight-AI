@@ -16,6 +16,7 @@
 import logging
 import threading
 import time
+from dataclasses import dataclass
 
 logger = logging.getLogger("ai.providers")
 
@@ -25,6 +26,16 @@ HALF_OPEN = "half_open"
 
 # Failures in a row that open the breaker. One full timeout opens it at once.
 FAILURES_TO_OPEN = 3
+
+
+# What allow() gives a caller that may call the model. The caller hands it back with
+# the result, so the breaker knows which period the call started in and whether it was
+# the trial (PR 22 review). A call that started before the last state change reports
+# a result that is out of date, and it is ignored.
+@dataclass(frozen=True)
+class Ticket:
+    generation: int
+    trial: bool
 
 
 class CircuitBreaker:
@@ -40,48 +51,63 @@ class CircuitBreaker:
         self.opened_at = 0.0
         # True while the one trial call of the half-open state is running.
         self.trial_running = False
+        # Goes up by one at every state change, so an old call's result can be told apart.
+        self.generation = 0
 
     @property
     def state(self) -> str:
         with self.lock:
             return self._state
 
-    # Says whether a call may go to the model now. In the half-open state, the first
-    # caller gets True and becomes the trial; every other caller gets False.
-    def allow(self) -> bool:
+    # Says whether a call may go to the model now: a Ticket when it may, None when not.
+    # In the half-open state, the first caller gets the trial's ticket; every other
+    # caller gets None until the trial has reported.
+    def allow(self) -> Ticket | None:
         with self.lock:
             if self._state == CLOSED:
-                return True
+                return Ticket(self.generation, trial=False)
             if self._state == OPEN:
                 waited = self.clock() - self.opened_at
                 if waited < self.cooldown_seconds:
-                    return False
+                    return None
                 self.change_state(HALF_OPEN)
             # Half-open: only one trial at a time.
             if self.trial_running:
-                return False
+                return None
             self.trial_running = True
-            return True
+            return Ticket(self.generation, trial=True)
 
-    def record_success(self) -> None:
+    # True when the result of this ticket's call still counts: the call started in the
+    # current state period (a result from before the last change is out of date).
+    def counts(self, ticket: Ticket) -> bool:
+        return ticket.generation == self.generation
+
+    def record_success(self, ticket: Ticket) -> None:
         with self.lock:
-            self.failures = 0
-            self.trial_running = False
-            if self._state != CLOSED:
+            if not self.counts(ticket):
+                return
+            if self._state == CLOSED:
+                self.failures = 0
+                return
+            if self._state == HALF_OPEN and ticket.trial:
+                self.trial_running = False
                 self.change_state(CLOSED)
 
     # timeout is True only for a timeout that had the full LLM_TIMEOUT_SECONDS;
     # such a timeout opens the breaker at once (spec 11a, R4).
-    def record_failure(self, timeout: bool) -> None:
+    def record_failure(self, ticket: Ticket, timeout: bool) -> None:
         with self.lock:
-            self.failures = self.failures + 1
-            if self._state == HALF_OPEN:
+            if not self.counts(ticket):
+                return
+            if self._state == HALF_OPEN and ticket.trial:
                 # The trial failed: open again for another cool-down.
+                self.failures = self.failures + 1
                 self.trial_running = False
                 self.open_now()
                 return
-            if self._state == OPEN:
+            if self._state != CLOSED:
                 return
+            self.failures = self.failures + 1
             if timeout or self.failures >= FAILURES_TO_OPEN:
                 self.open_now()
 
@@ -100,6 +126,7 @@ class CircuitBreaker:
             self.failures,
         )
         self._state = new_state
+        self.generation = self.generation + 1
         if new_state == CLOSED:
             self.failures = 0
 

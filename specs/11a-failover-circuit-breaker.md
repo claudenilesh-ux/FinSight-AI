@@ -76,7 +76,7 @@ When the main model stops (Ollama quit, crashed or hanging), explanations, answe
 
 - New settings (all in `.env.example`): `LLM_FALLBACK_PROVIDER=` (empty), `OLLAMA_FALLBACK_MODEL=qwen2.5:3b`, `OLLAMA_FALLBACK_URL=` (empty: same as `OLLAMA_URL`), `LLM_BREAKER_COOLDOWN_SECONDS=30`.
 - `Settings` gets `fallback_provider: str` (`""`, `mock`, `ollama`), `ollama_fallback_model: str`, `ollama_fallback_url: str` (already resolved: never empty) and `breaker_cooldown_seconds: float`.
-- `ai/breaker.py`: `FAILURES_TO_OPEN = 3`, `CLOSED`, `OPEN`, `HALF_OPEN`, `class CircuitBreaker(label: str, cooldown_seconds: float, clock=time.monotonic)` with `allow() -> bool`, `record_success()`, `record_failure(timeout: bool)`, `state` (read-only); `breaker_for(label, cooldown_seconds) -> CircuitBreaker`; `reset_breakers()`; `set_breaker_clock(clock)`.
+- `ai/breaker.py`: `FAILURES_TO_OPEN = 3`, `CLOSED`, `OPEN`, `HALF_OPEN`, `class CircuitBreaker(label: str, cooldown_seconds: float, clock=time.monotonic)` with `allow() -> Ticket | None`, `record_success(ticket)`, `record_failure(ticket, timeout: bool)`, `state` (read-only); `Ticket(generation, trial)` (PR review: a result counts only when its call started in the current state period, and in the half-open state only the trial's result counts, so an older call can never end the trial or start a second one); `breaker_for(label, cooldown_seconds) -> CircuitBreaker`; `reset_breakers()`; `set_breaker_clock(clock)`.
 - `ai/providers.py`: `ProviderAnswer.provider: str = ""`; `class FailoverProvider(Provider)` with `name = "failover"`, `model` = the main model's name, `__init__(main, backup, cooldown_seconds, full_timeout_seconds)`; `provider_label(provider) -> str`.
 - No API, table, migration or frontend change.
 
@@ -120,4 +120,5 @@ S1. Task 0 and 2 shared `evals/run.py`: the env line belongs to task 0. S2. The 
 
 - Verifier: the code passed every requirement, with a real API and worker on a dead Ollama URL (10 of 10 explanations from the backup, the log lines seen in uvicorn's log) and 15 break-checks, each caught. Two small findings fixed: type hints on `ask_with_breaker`, and the cool-down being kept from a breaker's first creation (Edge cases).
 - Full backend suite 4,678 passed; eval gate PASS with all 12 suites, 81 metrics in the baseline.
+- PR review (1 round, 2 findings, both fixed): an older call's late result could end a half-open trial and let a second trial start (now tickets with a generation, 4 new tests, one seen failing without the fix); the failover eval depended on `.env`'s `LLM_TIMEOUT_SECONDS` (now pinned to 30 and 60 inside the suite).
 - Build note: the explanation route never answers 503; R12 was reworded to its real `status: unavailable` answer.

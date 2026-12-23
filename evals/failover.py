@@ -18,6 +18,7 @@
 # Expected values are worked out by hand in the spec, never copied from a run.
 
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -138,6 +139,13 @@ class FailoverState:
         self.log = LogLines()
         self.calls_to_open_main = 0
         self.rows_passed = 0
+        # The gateway sizes each attempt from these two settings; the rows' numbers are
+        # worked out for 30 and 60, whatever .env says (PR 22 review). Given values,
+        # never removed, so load_dotenv cannot bring .env's back.
+        self.saved_env = {}
+        for name, value in [("LLM_TIMEOUT_SECONDS", "30"), ("LLM_DEADLINE_SECONDS", "60")]:
+            self.saved_env[name] = os.environ.get(name)
+            os.environ[name] = value
         # The fake clock for the gateway's waits and every breaker made from now on.
         self.saved_now = ai.gateway.now
         self.saved_wait = ai.gateway.wait
@@ -152,6 +160,12 @@ class FailoverState:
             logger.setLevel(logging.WARNING)
 
     def restore(self) -> None:
+        for name, value in self.saved_env.items():
+            if value is None:
+                # It was not set before this suite: leave it unset again.
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         ai.gateway.now = self.saved_now
         ai.gateway.wait = self.saved_wait
         ai.providers.now = self.saved_provider_now

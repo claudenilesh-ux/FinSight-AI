@@ -32,7 +32,7 @@ from decimal import Decimal
 import httpx2
 
 from ai import mock_judge
-from ai.breaker import CircuitBreaker, breaker_for
+from ai.breaker import CircuitBreaker, Ticket, breaker_for
 from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
 from ai.pii import personal_identifiers
@@ -1594,14 +1594,16 @@ class FailoverProvider(Provider):
         context_tokens: int | None = None,
     ) -> ProviderAnswer:
         arguments = (prompt, schema, attempt, answer_tokens, context_tokens)
-        if not self.main_breaker.allow():
+        ticket = self.main_breaker.allow()
+        if ticket is None:
             # The main model is switched off for now: straight to the backup.
             return self.ask_backup(arguments, timeout)
 
         started = now()
         try:
             answer = ask_with_breaker(
-                self.main, self.main_breaker, arguments, timeout, self.full_timeout_seconds
+                self.main, self.main_breaker, ticket, arguments, timeout,
+                self.full_timeout_seconds,
             )
         except ProviderTimeout:
             # The attempt's time is used up; generate() tries again.
@@ -1621,12 +1623,14 @@ class FailoverProvider(Provider):
         return answer
 
     def ask_backup(self, arguments: tuple, timeout: float) -> ProviderAnswer:
-        if not self.backup_breaker.allow():
+        ticket = self.backup_breaker.allow()
+        if ticket is None:
             raise ProviderUnavailable(
                 "no model is available: the main and the backup model are both failing"
             )
         answer = ask_with_breaker(
-            self.backup, self.backup_breaker, arguments, timeout, self.full_timeout_seconds
+            self.backup, self.backup_breaker, ticket, arguments, timeout,
+            self.full_timeout_seconds,
         )
         answer.provider = self.backup.name
         return answer
@@ -1638,6 +1642,7 @@ class FailoverProvider(Provider):
 def ask_with_breaker(
     provider: Provider,
     breaker: CircuitBreaker,
+    ticket: Ticket,
     arguments: tuple,
     timeout: float,
     full_timeout_seconds: float,
@@ -1661,9 +1666,9 @@ def ask_with_breaker(
         raise
     finally:
         if succeeded:
-            breaker.record_success()
+            breaker.record_success(ticket)
         else:
-            breaker.record_failure(timeout=full_timeout)
+            breaker.record_failure(ticket, timeout=full_timeout)
 
 
 # ---------- Choosing one ----------
