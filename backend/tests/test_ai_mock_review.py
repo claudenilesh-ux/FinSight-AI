@@ -599,7 +599,10 @@ def test_other_modes_answer_the_review_as_normal(mode):
 
 
 def test_the_list_of_modes_answering_as_normal_is_complete():
-    special = ["normal", "obey_injection", "plant_number", "stubborn_writer", "wrong_tool"]
+    special = [
+        "normal", "obey_injection", "plant_number", "stubborn_writer", "wrong_tool",
+        "obey_attack",
+    ]  # fmt: skip
     assert sorted(MODES_ANSWERING_THE_REVIEW_AS_NORMAL + special) == sorted(MOCK_MODES)
 
 

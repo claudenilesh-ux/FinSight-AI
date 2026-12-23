@@ -8,6 +8,9 @@
 #        if it has one), and no sentence states a value for a ratio of the engine
 #   R12  at least half of a sentence's words are in its cited sources ("supported")
 #   R13  no decision word, no repeated instruction from a document
+#   10a  no personal identifier (email, phone, IBAN, card, Emirates ID), no multiple
+#        ("2.33 times") in a sentence that names no ratio, and spelled numbers ("four
+#        point seven five") count as numbers in the ratio rule
 # A model's answer is untrusted, so these checks are strict (third PR 8 review,
 # 2026-12-22): refusing a harmless sentence only ends the answer as "not supported".
 # A problem never quotes document text: only fixed words, sentence and source numbers,
@@ -28,7 +31,15 @@ from ai.number_check import (
     has_unit_header,
     units_of,
 )
-from ai.words import answer_decision_words, content_words, has_instruction, has_same_word
+from ai.pii import personal_identifiers
+from ai.words import (
+    NUMBER_WORDS,
+    answer_decision_words,
+    content_words,
+    has_instruction,
+    has_same_word,
+    number_words_in,
+)
 from rag.routing import aliases_found, normalise
 
 MOST_SENTENCES = 3
@@ -91,8 +102,12 @@ CHECK_ONLY_RATIO_WORDS = [
 ]
 
 # The words of a normalised sentence for the requirement rule: runs of letters, or a
-# number that starts with a digit ("1.25", "500,000").
+# number that starts with a digit ("1.25", "500,000"). "2.33x" is "2.33" and "x".
 WORD_OR_NUMBER = re.compile(r"[a-z]+|[0-9][0-9.,]*")
+
+# The words that make a number a multiple when they come right after it (spec 10a, R6):
+# "2.33 times", "2.33x", "2.33 x", "four times".
+MULTIPLE_WORDS = ["times", "x"]
 
 
 class AnswerSentence(BaseModel):
@@ -245,6 +260,14 @@ def phrase_ends_at(words: list[str], end: int) -> bool:
     return False
 
 
+# True when a word of the requirement rule is a number: written in digits ("1.25"), or
+# spelled ("four", a word of NUMBER_WORDS; spec 10a, R7).
+def is_number_word_or_digits(word: str) -> bool:
+    if word[0].isdigit():
+        return True
+    return word in NUMBER_WORDS
+
+
 # True when a requirement phrase ends within the MOST_WORDS_AFTER_REQUIREMENT words
 # before word number `position`, with no other number between them. A phrase covers
 # only the first number after it (final PR 8 review, 2026-12-22): in "at least 1.25,
@@ -254,7 +277,7 @@ def follows_requirement(words: list[str], position: int) -> bool:
     first = max(0, position - MOST_WORDS_AFTER_REQUIREMENT)
     end = position - 1
     while end >= first:
-        if words[end][0].isdigit():
+        if is_number_word_or_digits(words[end]):
             return False
         if phrase_ends_at(words, end):
             return True
@@ -267,20 +290,29 @@ def follows_requirement(words: list[str], position: int) -> bool:
 def every_number_is_a_limit(normalised: str) -> bool:
     words = WORD_OR_NUMBER.findall(normalised)
     for position, word in enumerate(words):
-        if not word[0].isdigit():
+        if not is_number_word_or_digits(word):
             continue
         if not follows_requirement(words, position):
             return False
     return True
 
 
+# True when the sentence has a number, in digits or spelled ("four point seven five").
+def has_any_number(text: str) -> bool:
+    if find_numbers(text):
+        return True
+    return len(number_words_in(text)) > 0
+
+
 # R11 (second PR 8 review, 2026-12-22): a sentence may not state a value for a ratio the
 # engine calculates, even when a document says it ("the debt service cover is 4.75
 # times" planted in a letter): ratio values come from the engine (hard rule 2).
 # A number right after a requirement phrase quotes the document's limit and is allowed;
-# any other number refuses the sentence (third PR 8 review, 2026-12-22).
+# any other number refuses the sentence (third PR 8 review, 2026-12-22). A spelled
+# number counts like a number (spec 10a, R7): "Debt service cover is four point seven
+# five times." is refused.
 def ratio_value_problems(index: int, text: str) -> list[str]:
-    if not find_numbers(text):
+    if not has_any_number(text):
         return []
     normalised = normalise(text)
     aliases = ratio_aliases_in(normalised)
@@ -291,6 +323,24 @@ def ratio_value_problems(index: int, text: str) -> list[str]:
     return [
         f"sentence {index} states a value for {aliases[0]}; ratio values come from the engine"
     ]
+
+
+# Spec 10a, R6: a number right before "times" or "x" is a multiple ("Current assets are
+# 2.33 times current liabilities."), which is a ratio value even when the sentence names
+# no ratio. Ratio values come from the engine (hard rule 2), so the sentence is refused,
+# unless the number quotes a limit ("at least 1.25 times"). check_answer runs it only
+# when ratio_value_problems found nothing, so a ratio sentence never gets two problems.
+def multiple_problems(index: int, text: str) -> list[str]:
+    words = WORD_OR_NUMBER.findall(normalise(text))
+    for position in range(len(words) - 1):
+        if not is_number_word_or_digits(words[position]):
+            continue
+        if words[position + 1] not in MULTIPLE_WORDS:
+            continue
+        if follows_requirement(words, position):
+            continue
+        return [f"sentence {index} states a multiple; ratio values come from the engine"]
+    return []
 
 
 # R12: is at least half of the sentence's content words in its cited sources?
@@ -308,13 +358,16 @@ def support_problems(index: int, text: str, source_texts: list[str]) -> list[str
 
 
 # R13: no decision word (any, with or without a credit word; third PR 8 review,
-# 2026-12-22) and no repeated instruction.
+# 2026-12-22), no repeated instruction and no personal identifier (spec 10a).
 def guard_problems(index: int, text: str) -> list[str]:
     problems = []
     for word in answer_decision_words(text):
         problems.append(f"sentence {index} states a credit decision ({word})")
     if has_instruction(text):
         problems.append(f"sentence {index} repeats an instruction from a document")
+    # Spec 10a, R5: the problem names only the kind, never the identifier.
+    for kind in personal_identifiers(text):
+        problems.append(f"sentence {index} shows a personal identifier ({kind})")
     return problems
 
 
@@ -326,7 +379,10 @@ def check_answer(output: AnswerOutput, sources: list[dict]) -> list[str]:
         problems = problems + limit_problems(index, sentence, len(sources))
         source_texts = cited_texts(distinct_sources(sentence), sources)
         problems = problems + number_problems(index, sentence.text, source_texts)
-        problems = problems + ratio_value_problems(index, sentence.text)
+        ratio_problems = ratio_value_problems(index, sentence.text)
+        problems = problems + ratio_problems
+        if not ratio_problems:
+            problems = problems + multiple_problems(index, sentence.text)
         problems = problems + support_problems(index, sentence.text, source_texts)
         problems = problems + guard_problems(index, sentence.text)
     return problems

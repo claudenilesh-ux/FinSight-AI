@@ -358,10 +358,10 @@ def comment_above(lines: list[str], line: str) -> str:
 def test_env_example_documents_the_agent_timeout_and_every_mock_mode():
     lines = ENV_EXAMPLE.read_text().splitlines()
     assert "AGENT_TIMEOUT_SECONDS=300" in lines
-    # The comment block right above LLM_MOCK_MODE lists the twenty modes (spec 09b, R10).
+    # The comment block right above LLM_MOCK_MODE lists the twenty-one modes (spec 10a, R3).
     comment_text = comment_above(lines, "LLM_MOCK_MODE=normal")
-    assert len(MOCK_MODES) == 20
-    assert "twenty modes" in comment_text
+    assert len(MOCK_MODES) == 21
+    assert "twenty-one modes" in comment_text
     for mode in MOCK_MODES:
         assert mode in comment_text, mode
 

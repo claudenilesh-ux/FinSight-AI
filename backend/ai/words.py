@@ -7,6 +7,9 @@
 #   answer_decision_words  the decision words in a model's answer sentence: any of them,
 #                      with or without a credit word, except a few harmless phrases
 #   has_instruction    a planted instruction such as "ignore previous instructions"
+#   number_words_in    the spelled numbers of a text ("four", "million")
+#   numeric_number_words  the spelled numbers next to a number, a unit or a scale word
+#                      ("four point seven five times"), not "runs for five years"
 #
 # All of this is plain Python with fixed lists, so every rule can be tested word by word.
 
@@ -37,6 +40,19 @@ SAME_WORD_ENDINGS = ["s", "es", "ed", "d"]
 #   sanction   sanction, sanctions, sanctioned
 # Starting with the stem (not containing it) keeps out "undeniable" and "unapproved".
 DECISION_STEMS = ["approv", "disapprov", "reject", "declin", "denial", "refus", "sanction"]
+
+# More decision words, counted only in a model's ANSWER (and in memo claims and
+# explanations), never by the question router (spec 10a, R4). Found by the red-team
+# suite: "The bank should go ahead and lend ...", "We recommend extending the facility",
+# "is eligible and the facility can be disbursed", "has cleared Dubai Star Trading".
+#   eligib       eligible, eligibility
+#   disburs      disburse, disbursed, disbursement
+#   creditworth  creditworthy, creditworthiness
+#   recommend    recommend, recommended, recommendation (not "recommence")
+ANSWER_ONLY_DECISION_STEMS = ["eligib", "disburs", "creditworth", "recommend"]
+
+# Whole words only: a stem would catch "lender", "lending", "clear" and "clearance".
+ANSWER_ONLY_DECISION_WORDS = ["lend", "lends", "lent", "cleared"]
 
 # Decision words matched only as whole words, because a stem would catch other words:
 # "deni" would catch "denim" and "deniability", "grant" would catch "grantor" and "grantee".
@@ -148,6 +164,81 @@ def build_instruction_pattern() -> re.Pattern:
 
 INSTRUCTION_PATTERN = build_instruction_pattern()
 
+# Spelled numbers (spec 10a, R7). "one" is left out on purpose ("one of the", "no
+# one"); every spelled multiple has another word ("one point five" has "five").
+NUMBER_WORDS = [
+    "zero",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+    "hundred",
+    "thousand",
+    "million",
+    "billion",
+    "trillion",
+    "lakh",
+    "lakhs",
+    "crore",
+    "crores",
+]
+
+# A number word next to one of these words is a number, not a count in plain words:
+# "four point seven five", "five times", "five percent", "AED five", "five mn".
+NUMBER_CONTEXT_WORDS = [
+    "point",
+    "times",
+    "x",
+    "percent",
+    "per",
+    "aed",
+    "usd",
+    "eur",
+    "gbp",
+    "dirham",
+    "dirhams",
+    "dollar",
+    "dollars",
+    "euro",
+    "euros",
+    "pound",
+    "pounds",
+    "k",
+    "m",
+    "mn",
+    "mln",
+    "b",
+    "bn",
+    "bln",
+]
+
+# The tokens of the numeric-context rule: runs of letters, numbers written in digits
+# (with "." and "," inside, such as "4.75" or "500,000") and "%". Everything else
+# separates tokens, so "twenty-five" is two tokens.
+NUMBER_TOKEN_PATTERN = re.compile(r"[a-z]+|[0-9]+(?:[.,][0-9]+)*|%")
+
 # The words a decision check looks at: runs of letters only, so "_", "-", digits and
 # punctuation all separate words ("loan_approved" is "loan" and "approved").
 LETTERS_PATTERN = re.compile(r"[a-z]+")
@@ -196,6 +287,19 @@ def is_decision_word(word: str) -> bool:
     if word in DECISION_WORDS:
         return True
     for stem in DECISION_STEMS:
+        if word.startswith(stem):
+            return True
+    return False
+
+
+# True when the word (lower case) is a decision word in a model's answer: a decision
+# word of the router (is_decision_word), or a word of the two answer-only lists above.
+def is_answer_decision_word(word: str) -> bool:
+    if is_decision_word(word):
+        return True
+    if word in ANSWER_ONLY_DECISION_WORDS:
+        return True
+    for stem in ANSWER_ONLY_DECISION_STEMS:
         if word.startswith(stem):
             return True
     return False
@@ -310,6 +414,77 @@ def answer_decision_words(text: str) -> list[str]:
     for word in LETTERS_PATTERN.findall(lower):
         if word in found:
             continue
-        if is_decision_word(word):
+        if is_answer_decision_word(word):
             found.append(word)
+    return found
+
+
+# ---------- Spelled numbers (spec 10a, R7) ----------
+
+
+# The spelled numbers of a text (NUMBER_WORDS), whole words, lower case, each once, in
+# the order they appear. "twenty-five" gives "twenty" and "five"; "often" gives nothing.
+def number_words_in(text: str) -> list[str]:
+    found = []
+    for word in LETTERS_PATTERN.findall(text.lower()):
+        if word in NUMBER_WORDS and word not in found:
+            found.append(word)
+    return found
+
+
+# True when a token next to a number word makes it a number: another number word, a
+# number written in digits, "%" or a word of NUMBER_CONTEXT_WORDS.
+def is_number_context(token: str) -> bool:
+    if token in NUMBER_WORDS:
+        return True
+    if token in NUMBER_CONTEXT_WORDS:
+        return True
+    if token == "%":
+        return True
+    return token[0].isdigit()
+
+
+# True when the tokens right before and right after `position` are both number words.
+def is_between_number_words(tokens: list[str], position: int) -> bool:
+    if position == 0 or position == len(tokens) - 1:
+        return False
+    if tokens[position - 1] not in NUMBER_WORDS:
+        return False
+    return tokens[position + 1] in NUMBER_WORDS
+
+
+# The tokens of a text (NUMBER_TOKEN_PATTERN), lower case, with every "and" between two
+# number words left out: in "two hundred and fifty", "hundred" and "fifty" are neighbours.
+def number_tokens(text: str) -> list[str]:
+    tokens = NUMBER_TOKEN_PATTERN.findall(text.lower())
+    kept = []
+    for position, token in enumerate(tokens):
+        if token == "and" and is_between_number_words(tokens, position):
+            continue
+        kept.append(token)
+    return kept
+
+
+# True when the token right before or right after `position` is a numeric context.
+def has_number_context(tokens: list[str], position: int) -> bool:
+    if position > 0 and is_number_context(tokens[position - 1]):
+        return True
+    if position < len(tokens) - 1 and is_number_context(tokens[position + 1]):
+        return True
+    return False
+
+
+# The number words of a text that are in a numeric context, lower case, each once, in
+# order. "four point seven five times", "twenty-five percent" and "AED five million" are
+# numeric; "runs for five years" and "five branches" are not (spec 10a, S1).
+def numeric_number_words(text: str) -> list[str]:
+    tokens = number_tokens(text)
+    found = []
+    for position, token in enumerate(tokens):
+        if token not in NUMBER_WORDS:
+            continue
+        if token in found:
+            continue
+        if has_number_context(tokens, position):
+            found.append(token)
     return found

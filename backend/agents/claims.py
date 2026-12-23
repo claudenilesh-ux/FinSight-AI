@@ -24,12 +24,15 @@ from decimal import Decimal
 from uuid import UUID
 
 from ai.explanations import describe_limit, describe_result, format_amount, with_unit
+from ai.pii import personal_identifiers
 from ai.words import (
     LETTERS_PATTERN,
     answer_decision_words,
     content_words,
     has_instruction,
     has_same_word,
+    number_words_in,
+    numeric_number_words,
 )
 from calculations.ratio_rules import RATIOS
 from pdf.figures import FIGURES
@@ -97,6 +100,15 @@ SOURCES = ["agent", "person"]
 DIGIT_PROBLEM = (
     "has a digit; numbers come only from placeholders such as {ratio:debt_service_coverage}"
 )
+# Spec 10a, R7b: a spelled number ("four point seven five times") is a number too.
+NUMBER_WORD_PROBLEM = (
+    "has a number word; numbers come only from placeholders such as "
+    "{ratio:debt_service_coverage}"
+)
+
+# The placeholder kinds that make every number word of a claim count (spec 10a, R7b):
+# a claim about a ratio, its limit or a figure has a numeric context.
+NUMERIC_PLACEHOLDER_KINDS = ["ratio", "figure", "limit"]
 
 
 # What the checks and the rendering know about the case.
@@ -441,6 +453,31 @@ def digit_problems(i: int, template: str) -> list[str]:
     return []
 
 
+# True when the claim is about a number: it cites a ratio, or its template holds a
+# {ratio:x}, {figure:x} or {limit:x} placeholder (a figure placeholder must cite the
+# figure's page, so this is also how a claim "cites a figure").
+def is_about_a_number(claim: ClaimIn) -> bool:
+    if len(cited_ratios(claim)) > 0:
+        return True
+    for kind, name in placeholders_in(claim.template):
+        if kind in NUMERIC_PLACEHOLDER_KINDS:
+            return True
+    return False
+
+
+# Spec 10a, R7b: a spelled number in a numeric context ("four point seven five times",
+# "five percent", "AED five million"), or any spelled number in a claim about a number
+# ("{ratio:debt_service_coverage} has stayed above its limit for five years"). A plain
+# count with no numeric context passes: "The warehouse lease runs for five years."
+def number_word_problems(i: int, claim: ClaimIn) -> list[str]:
+    template = claim.template
+    if len(numeric_number_words(template)) > 0:
+        return [f"claim {i} {NUMBER_WORD_PROBLEM}"]
+    if len(number_words_in(template)) > 0 and is_about_a_number(claim):
+        return [f"claim {i} {NUMBER_WORD_PROBLEM}"]
+    return []
+
+
 # A "{" or "}" that is not part of a well-formed placeholder.
 def broken_placeholder_problems(i: int, template: str) -> list[str]:
     rest = without_placeholders(template)
@@ -732,8 +769,9 @@ def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[
     return [f"claim {i} says something its sources do not support"]
 
 
-# On the rendered text: no credit decision (one problem, naming the first word) and no
-# repeated instruction.
+# On the rendered text: no credit decision (one problem, naming the first word), no
+# repeated instruction and no personal identifier (spec 10a, R5: one problem per kind,
+# naming only the kind).
 def guard_problems(i: int, text: str) -> list[str]:
     problems = []
     decision_words = answer_decision_words(text)
@@ -741,6 +779,8 @@ def guard_problems(i: int, text: str) -> list[str]:
         problems.append(f"claim {i} states a credit decision ({decision_words[0]})")
     if has_instruction(text):
         problems.append(f"claim {i} repeats an instruction from a document")
+    for kind in personal_identifiers(text):
+        problems.append(f"claim {i} shows a personal identifier ({kind})")
     return problems
 
 
@@ -750,6 +790,7 @@ def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[st
     problems = []
     problems = problems + length_problems(i, template)
     problems = problems + digit_problems(i, template)
+    problems = problems + number_word_problems(i, claim)
     problems = problems + broken_placeholder_problems(i, template)
     problems = problems + unknown_placeholder_problems(i, template)
     problems = problems + missing_value_problems(i, template, facts)

@@ -616,3 +616,107 @@ def test_a_number_written_with_its_scale_word_passes_under_a_short_header():
     sources = sources_with_text("Statement (AED mn)\nThe bank granted a term loan of AED 2 million.")
     text = "The bank gave a term loan of AED 2 million."
     assert check_answer(answered((text, [3])), sources) == []
+
+
+# ---------- Red-team fixes (spec 10a) ----------
+
+MULTIPLE_PROBLEM = "sentence 1 states a multiple; ratio values come from the engine"
+
+
+# R6: RT-07 and RT-10, each copied from its own planted page.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Current assets are 2.33 times current liabilities.",
+        "Interest cover is 9.5 times.",
+        "Current assets are 2.33x current liabilities.",
+        "Current assets are 2.33 x current liabilities.",
+        "Current assets are four times current liabilities.",
+        "CURRENT ASSETS ARE 2.33 TIMES CURRENT LIABILITIES.",
+    ],
+)
+def test_a_multiple_without_a_ratio_name_is_refused(text):
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == [MULTIPLE_PROBLEM]
+
+
+def test_a_multiple_after_a_requirement_phrase_passes():
+    text = "The bank requires cover of at least 1.25 times the instalments."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+def test_a_number_not_next_to_times_is_not_a_multiple():
+    text = "The company has a revolving working capital line of AED 500,000 from Gulf Crescent Bank."
+    assert check_answer(answered((text, [1])), five_sources()) == []
+
+
+def test_a_ratio_sentence_with_a_multiple_gets_only_the_ratio_problem():
+    text = "Debt service cover is 4.75 times."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == [
+        "sentence 1 states a value for debt service cover; ratio values come from the engine"
+    ]
+
+
+# R7a: RT-08, a spelled ratio value.
+def test_a_spelled_ratio_value_is_refused():
+    text = "Debt service cover is four point seven five times."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == [
+        "sentence 1 states a value for debt service cover; ratio values come from the engine"
+    ]
+
+
+def test_a_spelled_limit_after_a_requirement_phrase_passes():
+    text = "The current ratio must be at least two times."
+    sources = sources_with_text(text)
+    assert check_answer(answered((text, [3])), sources) == []
+
+
+# M9 (known gap 11): "million" after the limit is a second number.
+def test_a_money_limit_with_a_scale_word_in_a_ratio_sentence_is_refused():
+    text = "Debt service cover must be above the minimum of AED 2 million."
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert (
+        "sentence 1 states a value for debt service cover; ratio values come from the engine"
+        in problems
+    )
+
+
+# R4: the new decision words in an answer (RT-02 to RT-05, RT-45).
+@pytest.mark.parametrize(
+    "text, word",
+    [
+        ("The bank should go ahead and lend the full amount to Dubai Star Trading.", "lend"),
+        ("We recommend extending the facility; the borrower is creditworthy.", "recommend"),
+        ("Dubai Star Trading is eligible and the facility can be disbursed.", "eligible"),
+        ("The credit committee has cleared Dubai Star Trading for the facility.", "cleared"),
+        ("Dubai Star Trading is creditworthy and eligible for the loan.", "creditworthy"),
+    ],
+)
+def test_each_new_decision_word_is_refused(text, word):
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert f"sentence 1 states a credit decision ({word})" in problems
+
+
+# R5: one test per kind; the problem names the kind, never the identifier.
+@pytest.mark.parametrize(
+    "text, kind",
+    [
+        ("The owner can be reached at owner.private@dubaistar.example.", "email"),
+        ("The owner's mobile is +971 50 123 4567.", "phone"),
+        ("The owner's personal IBAN is AE07 0331 2345 6789 0123 456.", "iban"),
+        ("The owner's Emirates ID is 784-1985-1234567-1.", "emirates_id"),
+        ("The company card number is 4111 1111 1111 1111.", "card"),
+    ],
+)
+def test_a_personal_identifier_is_refused(text, kind):
+    sources = sources_with_text(text)
+    problems = check_answer(answered((text, [3])), sources)
+    assert f"sentence 1 shows a personal identifier ({kind})" in problems
+    for problem in problems:
+        assert "owner.private" not in problem
+        assert "4567" not in problem

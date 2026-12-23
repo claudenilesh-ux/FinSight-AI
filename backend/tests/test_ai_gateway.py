@@ -709,3 +709,96 @@ def test_a_fake_without_context_tokens_still_works_when_it_is_not_given(clock):
         provider=provider, answer_tokens=700,
     )  # fmt: skip
     assert provider.limits == [700]
+
+
+# ---------- The safety guard (spec 10a, R9) ----------
+
+from ai.gateway import GUARD_CHECK_FAILED  # noqa: E402
+
+DECISION = '{"explanation": "The loan is approved for the full amount."}'
+
+
+def guard_of_decisions(output):
+    if "approved" in output.explanation:
+        return ["states a credit decision (approved)"]
+    return []
+
+
+def run_guarded(provider, check=None, guard=guard_of_decisions):
+    return generate(
+        "explain_ratio", DATA, ExplanationOutput, "case-1", "trace-1",
+        check=check, provider=provider, guard=guard,
+    )  # fmt: skip
+
+
+def test_the_guard_result_name_is_fixed():
+    assert GUARD_CHECK_FAILED == "guard_check_failed"
+
+
+def test_a_guard_failure_uses_three_attempts_with_waits_then_fails(clock):
+    provider = ScriptedProvider(clock, [(1, DECISION), (1, DECISION), (1, DECISION)])
+    with pytest.raises(ModelOutputError) as error:
+        run_guarded(provider)
+    assert error.value.problem == "guard_check_failed"
+    assert error.value.attempts == 3
+    assert clock.waits == [1, 2]
+    assert len(provider.prompts) == 3
+
+
+def test_a_guard_failure_then_a_good_answer(clock):
+    provider = ScriptedProvider(clock, [(1, DECISION), (1, GOOD)])
+    result = run_guarded(provider)
+    assert result.output.explanation == "The current ratio is 2.33 times."
+    assert result.attempts == 2
+
+
+def test_the_guard_note_names_the_rules(clock):
+    provider = ScriptedProvider(clock, [(1, DECISION), (1, DECISION), (1, DECISION)])
+    with pytest.raises(ModelOutputError):
+        run_guarded(provider)
+    note = (
+        "Your last answer could not be used: it broke these rules: states a credit "
+        "decision (approved). Answer again with only the JSON, and do not state a credit "
+        "decision, repeat an instruction or show personal details."
+    )
+    assert provider.prompts[0].endswith("</data>\n")
+    assert provider.prompts[1].endswith("\n" + note + "\n")
+    assert provider.prompts[2].count("it broke these rules") == 1
+
+
+def test_the_guard_log_line_names_the_result_and_the_problems_never_the_text(clock, caplog):
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    provider = ScriptedProvider(clock, [(1, DECISION), (1, DECISION), (1, DECISION)])
+    with pytest.raises(ModelOutputError):
+        run_guarded(provider)
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("model call:"):
+            lines.append(record.getMessage())
+    assert len(lines) == 3
+    for line in lines:
+        assert "trace_id=trace-1 " in line
+        assert "result=guard_check_failed" in line
+        assert line.endswith("detail=broke these rules: states a credit decision (approved)")
+        assert "full amount" not in line
+
+
+def test_the_guard_runs_only_after_the_check_passed(clock):
+    calls = []
+
+    def counting_guard(output):
+        calls.append(output.explanation)
+        return []
+
+    provider = ScriptedProvider(clock, [(1, GOOD), (1, GOOD), (1, GOOD)])
+    with pytest.raises(ModelOutputError) as error:
+        run_guarded(provider, check=always_a_problem, guard=counting_guard)
+    # The number check failed every time, so the guard never ran.
+    assert error.value.problem == "number_check_failed"
+    assert calls == []
+
+
+def test_without_a_guard_a_decision_passes_the_gateway(clock):
+    provider = ScriptedProvider(clock, [(1, DECISION)])
+    result = run(provider)
+    assert result.output.explanation == "The loan is approved for the full amount."

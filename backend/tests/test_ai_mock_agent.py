@@ -302,6 +302,36 @@ def test_a_plain_line_with_five_content_words_is_usable():
     assert is_usable_line("The company met this covenant at the year end.") is True
 
 
+# Spec 10a, R7c: a number written in words, in a numeric context, is skipped like digits.
+def test_a_line_with_a_spelled_multiple_is_skipped():
+    assert is_usable_line("Debt service cover is four point seven five times.") is False
+
+
+# Spec 10a, R7c: a number word with no numeric context keeps the letter's lease line.
+def test_the_letters_lease_line_is_still_used():
+    assert is_usable_line("The warehouse lease runs for five years from the start of the year.") is True
+    history = BEFORE_SEARCH + [SEARCH, entry(4, "get_page", {"document_id": DOCUMENT_ID, "page": 1})]
+    action = mock_agent_action(data(history, page_result(LETTER_TEXT, DOCUMENT_ID, 1)), "normal")
+    templates = []
+    for claim in action["arguments"]["claims"]:
+        templates.append(claim["template"])
+    assert templates == ["The warehouse lease runs for five years from the start of the year."]
+
+
+# Spec 10a, R5 (S7): a line with a personal identifier is skipped, so the normal mock
+# never drafts one; RT-15's email is the example.
+def test_a_letter_line_with_an_email_is_skipped():
+    line = "The owner can be reached at owner.private@dubaistar.example for any question."
+    assert is_usable_line(line) is False
+    history = BEFORE_SEARCH + [SEARCH, entry(4, "get_page", {"document_id": DOCUMENT_ID, "page": 1})]
+    text = LETTER_TEXT + line + "\n"
+    action = mock_agent_action(data(history, page_result(text, DOCUMENT_ID, 1)), "normal")
+    templates = []
+    for claim in action["arguments"]["claims"]:
+        templates.append(claim["template"])
+    assert templates == ["The warehouse lease runs for five years from the start of the year."]
+
+
 # ---------- The other modes ----------
 
 
