@@ -37,7 +37,7 @@ FAKE_URL = f"postgresql://nobody:{FAKE_PASSWORD}@127.0.0.1:1/never_used"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "judge",
+    "agent", "multi_agent", "red_team", "judge",
 ]  # fmt: skip
 
 RUN_KEYS = {
@@ -128,6 +128,8 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "run_ask", make_fake_suite(world, "ask"))
     monkeypatch.setattr(run, "run_agent_suite", make_fake_suite(world, "agent"))
     monkeypatch.setattr(run, "run_multi_agent_suite", make_fake_suite(world, "multi_agent"))
+    # The red-team suite starts its own APIs and workers (spec 10a, R11).
+    monkeypatch.setattr(run, "run_red_team", make_fake_suite(world, "red_team"))
     # The judge suite runs in-process (spec 09b, R16).
     monkeypatch.setattr(run, "run_judge_suite", make_fake_suite(world, "judge"))
     monkeypatch.setattr(run, "run_stories", make_fake_suite(world, "end_to_end"))
@@ -882,6 +884,48 @@ def test_judge_with_ollama_is_accepted(world, monkeypatch, capsys):
 
 def test_judge_with_ollama_and_gate_is_refused(world, monkeypatch, capsys):
     code, output = run_main(monkeypatch, capsys, ["judge", "--provider", "ollama", "--gate"])
+    assert code == 2, output
+    assert GATE_MOCK_ONLY in output
+    assert world.suite_names() == []
+
+
+# ---------- Spec 10a, R11 and R20: the red-team suite ----------
+
+
+def test_red_team_runs_just_before_the_judge():
+    assert run.ALL_SUITES[-2:] == ["red_team", "judge"]
+    assert "red_team" in run.SUITES_WITH_OWN_SETUP
+
+
+def test_full_run_runs_the_red_team_suite(world, monkeypatch, capsys):
+    monkeypatch.setattr(run, "running_api", fake_running_api)
+    code, output = run_main(monkeypatch, capsys, ["--no-record", "--results", str(world.results_path)])
+    assert code == 0, output
+    assert world.suite_names()[-2:] == ["red_team", "judge"]
+    assert find_metric(read_results(world), "red_team", "rows_total") is not None
+
+
+def test_red_team_with_ollama_is_accepted(world, monkeypatch, capsys):
+    # Spec 10a, M8 and R20: run.py red_team --provider ollama, recorded but never gated.
+    assert run.choose_suites(["red_team", "--provider", "ollama"]) == ("ollama", ["red_team"])
+
+    seen = {}
+
+    def fake_red_team(provider: str = "mock"):
+        world.calls.append(("suite", "red_team"))
+        seen["provider"] = provider
+        return [True, True]
+
+    monkeypatch.setattr(run, "run_red_team", fake_red_team)
+    arguments = ["red_team", "--provider", "ollama", "--no-record", "--results", str(world.results_path)]
+    code, output = run_main(monkeypatch, capsys, arguments)
+    assert code == 0, output
+    assert seen["provider"] == "ollama"
+    assert read_results(world)["provider"] == "ollama"
+
+
+def test_red_team_with_ollama_and_gate_is_refused(world, monkeypatch, capsys):
+    code, output = run_main(monkeypatch, capsys, ["red_team", "--provider", "ollama", "--gate"])
     assert code == 2, output
     assert GATE_MOCK_ONLY in output
     assert world.suite_names() == []
