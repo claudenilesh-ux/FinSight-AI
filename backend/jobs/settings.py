@@ -85,6 +85,29 @@ def read_seconds(name: str, default: str, lowest: float, highest: float) -> floa
     raise SettingsError(f"{name} must be between {lowest:g} and {highest:g} seconds, not '{text}'.")
 
 
+# The port of the worker's metrics page for Prometheus (spec 11c, R6): a whole number
+# from 1024 to 65535, or empty for no metrics page. Unicode digits ("９１０１") are refused.
+DEFAULT_WORKER_METRICS_PORT = "9101"
+LOWEST_PORT = 1024
+HIGHEST_PORT = 65535
+
+
+def read_worker_metrics_port() -> int | None:
+    text = os.environ.get("WORKER_METRICS_PORT", DEFAULT_WORKER_METRICS_PORT)
+    if text == "":
+        return None
+    message = (
+        f"WORKER_METRICS_PORT must be a whole number from {LOWEST_PORT} to {HIGHEST_PORT}, "
+        f"or empty for no metrics page, not '{text}'."
+    )
+    if not text.isascii() or not text.isdigit():
+        raise SettingsError(message)
+    port = int(text)
+    if port < LOWEST_PORT or port > HIGHEST_PORT:
+        raise SettingsError(message)
+    return port
+
+
 # Read every job setting and check it. Raises SettingsError with a clear message.
 def read_job_settings() -> JobSettings:
     return JobSettings(

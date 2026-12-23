@@ -40,6 +40,59 @@ services:
       timeout: 3s
       retries: 15
 
+  # Metrics and the board (spec 11c). Only with the profile, so the everyday start stays
+  # small: docker compose --profile observability up -d --wait
+  # Prometheus reads the API (port 8000) and the worker (port 9101) on this computer.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: ["observability"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+    ports:
+      - "127.0.0.1:9090:9090"
+    # host.docker.internal is this computer as seen from inside Docker.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9090/-/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The FinSight AI board at http://localhost:3000 (read-only without a login).
+  grafana:
+    image: grafana/grafana-oss:13.0.2
+    profiles: ["observability"]
+    # Refuse to start without a password, so Grafana never runs with admin/admin.
+    # $$ keeps Compose from filling the variable in itself; the shell inside does it.
+    entrypoint:
+      - sh
+      - -c
+      - '[ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "Set GRAFANA_ADMIN_PASSWORD in .env"; exit 1; }; exec /run.sh'
+    environment:
+      # Never ":?": Compose checks a required variable even when this profile is off.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/finsight.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
 volumes:
   db-data:
   redis-data:

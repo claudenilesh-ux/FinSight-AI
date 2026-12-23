@@ -728,6 +728,35 @@ What it does, in plain words:
 
 **Mac-only step** (does not block the merge): none needed; with `LLM_PROVIDER=ollama`, ask for the same explanation twice and see `model cache: result=hit` in the API log.
 
+## Metrics and a Grafana board
+
+Spec `specs/11c-metrics-and-board.md` (roadmap Phase 11: "Prometheus metrics; Grafana board for latency, errors, tokens, cost, cache hits, failovers"). Size M, faster process (two spec checks: 7 serious findings fixed in the spec). **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- **One module of metrics.** `backend/observability/metrics.py` defines every metric; the gateway, providers, breaker, cache and worker call one small function per event. Nothing else imports `prometheus_client`.
+- **Two pages.** The API shows `GET /metrics` (not in the API docs, refuses a body, not counted itself). The worker shows its own page on `127.0.0.1:9101` (`WORKER_METRICS_PORT`), because it is a separate process.
+- **Short, safe labels.** Route templates (`/cases/{case_id}`), never paths; prompt name and version; the model without its URL; fixed result words. Never a case id, trace id, company or text.
+- **A board in git.** Prometheus and Grafana start with `docker compose --profile observability up -d --wait`. The board (12 panels, 15 queries) is a file, checked by a test; Grafana refuses to start without `GRAFANA_ADMIN_PASSWORD`.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Only `observability/metrics.py` imports the library; version pinned | Implemented | `test_metrics.py` |
+| Model calls (every attempt, with its tokens), cost 0 for local models, failovers, backup answers, breaker changes, cache events, budget refusals; labels never hold a URL, case id or text | Implemented | `test_metrics.py` |
+| Jobs counted ok, retry, timeout, error (and raised again); the cron sweeps not wrapped; the worker's port setting (also Unicode digits refused) and a taken port (one WARNING) | Implemented | `test_metrics.py` |
+| `GET /metrics`: Prometheus text, body refused, not in the docs, not counted; route templates; unknown address `unmatched`, unknown method `other`; a crash counted as 5xx; queue depth left out with one WARNING when Redis is down; Redis options in the URL cannot slow a scrape | Implemented | `test_metrics_api.py` |
+| Board: 12 panels, 15 queries, every metric and label known; the check finds a broken query | Implemented | `test_dashboard.py` |
+| `observability` eval suite O1 to O7 | Implemented | `evals/run.py observability`: 7 of 7; with `count_cache` broken, O3 fails (6 of 7) |
+| Real run: API and worker with a dead Ollama and the mock as backup, Prometheus and Grafana from compose (Linux override) | Implemented | both targets `up`; the board shows requests by route, model calls, tokens, 0 cost, failovers, the breaker opening on `ollama/llama3.2:3b` and the backup answering, and jobs by result; screenshot `docs/screenshots/grafana-board.png` |
+| Grafana without a password exits with "Set GRAFANA_ADMIN_PASSWORD in .env"; `docker compose config` passes with and without the profile and with no password set | Implemented | real run |
+
+Found in the real run and fixed: the jobs label is `job_name`, not `job` (Prometheus adds its own `job` label and renamed ours to `exported_job`; spec amended); the error-share, cache-hit and budget panels said "No data" until the first event (they now show 0).
+
+Verifier (one round): FAIL on 2 missing deliverables (this screenshot, the eval baseline), both added; small findings fixed: FastAPI's `/docs` and `/openapi.json` are labelled by their route, not `unmatched`; tests for the HTTP latency histogram and for the worker starting its metrics page; the label list is checked against every FinSight metric in the registry; the spec amended for the `or vector(0)` queries and the board check. The "no price" WARNING for an unknown provider was dropped (no paid provider exists; it doubled the gateway's log lines).
+
+**Results** (2026-12-23, mock): full backend suite **4,822 passed**; full eval gate **PASS**, all 14 suites (the new `observability` suite 7 of 7), the 89 earlier metrics unchanged and the new ones added to `evals/baseline.json`.
+
+**Mac-only step** (does not block the merge): set `GRAFANA_ADMIN_PASSWORD` in `.env`, `docker compose --profile observability up -d --wait`, run the API and the worker, use the app, open http://localhost:3000.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -804,6 +833,11 @@ What it does, in plain words:
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Metrics (spec 11c): a streamed answer (`/ask`) is timed until its first byte, not until the stream ends.
+- Metrics (spec 11c): a job stopped by a worker shutdown is counted as `timeout` (both raise `CancelledError`).
+- Metrics (spec 11c): embedding calls have no metrics yet (only their log lines).
+- Metrics (spec 11c): two Ollama servers with the same model name share one series (the URL is left out of the label on purpose).
+- Metrics (spec 11c): the board's model-cost panel draws a $0 to $100 axis while every cost is 0.
 - Cache (spec 11b): a request still running while a document is deleted can store its answer after the case's entries were cleared. That entry is never read again (the prompt text no longer matches) and expires after `LLM_CACHE_TTL_SECONDS`.
 - Cache (spec 11b): only an exact cache is built. A semantic cache (similar questions with the same answer) is not.
 - Budget (spec 11b): the budget fails open: with Redis down, tokens are not counted and no call is refused.

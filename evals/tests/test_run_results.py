@@ -37,7 +37,7 @@ FAKE_URL = f"postgresql://nobody:{FAKE_PASSWORD}@127.0.0.1:1/never_used"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "failover", "cache_budget", "red_team", "judge",
+    "agent", "multi_agent", "failover", "cache_budget", "observability", "red_team", "judge",
 ]  # fmt: skip
 
 RUN_KEYS = {
@@ -131,6 +131,7 @@ def world(monkeypatch, tmp_path):
     # The red-team suite starts its own APIs and workers (spec 10a, R11).
     monkeypatch.setattr(run, "run_failover_suite", make_fake_suite(world, "failover"))
     monkeypatch.setattr(run, "run_cache_budget_suite", make_fake_suite(world, "cache_budget"))
+    monkeypatch.setattr(run, "run_observability_suite", make_fake_suite(world, "observability"))
     monkeypatch.setattr(run, "run_red_team", make_fake_suite(world, "red_team"))
     # The judge suite runs in-process (spec 09b, R16).
     monkeypatch.setattr(run, "run_judge_suite", make_fake_suite(world, "judge"))

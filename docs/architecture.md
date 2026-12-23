@@ -182,7 +182,7 @@ flowchart TD
 ### 2.9 Observability and LLMOps
 - Structured JSON logs with a trace id per request and per agent run.
 - **OpenTelemetry** traces across API, workers, gateway and tools.
-- **Prometheus** metrics (latency, errors, tokens, cost, cache hits, failovers, queue depth) and a **Grafana** board, all in local Docker.
+- **Prometheus** metrics (latency, errors, tokens, cost, cache hits, failovers, queue depth) and a **Grafana** board, all in local Docker. *(Built, spec 11c.)* One module, `backend/observability/metrics.py`, defines every metric; the gateway, the providers, the circuit breaker, the cache and the worker's jobs call one small function per event. The API serves `GET /metrics`; the worker serves its own page on `127.0.0.1:9101` (two processes, two registries). Labels are short fixed words (route template, prompt name and version, model without its URL, result), never a case id, trace id or text. Prometheus and Grafana run under the compose profile `observability`; the board is a file in git (`monitoring/grafana/dashboards/finsight.json`) and a test checks its queries.
 - `/health` checks the database, queue and model provider.
 
 ### 2.10 Interfaces

@@ -1,0 +1,14 @@
+# The same as prometheus.yml, for Linux (spec 11c): Prometheus runs on the host's
+# network there (compose.linux.yaml), so it reads the API and the worker on localhost.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: finsight-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["localhost:8000"]
+  - job_name: finsight-worker
+    static_configs:
+      - targets: ["localhost:9101"]
