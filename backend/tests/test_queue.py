@@ -46,7 +46,7 @@ from jobs.settings import JobSettings, SettingsError, read_job_settings
 from jobs.time_limits import worker_lock_seconds
 from main import app
 from pdf.parallel import PoolNotReady
-from pdf.reader import extract_pages
+from pdf.reader import extract_pages, read_document
 
 BACKEND = Path(__file__).parents[1]
 SAMPLE = (Path(__file__).parents[2] / "samples" / "dubai-star-trading-2025.pdf").read_bytes()
@@ -91,7 +91,7 @@ def new_document() -> str:
 
 
 async def read_in_thread(content, pool):
-    return await asyncio.to_thread(extract_pages, content)
+    return await asyncio.to_thread(read_document, content)
 
 
 # ---------- Job settings (R17) ----------

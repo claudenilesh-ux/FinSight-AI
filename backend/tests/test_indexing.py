@@ -44,7 +44,7 @@ from jobs.indexing import (
 from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT, index_job_id_for, job_id_for
 from jobs.settings import JobSettings, SettingsError, read_job_settings
 from jobs.time_limits import arq_index_timeout, arq_job_timeout, worker_lock_seconds
-from pdf.reader import extract_pages
+from pdf.reader import PageRead, read_document
 from rag.chunking import ChunkDraft
 
 BACKEND = Path(__file__).parents[1]
@@ -476,7 +476,7 @@ def test_blocked_index_jobs_never_block_uploads(redis_db_3):
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
 
     async def read_in_thread(content, pool):
-        return await asyncio.to_thread(extract_pages, content)
+        return await asyncio.to_thread(read_document, content)
 
     async def run():
         turn = IndexingTurn()
@@ -950,8 +950,8 @@ class FakeRedis:
         return "queued"
 
 
-async def read_in_thread(content: bytes, pool) -> list[str]:
-    return await asyncio.to_thread(extract_pages, content)
+async def read_in_thread(content: bytes, pool) -> list[PageRead]:
+    return await asyncio.to_thread(read_document, content)
 
 
 def read_ctx(fake_redis: FakeRedis) -> dict:

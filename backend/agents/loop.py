@@ -15,13 +15,14 @@
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 from agents.claims import SECTIONS
 from agents.prompt_data import PROMPT_NAME, StepState, build_step_data
+from agents.redaction import stored_arguments
 from agents.safeguards import REPEATS_BEFORE_STOP, RunLimits, repeated_call_result
 from agents.store import RunInfo, RunTotals, StepRecord, end_run, load_run, mark_running, save_step
 from agents.tools import (
@@ -97,6 +98,13 @@ def milliseconds_since(started: float) -> int:
     return round((time.monotonic() - started) * 1000)
 
 
+# The copy of a step that is saved in the trace: a refused draft loses its claim texts
+# (spec 10b, R10).
+def stored_step(step: StepRecord) -> StepRecord:
+    arguments = stored_arguments(step.tool, step.arguments, step.outcome)
+    return replace(step, arguments=arguments)
+
+
 # Counts the step, saves it with the run's counts, adds it to the history and logs it.
 def record_step(run: Run, step: StepRecord) -> None:
     run.limits.record_step(step.progress)
@@ -108,7 +116,8 @@ def record_step(run: Run, step: StepRecord) -> None:
         model=run.model,
         prompt_version=run.prompt_version,
     )
-    save_step(run.info.id, step, totals)
+    save_step(run.info.id, stored_step(step), totals)
+    # The history keeps the model's own arguments: the next prompt is built from it.
     run.history.append(
         {
             "step": step.step_number,

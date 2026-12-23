@@ -25,7 +25,7 @@
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
@@ -46,6 +46,7 @@ from agents.review_agents import (
     WRITER_CONTEXT_TOKENS,
     AgentLimits,
 )
+from agents.redaction import stored_arguments
 from agents.review_prompts import build_analyst_data, build_risk_data, build_writer_data
 from agents.review_store import (
     Lease,
@@ -227,6 +228,13 @@ def milliseconds_since(started: float) -> int:
     return round((time.monotonic() - started) * 1000)
 
 
+# The copy of a step that is saved in the trace: a refused submit loses its claim texts
+# (spec 10b, R10).
+def stored_step(step: StepRecord) -> StepRecord:
+    arguments = stored_arguments(step.tool, step.arguments, step.outcome)
+    return replace(step, arguments=arguments)
+
+
 # Counts the step, saves it with the run's and the task's counts, adds it to the
 # history and logs it. model and prompt_version: of a successful model call, else None.
 def record_step(
@@ -237,12 +245,13 @@ def record_step(
         ex.run_id,
         ex.agent,
         ex.execution,
-        step,
+        stored_step(step),
         ex.limits.step_budget,
         model,
         prompt_version,
         lease=ex.lease,
     )
+    # The history keeps the model's own arguments: the next prompt is built from it.
     ex.history.append(
         {
             "step": step.step_number,

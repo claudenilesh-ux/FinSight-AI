@@ -37,7 +37,7 @@ from calculations.loan import loan_payments  # noqa: E402
 from calculations.ratios import analyse  # noqa: E402
 from checks.document_checks import check_document  # noqa: E402
 from pdf.figures import PageText  # noqa: E402
-from pdf.reader import extract_pages  # noqa: E402
+from pdf.reader import read_document  # noqa: E402
 from rag.ratio_answers import ratio_label  # noqa: E402
 from validations.results import Analysis, Ratio  # noqa: E402
 
@@ -169,9 +169,13 @@ SCENARIOS = [
 ]  # fmt: skip
 
 
-# The pages of one sample file, as the app reads them.
+# The text of each page of one sample file, as the app reads and stores it
+# (read_document removes hidden text, spec 10b).
 def read_pages(filename: str) -> list[str]:
-    return extract_pages((SAMPLES / filename).read_bytes())
+    texts = []
+    for page in read_document((SAMPLES / filename).read_bytes()):
+        texts.append(page.text)
+    return texts
 
 
 # The engine's results for one scenario, by the same steps as routes/cases.py

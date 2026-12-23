@@ -97,6 +97,11 @@ class DocumentRow(Base):
     page_count: Mapped[int | None]
     # Pages that are probably scans, so nobody mistakes "no text" for "nothing there".
     pages_without_text: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    # Pages whose hidden text (white, tiny, invisible, covered...) was removed before
+    # the text was saved (spec 10b, R4). Documents read before that keep [].
+    pages_with_hidden_text: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), default=list, server_default="{}"
+    )
     # ponytail: files live in PostgreSQL; move to object storage if the database gets large.
     # Deferred: loaded only when asked for, so listing documents stays fast.
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

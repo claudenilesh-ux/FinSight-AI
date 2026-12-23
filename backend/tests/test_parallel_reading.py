@@ -27,7 +27,7 @@ from pdf.parallel import (
     read_range,
     stop_pool,
 )
-from pdf.reader import DAMAGED, check_pdf, extract_pages, is_file_error, pdf_lock
+from pdf.reader import DAMAGED, PageRead, check_pdf, extract_pages, is_file_error, pdf_lock, read_document
 
 BACKEND = Path(__file__).parents[1]
 
@@ -39,6 +39,14 @@ def make_pdf(page_count: int) -> bytes:
             page = pdf.new_page()
             if number % 3 != 0:
                 page.insert_text((60, 60), f"Page {number} of the test file")
+        return pdf.tobytes()
+
+
+# make_pdf, with a white line on one page (counted from 1).
+def make_pdf_with_a_white_line(page_count: int, white_page: int) -> bytes:
+    with pymupdf.open(stream=make_pdf(page_count), filetype="pdf") as pdf:
+        page = pdf[white_page - 1]
+        page.insert_text((60, 120), "A secret white line", color=(1, 1, 1))
         return pdf.tobytes()
 
 
@@ -109,13 +117,27 @@ def test_ranges_for_a_short_and_a_long_file():
     assert ranges_for(50) == page_ranges(50, 4)
 
 
-def test_the_pool_gives_the_same_text_on_50_pages(pool):
+def test_the_pool_gives_the_same_pages_on_50_pages(pool):
     content = make_pdf(50)
-    expected = extract_pages(content)
+    expected = read_document(content)
     assert len(expected) == 50
-    assert expected[49] == "Page 50 of the test file"
-    assert expected[2] == ""
+    assert expected[49] == PageRead(text="Page 50 of the test file", hidden_kinds=[])
+    assert expected[2] == PageRead(text="", hidden_kinds=[])
     assert asyncio.run(read_pages(content, pool)) == expected
+
+
+# The pool removes hidden text like read_document does, and sends back the kinds
+# (spec 10b, R3). Page 2 of 9 has a white line; the file is split over the pool.
+def test_the_pool_removes_hidden_text_like_read_document(pool):
+    content = make_pdf_with_a_white_line(9, 2)
+    expected = read_document(content)
+    assert expected[1].hidden_kinds == ["white"]
+    assert "secret" not in expected[1].text
+    assert expected[1].text == "Page 2 of the test file"
+    pages = asyncio.run(read_pages(content, pool))
+    assert pages == expected
+    for page in pages:
+        assert type(page) is PageRead
 
 
 # The 7/8 page edge: both are read in the pool (one range or four), never in a
@@ -125,7 +147,7 @@ def test_seven_and_eight_pages_are_read_in_the_pool(pool, worker_lock_held):
         content = make_pdf(page_count)
         pages = asyncio.run(asyncio.wait_for(read_pages(content, pool), 10))
         assert len(pages) == page_count
-        assert pages[0] == "Page 1 of the test file"
+        assert pages[0].text == "Page 1 of the test file"
 
 
 def test_a_file_that_cannot_be_used_raises_value_error(pool, worker_lock_held):
@@ -456,6 +478,25 @@ def test_read_pages_checks_the_file_with_check_in_pool(monkeypatch):
 
 
 # The error that a pool process sends back survives the trip between processes.
+# read_range sends back PageRead objects, which survive the trip between processes.
+def test_read_range_gives_page_reads_that_can_be_sent_between_processes():
+    pages = read_range(make_pdf_with_a_white_line(3, 1), 0, 3)
+    assert pages[0] == PageRead(text="Page 1 of the test file", hidden_kinds=["white"])
+    assert pages[2] == PageRead(text="", hidden_kinds=[])
+    copy = pickle.loads(pickle.dumps(pages))
+    assert copy == pages
+
+
+# extract_pages still gives plain strings: the text of read_document.
+def test_extract_pages_gives_the_text_of_read_document():
+    content = make_pdf_with_a_white_line(3, 1)
+    texts = []
+    for page in read_document(content):
+        texts.append(page.text)
+    assert extract_pages(content) == texts
+    assert texts[0] == "Page 1 of the test file"
+
+
 def test_a_pdf_library_error_can_be_sent_between_processes():
     error = PdfLibraryError("The PDF library failed: FzErrorSystem.")
     copy = pickle.loads(pickle.dumps(error))

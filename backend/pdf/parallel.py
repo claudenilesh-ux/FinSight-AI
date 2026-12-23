@@ -16,7 +16,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 import pymupdf
 
-from pdf.reader import DAMAGED, check_pdf, is_file_error, page_text, pdf_lock
+from pdf.reader import DAMAGED, PageRead, check_pdf, is_file_error, pdf_lock, read_page
 
 # A file with fewer pages is read as one range: splitting it costs more than it saves.
 FEWEST_PAGES_FOR_POOL = 8
@@ -66,17 +66,18 @@ def warm_up() -> int:
     return os.getpid()
 
 
-# Read pages start to end - 1 (counted from 0, like Python's range).
-# A page the PDF library cannot read gives the same ValueError as extract_pages,
+# Read pages start to end - 1 (counted from 0, like Python's range), each with
+# read_page, so hidden text is removed here too (spec 10b, R3).
+# A page the PDF library cannot read gives the same ValueError as read_document,
 # so a damaged file fails at once with its message instead of being tried again.
 # Other library errors (for example out of memory) come back as a PdfLibraryError.
-def read_range(content: bytes, start: int, end: int) -> list[str]:
-    texts = []
+def read_range(content: bytes, start: int, end: int) -> list[PageRead]:
+    pages = []
     with pdf_lock:
         try:
             with pymupdf.open(stream=content, filetype="pdf") as pdf:
                 for number in range(start, end):
-                    texts.append(page_text(pdf[number]))
+                    pages.append(read_page(pdf[number]))
         except pymupdf.mupdf.FzErrorBase as error:
             if is_file_error(error):
                 raise ValueError(DAMAGED) from error
@@ -89,7 +90,7 @@ def read_range(content: bytes, start: int, end: int) -> list[str]:
             # The file says it has more pages than it really has (a broken page
             # list): the file is damaged (verifier, review round 5).
             raise ValueError(DAMAGED) from error
-    return texts
+    return pages
 
 
 # The quick check (check_pdf), run in a pool process. A library error that is not
@@ -202,12 +203,12 @@ def ranges_for(page_count: int) -> list[tuple[int, int]]:
 
 
 # Read every page, in page order, without blocking the event loop.
-# Gives the same text as extract_pages. Raises a ValueError for a file that cannot be used.
+# Gives the same pages as read_document. Raises a ValueError for a file that cannot be used.
 #
 # All the PDF work, also the first check and a short file, runs in the pool, never in
 # a thread of the worker. A thread cannot be stopped: after a timeout it would go on
 # holding the worker's pdf_lock. A pool process is stopped when the job replaces the pool.
-async def read_pages(content: bytes, pool: ProcessPoolExecutor) -> list[str]:
+async def read_pages(content: bytes, pool: ProcessPoolExecutor) -> list[PageRead]:
     tasks = start_in_pool(pool, [(check_in_pool, (content,))])
     page_count = (await finish_in_pool(tasks))[0]
 

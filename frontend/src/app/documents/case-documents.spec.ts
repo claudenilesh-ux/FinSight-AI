@@ -27,6 +27,7 @@ const DOCUMENT: CaseDocument = {
   size_bytes: 2000,
   page_count: 2,
   pages_without_text: [2],
+  pages_with_hidden_text: [],
   uploaded_at: '2026-12-21T05:40:00Z',
   status: 'ready',
   error: null,
@@ -39,6 +40,7 @@ const QUEUED: CaseDocument = {
   status: 'queued',
   page_count: null,
   pages_without_text: [],
+  pages_with_hidden_text: [],
   processed_at: null,
   tries: 0,
 };
@@ -125,6 +127,40 @@ describe('CaseDocuments', () => {
     const articles = page.querySelectorAll('article');
     expect(articles[0].textContent).toContain('Revenue 4,200,000');
     expect(articles[1].textContent).toContain('may be a scan');
+  });
+
+  // The text of the documents list, found inside the named Documents panel.
+  function documentListText() {
+    const list = page.querySelector('section.documents ul');
+    expect(list).not.toBeNull();
+    return list!.textContent!.replace(/\s+/g, ' ');
+  }
+
+  it('says when hidden text was removed from pages of a ready document', async () => {
+    await reply(LIST, [{ ...DOCUMENT, pages_with_hidden_text: [3, 5] }]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentListText()).toContain('Hidden text removed from page 3, 5. Needs review.');
+    // It is shown as a warning, under the "No readable text" line.
+    const notes = Array.from(page.querySelectorAll('section.documents li p.error'));
+    const texts = notes.map((note) => note.textContent!.trim().replace(/\s+/g, ' '));
+    expect(texts).toEqual([
+      'No readable text on page 2',
+      'Hidden text removed from page 3, 5. Needs review.',
+    ]);
+  });
+
+  it('says nothing about hidden text when no page had any', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentListText()).toContain('statement.pdf');
+    expect(documentListText()).not.toContain('Hidden text');
+  });
+
+  it('says nothing about hidden text while the document is not ready', async () => {
+    await reply(LIST, [{ ...QUEUED, pages_with_hidden_text: [3] }]);
+    await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
+    expect(documentListText()).toContain('statement.pdf');
+    expect(documentListText()).not.toContain('Hidden text');
   });
 
   it('uploads the chosen file, then refreshes the list and keeps the side panel closed', async () => {

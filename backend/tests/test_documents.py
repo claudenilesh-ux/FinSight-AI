@@ -391,13 +391,13 @@ def test_delete_last_document_empties_the_analysis(case_id, process_now):
 
 
 # Stands in for the page reader: an upload must never call it.
-def must_not_read_pages(content: bytes) -> list[str]:
+def must_not_read_pages(content: bytes) -> list[pdf.reader.PageRead]:
     raise AssertionError("The upload read the page text.")
 
 
 # R1: the upload answers 202 with a queued document and reads no page text.
 def test_upload_answers_202_with_a_queued_document(case_id, monkeypatch, fake_queue):
-    monkeypatch.setattr(pdf.reader, "extract_pages", must_not_read_pages)
+    monkeypatch.setattr(pdf.reader, "read_document", must_not_read_pages)
     response = upload(case_id, SAMPLE)
     assert response.status_code == 202
     document = response.json()
@@ -517,7 +517,7 @@ def test_pages_of_an_unfinished_or_failed_document_are_empty(case_id, process_no
 # A file the worker cannot read shows as failed and can still be deleted.
 def test_a_failed_document_is_listed_with_its_error_and_can_be_deleted(case_id, process_now, monkeypatch):
     document_id = upload(case_id, SAMPLE).json()["id"]
-    monkeypatch.setattr(pdf.reader, "extract_pages", reader_that_refuses)
+    monkeypatch.setattr(pdf.reader, "read_document", reader_that_refuses)
     assert process_now(document_id) == "failed"
     document = find_document(case_id, document_id)
     assert document["status"] == "failed"
@@ -528,7 +528,7 @@ def test_a_failed_document_is_listed_with_its_error_and_can_be_deleted(case_id, 
 
 
 # Stands in for the page reader: the file cannot be read.
-def reader_that_refuses(content: bytes) -> list[str]:
+def reader_that_refuses(content: bytes) -> list[pdf.reader.PageRead]:
     raise ValueError("The PDF is damaged and cannot be read.")
 
 

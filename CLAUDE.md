@@ -16,7 +16,7 @@ It is also a **learning project**. Nilesh is preparing for Applied AI / AI engin
 
 - Claude writes the code at Nilesh's request and **explains what it built and why** in plain words, so Nilesh can defend it in an interview.
 - Work in small steps. One roadmap item at a time. Show the result, then move on.
-- After each milestone, add a round of interview questions in `interview/` (git-ignored) and update the screenshots in `docs/screenshots/` when screens change.
+- After each milestone, update the screenshots in `docs/screenshots/` when screens change. Interview questions live in two files only, `interview/must-know-questions.md` and `interview/decisions-and-issues.md` (git-ignored), kept by the interview thread; do not add a question file per feature.
 - "next lesson" or "next step" means: continue from the last **Verified** checkpoint in `docs/finsight-ai-progress.md`.
 - **Commit and push only when Nilesh says so.**
 
@@ -81,5 +81,5 @@ When a test, type check or lint run fails, re-run only what failed while fixing 
 | `frontend/src/app/` | Angular app: `api/` calls the backend, `documents/` is the upload panel, `charts/` draws the amounts behind the ratios, `results/` shows ratios and figures, `cases/` is the New case dialog, `theme/` the theme switch; shared colours and motion are in `src/styles.css` |
 | `samples/` | Fictional statements and the script that builds them |
 | `docs/` | Tracker, architecture, roadmap, screenshots |
-| `interview/` | Interview question rounds (git-ignored) |
+| `interview/` | Two interview files: must-know questions, decisions and issues (git-ignored) |
 | `compose.yaml` | Local services (PostgreSQL now; Redis, Ollama, Prometheus, Grafana later) |
