@@ -34,6 +34,8 @@ os.environ["LLM_FALLBACK_PROVIDER"] = ""
 # Tests of the cache and the budget turn them on for themselves.
 os.environ["LLM_CACHE"] = "off"
 os.environ["CASE_DAILY_TOKEN_BUDGET"] = ""
+# No worker metrics page (spec 11c): test workers never bind port 9101.
+os.environ["WORKER_METRICS_PORT"] = ""
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.

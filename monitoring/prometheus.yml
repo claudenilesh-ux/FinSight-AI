@@ -1,0 +1,15 @@
+# What Prometheus reads every 5 seconds (spec 11c): the API's /metrics and the worker's
+# metrics page, both on this computer. host.docker.internal is the computer itself as
+# seen from inside Docker (Docker Desktop on the Mac). On Linux use compose.linux.yaml.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: finsight-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8000"]
+  - job_name: finsight-worker
+    static_configs:
+      - targets: ["host.docker.internal:9101"]

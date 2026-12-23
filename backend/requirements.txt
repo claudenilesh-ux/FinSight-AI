@@ -13,6 +13,8 @@ httpx2==2.18.1
 arq==0.28.0
 # arq 0.28 needs redis below 6.
 redis==5.3.1
+# Metrics for Prometheus (spec 11c, backend/observability/metrics.py).
+prometheus-client==0.27.0
 # The vector column type for SQLAlchemy (spec 05). No required dependencies; numpy is not needed.
 pgvector==0.5.1
 # The multi-agent review graph (spec 08a, backend/agents/review_graph.py). Newer releases need meteorjson.

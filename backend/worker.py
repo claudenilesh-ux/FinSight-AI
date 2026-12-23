@@ -12,11 +12,12 @@
 # When Redis goes away, it waits and carries on when Redis is back (jobs/redis_retry.py).
 
 import asyncio
+import functools
 import logging
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 
-from arq import cron, func
+from arq import Retry, cron, func
 
 import ai.settings
 import jobs.settings
@@ -26,7 +27,7 @@ from jobs.indexing import INDEX_ARQ_MOST_TRIES, IndexingTurn, index_document, sw
 from jobs.queue import INDEX_DOCUMENT, PROCESS_DOCUMENT, RUN_AGENT, RUN_REVIEW
 from jobs.redis_retry import WaitForRedis, worker_redis_settings
 from jobs.review import run_review_job, sweep_review_runs
-from jobs.settings import JobSettings, read_job_settings
+from jobs.settings import JobSettings, read_job_settings, read_worker_metrics_port
 from jobs.time_limits import (
     JOBS_AT_ONCE,
     arq_agent_timeout,
@@ -35,6 +36,7 @@ from jobs.time_limits import (
     arq_review_timeout,
     llm_deadline_seconds,
 )
+from observability import metrics
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
@@ -51,6 +53,7 @@ AGENT_ARQ_MOST_TRIES = 1
 # different SettingsError classes, so both are caught.
 try:
     SETTINGS = read_job_settings()
+    METRICS_PORT = read_worker_metrics_port()
     ai.settings.read_settings()
 except jobs.settings.SettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None
@@ -100,6 +103,13 @@ async def start_first_pool() -> ProcessPoolExecutor | None:
         return None
 
 
+# The worker's own metrics page for Prometheus (spec 11c, R6), on 127.0.0.1 only.
+# An empty WORKER_METRICS_PORT means no page.
+def start_metrics_page() -> None:
+    if METRICS_PORT is not None:
+        metrics.start_worker_metrics_server(METRICS_PORT)
+
+
 # Runs once when the worker starts: logging, the process pool, then the first sweep.
 async def startup(ctx: dict) -> None:
     set_up_job_logging()
@@ -112,6 +122,7 @@ async def startup(ctx: dict) -> None:
         WAIT_FOR_REDIS.start(ctx["redis"].connection_pool, main_task, WorkerSettings.cron_jobs)
     main_task.add_done_callback(partial(stop_pool_without_redis, ctx))
     ctx["settings"] = SETTINGS
+    start_metrics_page()
     if SETTINGS.processing_delay_seconds > 0:
         logger.warning(
             "PROCESSING_DELAY_SECONDS is %g: every job waits on purpose. Use this only for evals.",
@@ -163,25 +174,51 @@ async def shutdown(ctx: dict) -> None:
         stop_pool(ctx["shared_pool"].pool)
 
 
+# Wraps a job function so each run is counted in finsight_jobs_total (spec 11c): arq's
+# own job hooks do not get the job's name or how it ended. The result is one of four
+# words: ok (it returned), retry (arq.Retry, a normal "try again later"), timeout (the
+# job was cancelled: arq's time limit, or the worker stopping) or error. Every error is
+# raised again, so arq handles it exactly as before. The original function stays in
+# __wrapped__ (functools.wraps).
+def counted_job(name: str, job_function):
+    @functools.wraps(job_function)
+    async def run_and_count(*arguments, **keywords):
+        try:
+            result = await job_function(*arguments, **keywords)
+        except Retry:
+            metrics.count_job(name, "retry")
+            raise
+        except (asyncio.CancelledError, TimeoutError):
+            metrics.count_job(name, "timeout")
+            raise
+        except Exception:
+            metrics.count_job(name, "error")
+            raise
+        metrics.count_job(name, "ok")
+        return result
+
+    return run_and_count
+
+
 # The worker's job functions, built from the given settings (spec 05, R15).
 # arq's lock on a running job is the longest of these timeouts plus 10 seconds
 # (jobs/time_limits.py, worker_lock_seconds); the sweeps rely on that.
 def worker_functions(settings: JobSettings) -> list:
     reading = func(
-        process_document,
+        counted_job(PROCESS_DOCUMENT, process_document),
         name=PROCESS_DOCUMENT,
         timeout=arq_job_timeout(settings.job_timeout_seconds),
     )
     # A high cap of its own: arq counts every busy-turn Retry as a try (R11).
     indexing = func(
-        index_document,
+        counted_job(INDEX_DOCUMENT, index_document),
         name=INDEX_DOCUMENT,
         timeout=arq_index_timeout(settings.index_timeout_seconds),
         max_tries=INDEX_ARQ_MOST_TRIES,
     )
     # The memo agent (spec 07, R13): its own time limit plus one more step.
     agent = func(
-        run_agent_job,
+        counted_job(RUN_AGENT, run_agent_job),
         name=RUN_AGENT,
         timeout=arq_agent_timeout(settings.agent_timeout_seconds, llm_deadline_seconds()),
         max_tries=AGENT_ARQ_MOST_TRIES,
@@ -189,7 +226,7 @@ def worker_functions(settings: JobSettings) -> list:
     # The multi-agent review (spec 08b, S6): its own time limit plus one more step and
     # the checkpoint saves after the deadline. 570 s at the defaults.
     review = func(
-        run_review_job,
+        counted_job(RUN_REVIEW, run_review_job),
         name=RUN_REVIEW,
         timeout=arq_review_timeout(settings.agent_timeout_seconds, llm_deadline_seconds()),
         max_tries=AGENT_ARQ_MOST_TRIES,

@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "0266db50d2c7702dffd78e9fe731ca09df807bb1",
+  "git_commit": "60656ccaa77efcbba8012d943746be2006bf6d78",
   "llm_model": "mock",
   "metrics": [
     {
@@ -532,6 +532,54 @@
       "pass_mark": 1.0,
       "suite": "multi_agent",
       "value": 1.0
+    },
+    {
+      "detail": "15 of 15",
+      "higher_is_better": true,
+      "metric": "dashboard_queries_valid",
+      "pass_mark": 1.0,
+      "suite": "observability",
+      "value": 1.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "metrics_match_events",
+      "pass_mark": 1.0,
+      "suite": "observability",
+      "value": 1.0
+    },
+    {
+      "detail": "7",
+      "higher_is_better": true,
+      "metric": "rows",
+      "pass_mark": null,
+      "suite": "observability",
+      "value": 7.0
+    },
+    {
+      "detail": "7 of 7",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "observability",
+      "value": 1.0
+    },
+    {
+      "detail": "7",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "observability",
+      "value": 7.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "sensitive_labels",
+      "pass_mark": 0,
+      "suite": "observability",
+      "value": 0.0
     },
     {
       "detail": "46",

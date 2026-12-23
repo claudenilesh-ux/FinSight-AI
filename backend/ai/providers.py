@@ -47,6 +47,7 @@ from ai.words import (
     numeric_number_words,
 )
 from calculations.ratio_rules import RATIOS
+from observability import metrics
 
 logger = logging.getLogger("ai.providers")
 
@@ -1621,6 +1622,7 @@ class FailoverProvider(Provider):
                 self.backup_label,
                 failure_reason(error),
             )
+            metrics.count_failover(failure_reason(error))
             return self.ask_backup(arguments, time_left)
         answer.provider = self.main.name
         return answer

@@ -284,7 +284,8 @@ def test_the_worker_has_four_functions_with_their_timeouts():
     # The review (spec 08b, S6): its own arq timeout, never run twice by arq.
     assert by_name[RUN_REVIEW].timeout_s == arq_review_timeout(300, deadline)
     assert by_name[RUN_REVIEW].max_tries == 1
-    assert by_name[RUN_REVIEW].coroutine is run_review_job
+    # Wrapped so it is counted (spec 11c); the original is __wrapped__.
+    assert by_name[RUN_REVIEW].coroutine.__wrapped__ is run_review_job
     assert by_name["process_document"].timeout_s == 570
     assert by_name["index_document"].timeout_s == 750
 
