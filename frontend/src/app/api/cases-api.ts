@@ -39,6 +39,8 @@ export interface CaseDocument {
   /** null until the background job has read the pages. */
   page_count: number | null;
   pages_without_text: number[];
+  /** Pages where text a person cannot see was found and removed when the PDF was read. */
+  pages_with_hidden_text: number[];
   uploaded_at: string;
   status: DocumentStatus;
   /** Why it could not be read, only when status is 'failed'. */

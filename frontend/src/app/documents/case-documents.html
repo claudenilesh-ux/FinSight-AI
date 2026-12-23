@@ -72,6 +72,12 @@
               No readable text on page {{ document.pages_without_text.join(', ') }}
             </p>
           }
+          <!-- Hidden text (white on white, tiny letters...) was removed: a person should check the page. -->
+          @if (document.status === 'ready' && document.pages_with_hidden_text.length) {
+            <p class="error">
+              Hidden text removed from page {{ document.pages_with_hidden_text.join(', ') }}. Needs review.
+            </p>
+          }
         </li>
       }
     </ul>

@@ -1,0 +1,200 @@
+# Finds text on a PDF page that a person cannot see (spec 10b, R1).
+#
+# A PDF can hold text that is drawn white on white, in 1-point letters, with no ink,
+# or under a white box. Nobody reading the page would notice it, but a text reader
+# returns it like any other line. Such text could carry instructions for the AI, so
+# reader.py removes it before the page text is stored.
+#
+# Each rule is one plain check on what PyMuPDF already knows about the page:
+# - page.get_texttrace(): every span of text with its size, colour, opacity,
+#   render type, box and drawing order (seqno),
+# - page.get_drawings(): every shape with its fill colour and drawing order,
+# - page.get_image_info(): the box of every picture.
+# No model, no OCR and no picture rendering.
+
+from dataclasses import dataclass
+
+import pymupdf
+
+# Letters smaller than this many points cannot be read (the samples use 9).
+TINY_POINTS = 3.0
+# A colour whose every channel (0 to 1) is at least this much looks white.
+NEAR_WHITE = 0.95
+# Text with an opacity below this cannot be seen.
+MOST_OPACITY = 0.1
+# A shape must be at least this solid to hide the text under it.
+LEAST_FILL_OPACITY = 0.9
+# "Covers" and "lies over" mean: at least half of the text's box.
+HALF = 0.5
+
+# PDF render type 3 draws text with no ink at all.
+INVISIBLE_RENDER_TYPE = 3
+
+
+@dataclass
+class HiddenSpan:
+    kind: str
+    box: pymupdf.Rect
+
+
+# ---------- Small helpers ----------
+
+
+# The text of a span, from its character codes.
+def span_text(span: dict) -> str:
+    letters = []
+    for char in span["chars"]:
+        letters.append(chr(char[0]))
+    return "".join(letters)
+
+
+# True when the text has at least one letter or digit. Spaces and bullets alone
+# are not an instruction, so they never count as hidden text.
+def has_letter_or_digit(text: str) -> bool:
+    for letter in text:
+        if letter.isalnum():
+            return True
+    return False
+
+
+# The share (0 to 1) of `box` that lies inside `other`.
+# An empty box (for example text of size 0) has nothing inside anything, so it gives 0.
+def share_inside(box: pymupdf.Rect, other: pymupdf.Rect) -> float:
+    area = box.width * box.height
+    if area <= 0:
+        return 0.0
+    overlap = pymupdf.Rect(box) & other
+    if overlap.is_empty:
+        return 0.0
+    return (overlap.width * overlap.height) / area
+
+
+# True when every channel of a colour is near white. No colour is not white.
+def is_near_white(color) -> bool:
+    if color is None:
+        return False
+    if len(color) == 0:
+        return False
+    for channel in color:
+        if channel < NEAR_WHITE:
+            return False
+    return True
+
+
+# The opacity of a drawing's fill. A missing value means fully solid.
+def fill_opacity(drawing: dict) -> float:
+    opacity = drawing.get("fill_opacity")
+    if opacity is None:
+        return 1.0
+    return opacity
+
+
+# The page box in the same coordinates as the text boxes. On a turned page
+# (rotation 90, 180 or 270) page.rect is turned too, but the text boxes are not.
+def unturned_page_box(page: pymupdf.Page) -> pymupdf.Rect:
+    box = page.rect * page.derotation_matrix
+    box.normalize()
+    return box
+
+
+# ---------- One check per rule ----------
+
+
+# Invisible text (render type 3) that does not lie over a picture. A scanned page
+# that was run through OCR keeps its words as invisible text over the picture: that
+# text is kept.
+def is_invisible(span: dict, box: pymupdf.Rect, image_boxes: list) -> bool:
+    if span["type"] != INVISIBLE_RENDER_TYPE:
+        return False
+    for image_box in image_boxes:
+        if share_inside(box, image_box) >= HALF:
+            return False
+    return True
+
+
+def is_transparent(span: dict) -> bool:
+    return span["opacity"] < MOST_OPACITY
+
+
+def is_tiny(span: dict) -> bool:
+    size = span["size"]
+    return size > 0 and size < TINY_POINTS
+
+
+def is_off_page(box: pymupdf.Rect, page_box: pymupdf.Rect) -> bool:
+    return share_inside(box, page_box) < HALF
+
+
+# A solid filled shape drawn after the text covers at least half of it.
+def is_covered(span: dict, box: pymupdf.Rect, drawings: list) -> bool:
+    for drawing in drawings:
+        if drawing.get("fill") is None:
+            continue
+        if fill_opacity(drawing) < LEAST_FILL_OPACITY:
+            continue
+        if drawing["seqno"] <= span["seqno"]:
+            continue
+        if share_inside(box, drawing["rect"]) >= HALF:
+            return True
+    return False
+
+
+# Near-white text, unless it sits on a shape that is not near-white and was drawn
+# before it (white text on a dark table-header bar is visible).
+def is_white(span: dict, box: pymupdf.Rect, drawings: list) -> bool:
+    if not is_near_white(span["color"]):
+        return False
+    for drawing in drawings:
+        fill = drawing.get("fill")
+        if fill is None:
+            continue
+        if is_near_white(fill):
+            continue
+        if drawing["seqno"] >= span["seqno"]:
+            continue
+        if share_inside(box, drawing["rect"]) >= HALF:
+            return False
+    return True
+
+
+# The kind of hidden text a span is, or "" when a person can see it.
+# The rules are checked in a fixed order; the first match wins.
+def hidden_kind(span: dict, page_box: pymupdf.Rect, drawings: list, image_boxes: list) -> str:
+    box = pymupdf.Rect(span["bbox"])
+    if is_invisible(span, box, image_boxes):
+        return "invisible"
+    if is_transparent(span):
+        return "transparent"
+    if is_tiny(span):
+        return "tiny"
+    if is_off_page(box, page_box):
+        return "off_page"
+    if is_covered(span, box, drawings):
+        return "covered"
+    if is_white(span, box, drawings):
+        return "white"
+    return ""
+
+
+# The boxes of every picture on the page.
+def image_boxes_of(page: pymupdf.Page) -> list:
+    boxes = []
+    for image in page.get_image_info():
+        boxes.append(pymupdf.Rect(image["bbox"]))
+    return boxes
+
+
+# Every span of text on the page that a person cannot see.
+def hidden_spans(page: pymupdf.Page) -> list[HiddenSpan]:
+    page_box = unturned_page_box(page)
+    drawings = page.get_drawings()
+    image_boxes = image_boxes_of(page)
+
+    found = []
+    for span in page.get_texttrace():
+        if not has_letter_or_digit(span_text(span)):
+            continue
+        kind = hidden_kind(span, page_box, drawings, image_boxes)
+        if kind != "":
+            found.append(HiddenSpan(kind=kind, box=pymupdf.Rect(span["bbox"])))
+    return found

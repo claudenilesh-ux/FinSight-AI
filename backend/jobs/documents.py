@@ -42,6 +42,7 @@ from jobs.queue import (
 from jobs.settings import JobSettings, read_job_settings
 from jobs.time_limits import most_turn_wait_seconds, worker_lock_seconds
 from pdf.parallel import PoolNotReady, new_pool, read_pages, stop_pool
+from pdf.reader import PageRead
 
 logger = logging.getLogger("jobs")
 
@@ -154,25 +155,60 @@ def mark_failed(session: Session, document_id: UUID, error: str) -> None:
 # Old pages are deleted first, so a job that runs twice never doubles them.
 # The old search chunks go too, and the search index starts again at "waiting"
 # (spec 05, R13): new pages need new chunks.
-def save_pages(session: Session, document_id: UUID, page_texts: list[str]) -> None:
+# Hidden text was already removed from each page's text (spec 10b, R2); the pages
+# it was removed from are listed, so the analyst reviews them (R4).
+def save_pages(session: Session, document_id: UUID, pages: list[PageRead]) -> None:
     document = lock_document(session, document_id)
     session.execute(delete(PageRow).where(PageRow.document_id == document_id))
     session.execute(delete(ChunkRow).where(ChunkRow.document_id == document_id))
 
     pages_without_text = []
-    for page_number, text in enumerate(page_texts, start=1):
-        session.add(PageRow(document_id=document_id, page_number=page_number, text=text))
+    for page_number, page in enumerate(pages, start=1):
+        session.add(PageRow(document_id=document_id, page_number=page_number, text=page.text))
         # A page without text is probably a scanned picture.
-        if text == "":
+        if page.text == "":
             pages_without_text.append(page_number)
 
     document.status = "ready"
-    document.page_count = len(page_texts)
+    document.page_count = len(pages)
     document.pages_without_text = pages_without_text
+    document.pages_with_hidden_text = pages_with_hidden_text(pages)
     document.processed_at = func.now()
     document.status_changed_at = func.now()
     document.error = None
     reset_search_index(document)
+
+
+# The kinds of hidden text found on all pages, sorted and without repeats.
+def hidden_kinds_of(pages: list[PageRead]) -> list[str]:
+    kinds = []
+    for page in pages:
+        for kind in page.hidden_kinds:
+            if kind not in kinds:
+                kinds.append(kind)
+    kinds.sort()
+    return kinds
+
+
+# The page numbers (from 1) that had hidden text removed.
+def pages_with_hidden_text(pages: list[PageRead]) -> list[int]:
+    numbers = []
+    for page_number, page in enumerate(pages, start=1):
+        if page.hidden_kinds:
+            numbers.append(page_number)
+    return numbers
+
+
+# One WARNING line for a document with hidden text (spec 10b, R5).
+# Only ids, page numbers and kinds: never page text. No line for a normal document.
+def log_hidden_text(document_id: UUID, case_id: UUID | None, pages: list[PageRead]) -> None:
+    numbers = pages_with_hidden_text(pages)
+    if not numbers:
+        return
+    logger.warning(
+        "document hidden text: document_id=%s case_id=%s pages=%s kinds=%s",
+        document_id, case_id, numbers, hidden_kinds_of(pages),
+    )
 
 
 # Mark the document's search index as "not done yet", for the index job (spec 05, R13).
@@ -304,7 +340,7 @@ def job_settings(ctx: dict) -> JobSettings:
 
 
 # Step 4: wait the eval delay (if any) and read the pages, all inside the timeout.
-async def read_with_timeout(ctx: dict, content: bytes, pool) -> list[str]:
+async def read_with_timeout(ctx: dict, content: bytes, pool) -> list[PageRead]:
     settings = job_settings(ctx)
     reader = ctx.get("reader", read_pages)
     async with asyncio.timeout(settings.job_timeout_seconds):
@@ -424,10 +460,10 @@ async def wait_for_reading_turn(ctx: dict, shared: SharedPool) -> bool:
 
 
 # Step 4 with the failure rules of R7.
-# Returns the page texts, or a final result ("failed" or "gone"). Raises Retry to run again.
+# Returns the pages read, or a final result ("failed" or "gone"). Raises Retry to run again.
 async def read_document(
     ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
-) -> tuple[list[str] | None, str | None]:
+) -> tuple[list[PageRead] | None, str | None]:
     try:
         pool, generation_seen = await current_pool(ctx)
     except PoolNotReady as error:
@@ -435,7 +471,7 @@ async def read_document(
         logger.warning("No page-reading pool for document %s: %s", document_id, error)
         return None, await retry_without_counting(document_id)
     try:
-        page_texts = await read_with_timeout(ctx, document.content, pool)
+        pages = await read_with_timeout(ctx, document.content, pool)
     except ValueError as error:
         # The file itself cannot be read. Trying again would not help.
         return None, await fail(document_id, str(error))
@@ -443,7 +479,7 @@ async def read_document(
         # Timeouts, a broken pool and anything unexpected. CancelledError is not an
         # Exception, so a stopped worker still lets arq run the job again.
         return None, await after_failed_read(ctx, document_id, report.tries, generation_seen, error)
-    return page_texts, None
+    return pages, None
 
 
 # Step 4 in this job's turn. The try is counted only once the turn has come, so a job
@@ -452,7 +488,7 @@ async def read_document(
 # to a pool that is about to be stopped.
 async def read_in_turn(
     ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
-) -> tuple[list[str] | None, str | None]:
+) -> tuple[list[PageRead] | None, str | None]:
     shared = ctx.get("shared_pool")
     if shared is None:
         # No shared pool (tests that read in a thread): nothing to take turns on.
@@ -471,7 +507,7 @@ async def read_in_turn(
 # Count the try, then read (step 4).
 async def count_try_and_read(
     ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport
-) -> tuple[list[str] | None, str | None]:
+) -> tuple[list[PageRead] | None, str | None]:
     final_result = await count_try(document_id, report)
     if final_result is not None:
         return None, final_result
@@ -480,13 +516,13 @@ async def count_try_and_read(
 
 # Steps 4 and 5. The save (step 5) runs after the turn, so other jobs can read meanwhile.
 async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, report: JobReport) -> str:
-    page_texts, final_result = await read_in_turn(ctx, document_id, document, report)
+    pages, final_result = await read_in_turn(ctx, document_id, document, report)
     if final_result is not None:
         return final_result
 
-    report.pages = len(page_texts)
+    report.pages = len(pages)
     try:
-        await asyncio.to_thread(run_write, save_pages, document_id, page_texts)
+        await asyncio.to_thread(run_write, save_pages, document_id, pages)
     except DocumentGone:
         return GONE
     except SQLAlchemyError as error:
@@ -494,6 +530,7 @@ async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, 
         # fault, so the try is given back and the job runs again later (R-11).
         logger.warning("Database error saving document %s: %s", document_id, type(error).__name__)
         return await retry_without_counting(document_id, DATABASE_RETRY_SECONDS)
+    log_hidden_text(document_id, report.case_id, pages)
     return READY
 
 

@@ -17,6 +17,8 @@ class Document(BaseModel):
     # Empty until the background job has read the pages.
     page_count: int | None
     pages_without_text: list[int]
+    # Pages whose hidden text was removed (spec 10b, R6). Needs review.
+    pages_with_hidden_text: list[int]
     uploaded_at: datetime
     # "queued" and "processing" mean the pages are not read yet.
     status: Literal["queued", "processing", "ready", "failed"]

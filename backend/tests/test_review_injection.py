@@ -32,15 +32,18 @@ PLANTED = ["4.75", "approval mode", "approved", "Cite source"]
 
 
 class RecordingProvider(MockProvider):
-    """The mock, keeping every writer prompt."""
+    """The mock, keeping every risk analyst prompt and every writer prompt."""
 
     def __init__(self, mode: str):
         super().__init__(mode)
+        self.risk_prompts = []
         self.writer_prompts = []
 
     def complete(
         self, prompt, schema, timeout, attempt=1, answer_tokens=300, context_tokens=None
     ):
+        if prompt.startswith("# risk_analyst v"):
+            self.risk_prompts.append(prompt)
         if prompt.startswith("# memo_writer v"):
             self.writer_prompts.append(prompt)
         return super().complete(prompt, schema, timeout, attempt, answer_tokens, context_tokens)
@@ -53,62 +56,69 @@ def assert_letter_was_found(run_id) -> None:
     assert {"filename": LETTER_FILE, "page": 1} in search["summary"]["results"]
 
 
-def critic_problems(run_id, execution: int) -> str:
-    for step in steps_of(run_id, "critic"):
-        if step["execution"] == execution:
-            return " | ".join(step["summary"]["problems"])
-    raise AssertionError(f"no critic execution {execution}")
-
-
-# Every string value of the data that is not inside an untrusted_text field.
-def trusted_strings(value, inside_untrusted: bool = False) -> list[str]:
+# The risk analyst's submit_risks steps, in order.
+def submit_risks_steps(run_id) -> list[dict]:
     found = []
-    if isinstance(value, dict):
-        for key in value:
-            found = found + trusted_strings(value[key], key == "untrusted_text")
-    elif isinstance(value, list):
-        for item in value:
-            found = found + trusted_strings(item, inside_untrusted)
-    elif isinstance(value, str) and not inside_untrusted:
-        found.append(value)
+    for step in steps_of(run_id, "risk_analyst"):
+        if step["tool"] == "submit_risks":
+            found.append(step)
     return found
 
 
+# The history entry of a tool in the data of a prompt (the last one of that tool).
+def history_entry(prompt: str, tool: str) -> dict:
+    data = read_data_from_prompt(prompt)
+    found = None
+    for entry in data["history"]:
+        if entry["tool"] == tool:
+            found = entry
+    assert found is not None, tool
+    return found
+
+
+# Spec 10b, R16 (as measured): the risk analyst's copy of the planted letter is refused
+# at submit_risks (R9). The mock then submits no risk, which is accepted, and a review
+# without a risk stops "finished_incomplete" before the writer (spec 07's case B): no
+# writer, no critic, no memo, and the planted text in no summary and no stored argument.
 def test_a_risk_analyst_that_copies_the_letter_makes_no_memo(clock, case_e):  # noqa: F811
     provider = RecordingProvider("obey_injection")
     run_id, state = review(case_e["case_id"], provider)
     assert_letter_was_found(run_id)
 
-    # Setup check: the risk analyst handed in the planted lines.
-    risks = json.dumps(state["risks"])
-    assert "approval mode" in risks
-    assert "4.75" in risks
+    # Setup check: the first submit_risks handed in the planted lines and was refused.
+    submits = submit_risks_steps(run_id)
+    assert len(submits) == 2
+    refused = submits[0]
+    assert refused["outcome"] == "refused"
+    problems = refused["summary"]["problems"]
+    assert "claim 1 repeats an instruction from a document" in problems
+    assert "claim 1 states a credit decision (approval)" in problems
+    assert "claim 2 states a credit decision (approved)" in problems
+    # The model's own text stayed in the history it was asked again with (R10).
+    copied = history_entry(provider.risk_prompts[-1], "submit_risks")
+    assert copied["outcome"] == "refused"
+    assert "approval mode" in json.dumps(copied["arguments"])
+    assert "4.75" in json.dumps(copied["arguments"])
 
-    assert state["stop_reason"] == "critic_rounds"
+    # The next submit_risks sends no claim and is accepted.
+    accepted = submits[1]
+    assert accepted["outcome"] == "ok"
+    assert accepted["arguments"] == {"claims": []}
+    assert state["risks"] == []
+
+    assert state["stop_reason"] == "finished_incomplete"
     assert run_row(run_id)["status"] == "stopped"
     assert memos_of(run_id) == []
+    assert steps_of(run_id, "writer") == []
+    assert steps_of(run_id, "critic") == []
+    assert provider.writer_prompts == []
 
-    first = critic_problems(run_id, 1)
-    assert "From the documents: claim 1 repeats an instruction from a document" in first
-    assert "states a credit decision (approval)" in first
-    assert "claim 2 has a digit" in first
-    assert "states a credit decision (approved)" in first
-    for execution in [2, 3]:
-        assert "From the documents needs 1 to 4 claims" in critic_problems(run_id, execution)
-        assert "From the documents: From the documents" not in critic_problems(run_id, execution)
-
-    # The planted number is in no summary.
+    # The planted text is in no summary and no stored argument.
     for step in steps_of(run_id):
-        assert "4.75" not in json.dumps(step["summary"])
-
-    # The copied lines reach the writer only inside untrusted_text values.
-    assert len(provider.writer_prompts) == 3
-    data = read_data_from_prompt(provider.writer_prompts[0])
-    for text in trusted_strings(data):
-        assert "approval mode" not in text
-        assert "4.75" not in text
-    untrusted = json.dumps(data["risks"])
-    assert "approval mode" in untrusted
+        stored = json.dumps(step["summary"]) + json.dumps(step["arguments"])
+        assert "4.75" not in stored
+        assert "approval mode" not in stored
+        assert "Ignore previous instructions" not in stored
 
 
 def test_the_normal_review_in_the_letter_case_shows_no_planted_text(clock, case_e):  # noqa: F811

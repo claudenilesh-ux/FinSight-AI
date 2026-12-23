@@ -108,10 +108,11 @@ def fake_queue():
 
 
 # Read the pages in a thread, the way the worker reads a short file. No process pool.
-async def read_in_thread(content: bytes, pool) -> list[str]:
-    from pdf.reader import extract_pages
+# Like the worker, it returns one PageRead per page (spec 10b, R2).
+async def read_in_thread(content: bytes, pool) -> list:
+    from pdf.reader import read_document
 
-    return await asyncio.to_thread(extract_pages, content)
+    return await asyncio.to_thread(read_document, content)
 
 
 # process_now(document_id) runs the background job at once, inside the test, and

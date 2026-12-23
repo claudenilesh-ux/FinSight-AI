@@ -1,8 +1,11 @@
 # Opens a PDF safely and returns the text of each page.
 
+from dataclasses import dataclass
 from threading import Lock
 
 import pymupdf
+
+from pdf.hidden import hidden_spans
 
 MAX_PAGES = 200
 
@@ -83,6 +86,58 @@ def page_text(page: pymupdf.Page) -> str:
     return clean_text(text).strip()
 
 
+# A redaction covers this share of a hidden span's height, above and below its middle:
+# 0.2 up and 0.2 down, so 40% in all. It does not reach the lines above and below.
+BAND_HALF_HEIGHT = 0.2
+
+
+# The text of one page as stored, and the kinds of hidden text removed from it
+# (spec 10b, R2). A module-level dataclass, so it can come back from a pool process.
+@dataclass
+class PageRead:
+    text: str
+    hidden_kinds: list[str]
+
+
+# The middle band of a box: its full width, 40% of its height around the centre.
+def middle_band(box: pymupdf.Rect) -> pymupdf.Rect:
+    centre = (box.y0 + box.y1) / 2
+    half = BAND_HALF_HEIGHT * box.height
+    return pymupdf.Rect(box.x0, centre - half, box.x1, centre + half)
+
+
+# Remove the hidden spans' text from this in-memory page. Pictures and lines stay;
+# the file itself is never changed.
+def remove_text(page: pymupdf.Page, spans: list) -> None:
+    for span in spans:
+        page.add_redact_annot(middle_band(span.box))
+    page.apply_redactions(
+        images=pymupdf.PDF_REDACT_IMAGE_NONE,
+        graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+        text=pymupdf.PDF_REDACT_TEXT_REMOVE,
+    )
+
+
+# The kinds of the hidden spans, sorted and without repeats.
+def kinds_of(spans: list) -> list[str]:
+    kinds = []
+    for span in spans:
+        if span.kind not in kinds:
+            kinds.append(span.kind)
+    kinds.sort()
+    return kinds
+
+
+# Read one page without the text a person cannot see. A page with no hidden text
+# is read exactly as page_text reads it; it is never redacted.
+def read_page(page: pymupdf.Page) -> PageRead:
+    spans = hidden_spans(page)
+    if not spans:
+        return PageRead(text=page_text(page), hidden_kinds=[])
+    remove_text(page, spans)
+    return PageRead(text=page_text(page), hidden_kinds=kinds_of(spans))
+
+
 # Every real PDF starts with these characters. The file name alone proves nothing.
 def require_pdf_start(content: bytes) -> None:
     if not content.startswith(b"%PDF-"):
@@ -114,9 +169,9 @@ def check_pdf(content: bytes) -> int:
             raise
 
 
-# Return a list with the text of each page.
+# Read every page (one PageRead per page, in order), without hidden text.
 # If the file cannot be used, raise a ValueError with a message for the user.
-def extract_pages(content: bytes) -> list[str]:
+def read_document(content: bytes) -> list[PageRead]:
     require_pdf_start(content)
 
     with pdf_lock:
@@ -125,9 +180,18 @@ def extract_pages(content: bytes) -> list[str]:
                 require_usable(pdf)
                 pages = []
                 for page in pdf:
-                    pages.append(page_text(page))
+                    pages.append(read_page(page))
                 return pages
         except Exception as error:
             if is_file_error(error):
                 raise ValueError(DAMAGED) from error
             raise
+
+
+# Return a list with the text of each page (the text read_document stores).
+# If the file cannot be used, raise a ValueError with a message for the user.
+def extract_pages(content: bytes) -> list[str]:
+    texts = []
+    for page in read_document(content):
+        texts.append(page.text)
+    return texts

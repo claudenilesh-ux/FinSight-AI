@@ -108,6 +108,7 @@ def upload_document(
         size_bytes=len(content),
         page_count=None,
         pages_without_text=[],
+        pages_with_hidden_text=[],
         content=content,
         status="queued",
     )

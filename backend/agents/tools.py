@@ -35,6 +35,7 @@ from agents.claims import (
     cited_pages,
     cited_ratios,
     cites_case,
+    guard_problems,
     is_known_placeholder,
     placeholders_in,
     unknown_placeholder_problem,
@@ -821,6 +822,9 @@ def finding_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
     problems = problems + loan_request_problems(i, claim)
     problems = problems + finding_ratio_citation_problems(i, claim, context)
     problems = problems + unread_page_problems(i, claim, context)
+    # Spec 10b, R9: no credit decision, repeated instruction or personal identifier.
+    # The template is checked as written: its placeholders carry ratio and figure names.
+    problems = problems + guard_problems(i, claim.template)
     return problems
 
 
@@ -834,6 +838,8 @@ def risk_problems(i: int, claim: ClaimIn, context: RunContext) -> list[str]:
             problems.append(f"claim {i} may cite only pages of the documents")
             break
     problems = problems + unread_page_problems(i, claim, context)
+    # Spec 10b, R9: no credit decision, repeated instruction or personal identifier.
+    problems = problems + guard_problems(i, claim.template)
     return problems
 
 
