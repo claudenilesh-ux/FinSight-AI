@@ -560,3 +560,24 @@ def test_the_key_is_in_no_log_record_exception_or_metric(gemini_settings, caplog
         for sample in family.samples:
             for label_value in sample.labels.values():
                 assert TEST_KEY not in label_value
+
+
+# ---------- Review of PR 27: a content refusal never opens the breaker ----------
+
+
+def test_content_refusals_never_open_the_breaker(gemini_settings):
+    from ai.breaker import CLOSED
+    from ai.providers import FailoverProvider
+
+    body = answer_body()
+    body["candidates"][0]["content"] = {}
+    body["candidates"][0]["finishReason"] = "SAFETY"
+    main = provider_with([ok(body), ok(body), ok(body), ok(body)])
+    main.model = "gemini-breaker-test"
+    # The backup answers each time the main model refuses the content.
+    backup = provider_with([ok(), ok(), ok(), ok()])
+    backup.model = "gemini-breaker-backup"
+    failover = FailoverProvider(main, backup, 30, 30)
+    for _ in range(4):
+        failover.complete("p", SCHEMA, timeout=10)
+    assert failover.main_breaker.state == CLOSED

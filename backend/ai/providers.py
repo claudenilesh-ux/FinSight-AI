@@ -96,6 +96,12 @@ class ProviderRefused(Exception):
     Trying again would give the same answer, so it is not retried."""
 
 
+class ProviderContentRefused(ProviderRefused):
+    """The model answered, but refused this content (Gemini's SAFETY and similar stops).
+    The model itself works, so this never counts against its circuit breaker: one
+    case's document must not switch the model off for every other case."""
+
+
 class Provider:
     name = "provider"
     model = "unknown"
@@ -1709,11 +1715,11 @@ class GeminiProvider(Provider):
             reason = gemini_word(feedback.get("blockReason"))
             if reason == "":
                 reason = "BLOCKED"
-            raise ProviderRefused(f"Gemini refused the request: {reason}.")
+            raise ProviderContentRefused(f"Gemini refused the request: {reason}.")
 
         candidates = answer.get("candidates")
         if candidates is None or candidates == []:
-            raise ProviderRefused("Gemini refused the request: NO_ANSWER.")
+            raise ProviderContentRefused("Gemini refused the request: NO_ANSWER.")
         if not isinstance(candidates, list) or not isinstance(candidates[0], dict):
             raise ProviderUnavailable(unreadable)
         candidate = candidates[0]
@@ -1723,7 +1729,7 @@ class GeminiProvider(Provider):
             raise ProviderUnavailable(unreadable)
         reason = gemini_word(candidate.get("finishReason"))
         if text == "" and reason in GEMINI_REFUSAL_REASONS:
-            raise ProviderRefused(f"Gemini refused the request: {reason}.")
+            raise ProviderContentRefused(f"Gemini refused the request: {reason}.")
 
         usage = answer.get("usageMetadata")
         if not isinstance(usage, dict):
@@ -2024,6 +2030,10 @@ def ask_with_breaker(
         answer = provider.complete(prompt, schema, timeout, attempt, **limits)
         succeeded = True
         return answer
+    except ProviderContentRefused:
+        # The model answered (and refused the content): it is working (spec 11e review).
+        succeeded = True
+        raise
     except ProviderTimeout:
         # Only a timeout that had the whole LLM_TIMEOUT_SECONDS opens the breaker at once;
         # one cut short by the call's deadline counts as an ordinary failure.

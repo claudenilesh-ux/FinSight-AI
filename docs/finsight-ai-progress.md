@@ -859,6 +859,7 @@ Verifier (one round): **PASS**. It ran a fake Gemini server on this computer and
 
 ## Known gaps
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
+- Gemini (spec 11e, review of PR 27): a content refusal (`SAFETY` and similar) never counts against Gemini's circuit breaker, so one case's document cannot switch Gemini off for other cases; with a backup set, that call still goes to the backup.
 - Gemini (spec 11e): a `SAFETY` or `RECITATION` refusal reports tokens, but the refusal drops them, so cost and budget under-count such calls.
 - Gemini (spec 11e): a `GEMINI_MODEL` that does not support `thinkingLevel` `MINIMAL` (some Pro models) is refused with 400 on every call, not retried.
 - Gemini (spec 11e): one price pair is shared by a Gemini main and a Gemini backup; embeddings stay mock or Ollama; the judge's self-preference study stays Ollama only.
