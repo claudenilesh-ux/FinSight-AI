@@ -287,77 +287,78 @@ def story_an_upload_while_redis_is_down_is_swept_up(api, lab):
     assert ready["status"] == "ready", ready
 
 
+# Upload a 20-page and a 21-page file (the same file twice is refused) and wait until the
+# worker has started both. Returns {document id: page count}.
+def start_two_long_files(api, case_id: str) -> dict:
+    page_counts = {}
+    for page_count in (20, 21):
+        uploaded = upload_bytes(api, case_id, f"{page_count}.pdf", make_long_pdf(page_count))
+        assert uploaded.status_code == 202, uploaded.text
+        page_counts[uploaded.json()["id"]] = page_count
+    for document_id in page_counts:
+        wait_for_status(api, case_id, document_id, ("processing",), 20)
+    return page_counts
+
+
 def story_redis_stops_in_the_middle_of_a_job(api, lab):
-    """Redis stops while a file is read: the file is still saved, and indexed once Redis and a worker are back."""
+    """Redis stops while two files are read: both are saved, and the same worker carries on when it is back."""
     gate = RedisGate(lab.redis_url)
     try:
-        first = lab.start_worker({"PROCESSING_DELAY_SECONDS": "4"}, gate.url)
+        worker = lab.start_worker({"PROCESSING_DELAY_SECONDS": "4"}, gate.url)
         case_id = create_case(api)
-        uploaded = upload_bytes(api, case_id, "long.pdf", make_long_pdf(20))
-        assert uploaded.status_code == 202, uploaded.text
-        document_id = uploaded.json()["id"]
-        wait_for_status(api, case_id, document_id, ("processing",), 20)
+        page_counts = start_two_long_files(api, case_id)
         gate.close()
 
-        # The pages go to PostgreSQL, so the running job still finishes.
-        ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 20)
-        assert ready["status"] == "ready", ready
-        assert ready["tries"] == 1
-        check_long_pdf_pages(api, case_id, document_id, 20)
-        # Then the worker stops with an error: arq does not wait for Redis to come back.
-        # Someone has to start it again (tracker, Known gaps).
-        assert first.process.wait(timeout=20) != 0
-        # The search index job could not be queued.
-        assert get_document(api, case_id, document_id)["search_status"] == "waiting"
+        # The pages go to PostgreSQL, so both jobs still finish.
+        for document_id in page_counts:
+            ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 20)
+            assert ready["status"] == "ready", ready
+            # The search index job cannot be queued now. The index sweep does it later.
+            wait_for_log(worker, [f"Could not queue the index job for document {document_id}"], 10)
+        assert "Redis is not reachable" in worker.log()
+        assert worker.process.poll() is None, "the worker stopped"
 
-        # Redis is back, with its data. The index sweep takes documents that wait longer
-        # than 30 s, so make this one older.
-        gate.open()
-        older = {"id": document_id, "age": timedelta(seconds=31)}
+        # The index sweep takes documents that wait longer than 30 s, so make these older.
+        older = {"case_id": case_id, "age": timedelta(seconds=31)}
         run_sql(
             lab,
             "UPDATE case_documents SET search_status_changed_at = search_status_changed_at - :age"
-            " WHERE id = :id",
+            " WHERE case_id = :case_id",
             older,
         )
-        lab.start_worker(None, gate.url)
-        wait_for_search_status(api, case_id, document_id, "indexed", 20)
-        after = get_document(api, case_id, document_id)
-        assert after["status"] == "ready"
-        # The reading job was not run a second time.
-        assert after["tries"] == 1
-        check_long_pdf_pages(api, case_id, document_id, 20)
+        # Redis is starting: it accepts connections and drops them. That is not "back".
+        gate.open_but_hang_up()
+        time.sleep(3)
+        assert worker.process.poll() is None, "the worker stopped"
+        assert "Redis is back" not in worker.log()
+        gate.close()
+        gate.open()
+        wait_for_log(worker, ["Redis is back"], 10)
+        for document_id, page_count in page_counts.items():
+            # The sweep runs once a minute.
+            wait_for_search_status(api, case_id, document_id, "indexed", 80)
+            # Neither file was read a second time.
+            assert get_document(api, case_id, document_id)["tries"] == 1
+            check_long_pdf_pages(api, case_id, document_id, page_count)
+        assert worker.process.poll() is None, "the worker stopped"
     finally:
         gate.close()
 
 
-def story_redis_loses_its_data_in_the_middle_of_a_job(api, lab):
-    """Redis stops and loses its data while two files are read: both are ready in the end, no page twice."""
+def story_redis_loses_its_data_and_the_worker_dies(api, lab):
+    """Redis loses its data and the worker dies while two files are read: a new worker reads both again."""
     gate = RedisGate(lab.redis_url)
     try:
         first = lab.start_worker({"PROCESSING_DELAY_SECONDS": "4"}, gate.url)
         case_id = create_case(api)
-        document_ids = []
-        # Different lengths, because the same file twice is refused.
-        for page_count in (20, 21):
-            uploaded = upload_bytes(api, case_id, f"{page_count}.pdf", make_long_pdf(page_count))
-            assert uploaded.status_code == 202, uploaded.text
-            document_ids.append(uploaded.json()["id"])
-        for document_id in document_ids:
-            wait_for_status(api, case_id, document_id, ("processing",), 20)
+        page_counts = start_two_long_files(api, case_id)
         gate.close()
+        first.process.send_signal(signal.SIGKILL)
+        first.process.wait()
 
-        # One file is read at a time. The worker saves the first and stops with an error,
-        # so the other is left half done. (Either file can be the first.)
-        assert first.process.wait(timeout=20) != 0
-        statuses = []
-        for document_id in document_ids:
-            statuses.append(get_document(api, case_id, document_id)["status"])
-        assert sorted(statuses) == ["processing", "ready"], statuses
-
-        # Redis comes back empty: the unfinished file has no job any more. Only PostgreSQL
-        # knows about it. The sweep takes it after 2 x the worker lock (1,520 s at the
-        # defaults, jobs/time_limits.py), so make it older than the longest possible wait.
+        # Redis comes back empty: the files have no job any more. Only PostgreSQL knows
+        # about them. The sweep takes them after 2 x the worker lock (1,520 s at the
+        # defaults, jobs/time_limits.py), so make them older than the longest possible wait.
         lab.lose_redis_data()
         gate.open()
         older = {"age": timedelta(days=1)}
@@ -368,10 +369,30 @@ def story_redis_loses_its_data_in_the_middle_of_a_job(api, lab):
             older,
         )
         lab.start_worker(None, gate.url)
-        for document_id, page_count in zip(document_ids, (20, 21)):
+        for document_id, page_count in page_counts.items():
             ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 30)
             assert ready["status"] == "ready", ready
             check_long_pdf_pages(api, case_id, document_id, page_count)
+    finally:
+        gate.close()
+
+
+def story_a_worker_can_be_stopped_while_redis_is_down(api, lab):
+    """SIGTERM (or Ctrl+C) still stops a worker that waits for Redis, and its reading processes."""
+    gate = RedisGate(lab.redis_url)
+    try:
+        worker = lab.start_worker({"PROCESSING_DELAY_SECONDS": "20"}, gate.url)
+        case_id = create_case(api)
+        start_two_long_files(api, case_id)
+        pool = child_processes(worker.process.pid)
+        assert pool, "the worker has no pool processes to check"
+        gate.close()
+        wait_for_log(worker, ["Redis is not reachable"], 10)
+        worker.process.send_signal(signal.SIGTERM)
+        # wait raises an error when the worker does not stop in time.
+        worker.process.wait(timeout=10)
+        for pid in pool:
+            assert not is_running(pid), f"pool process {pid} still runs"
     finally:
         gate.close()
 

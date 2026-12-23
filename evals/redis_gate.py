@@ -2,6 +2,7 @@
 #
 # The worker connects to the gate, and the gate passes every byte on to the real Redis.
 #   close()  cuts every connection and refuses new ones: for the worker, Redis has stopped.
+#   open_but_hang_up()  accepts connections and drops them at once: Redis is starting up.
 #   open()   lets connections in again, on the same address: Redis is back.
 #
 # The real Redis keeps running, because other things may use it (the developer's own
@@ -20,6 +21,7 @@ class RedisGate:
         self.connections = []
         self.lock = threading.Lock()
         self.listener = None
+        self.hang_up = False
         # Port 0: the computer picks a free port. Later opens use the same one.
         self.port = 0
         self.open()
@@ -29,7 +31,15 @@ class RedisGate:
             login = address.netloc.rsplit("@", 1)[0] + "@"
         self.url = urlunsplit(address._replace(netloc=f"{login}127.0.0.1:{self.port}"))
 
+    def open_but_hang_up(self) -> None:
+        self.hang_up = True
+        self.listen()
+
     def open(self) -> None:
+        self.hang_up = False
+        self.listen()
+
+    def listen(self) -> None:
         listener = socket.create_server(("127.0.0.1", self.port))
         self.port = listener.getsockname()[1]
         self.listener = listener
@@ -54,7 +64,10 @@ class RedisGate:
             except OSError:
                 # The gate was closed.
                 return
-            self.connect_to_redis(listener, from_worker)
+            if self.hang_up:
+                end_socket(from_worker)
+            else:
+                self.connect_to_redis(listener, from_worker)
 
     # Join one new connection to the real Redis, with one thread for each direction.
     def connect_to_redis(self, listener: socket.socket, from_worker: socket.socket) -> None:
