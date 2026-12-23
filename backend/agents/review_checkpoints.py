@@ -35,14 +35,15 @@ from sqlalchemy.orm import Session
 
 import database.connection
 from agents.review_store import Lease, LeaseLost
+from database.limited_connection import connect_with_limit
 from jobs.time_limits import DATABASE_WORK_SECONDS
 
 # LangGraph's channel for the error of a node (langgraph._internal._constants.ERROR).
 LANGGRAPH_ERROR_CHANNEL = "__error__"
 
-# The checkpoint connection's limits: 3 s to connect, 30 s for one statement.
+# The checkpoint connection's limits: 3 s to connect, and DATABASE_WORK_SECONDS (30 s) for
+# one statement (database/limited_connection.py).
 CHECKPOINT_CONNECT_TIMEOUT_SECONDS = 3
-CHECKPOINT_STATEMENT_TIMEOUT_MS = DATABASE_WORK_SECONDS * 1000
 
 # The public methods of PostgresSaver that work in GuardedSaver (S3). The graph calls
 # put, put_writes, get_tuple and list; the job calls delete_thread; get_next_version is
@@ -119,13 +120,13 @@ def checkpoint_url() -> str:
 # always closed when the "with" block ends, also after an error.
 @contextmanager
 def open_checkpointer(lease: Lease) -> Iterator["GuardedSaver"]:
-    connection = psycopg.connect(
+    connection = connect_with_limit(
+        DATABASE_WORK_SECONDS,
         checkpoint_url(),
         autocommit=True,
         prepare_threshold=0,
         row_factory=dict_row,
         connect_timeout=CHECKPOINT_CONNECT_TIMEOUT_SECONDS,
-        options=f"-c statement_timeout={CHECKPOINT_STATEMENT_TIMEOUT_MS}",
     )
     try:
         yield GuardedSaver(connection, lease)

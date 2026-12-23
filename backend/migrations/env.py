@@ -4,6 +4,8 @@
 from logging.config import fileConfig
 
 from alembic import context
+from sqlalchemy import create_engine
+from sqlalchemy.pool import NullPool
 
 from database.connection import engine
 from database.tables import CHECKPOINT_TABLES, Base
@@ -25,8 +27,14 @@ def include_object(object, name, type_, reflected, compare_to):
     return True
 
 
+# The app's engine stops a query after 10 seconds. A change to a big table may need longer,
+# so migrations get their own engine for the same database, without that limit.
+migration_engine = create_engine(
+    engine.url, poolclass=NullPool, connect_args={"connect_timeout": 3}
+)
+
 # Connect to the database and run every migration that has not run yet.
-with engine.connect() as connection:
+with migration_engine.connect() as connection:
     context.configure(
         connection=connection,
         target_metadata=Base.metadata,

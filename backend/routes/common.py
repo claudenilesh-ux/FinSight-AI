@@ -8,7 +8,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from database.connection import DATABASE_DOWN
+from database.connection import try_again_message
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def database_down_answer(request: Request, error: Exception) -> JSONResponse:
         "Database error during %s %s: %s", request.method, request.url.path, type(error).__name__
     )
     return JSONResponse(
-        {"detail": DATABASE_DOWN},
+        {"detail": try_again_message(error)},
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
