@@ -422,6 +422,19 @@ def test_defs_and_nested_refs_are_inlined():
     assert result["properties"]["kind"] == {"enum": ["memo"]}
 
 
+def test_keys_next_to_a_ref_are_changed_like_any_other():
+    schema = {
+        "$defs": {"A": {"type": "string", "default": "x"}},
+        "properties": {
+            "x": {"$ref": "#/$defs/A", "format": "uuid"},
+            "y": {"$ref": "#/$defs/A", "const": "memo"},
+        },
+    }
+    result = inline_schema(schema)
+    assert result["properties"]["x"] == {"type": "string"}
+    assert result["properties"]["y"] == {"type": "string", "enum": ["memo"]}
+
+
 def test_a_schema_that_refers_to_itself_is_refused():
     schema = {
         "$ref": "#/$defs/Node",

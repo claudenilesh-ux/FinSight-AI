@@ -776,6 +776,10 @@ What it does, in plain words:
 | Evals: `--provider gemini` in every form of `--provider ollama`, the word passed to every suite, red team attacks and workers; gate refused; self-preference skipped; mock suites stay mock with `LLM_PROVIDER=gemini` in the environment, with or without a key | Implemented | `evals/tests/test_gemini_evals.py` (24 tests) |
 | Real-model evals with Gemini | Planned (Mac) | see below |
 
+Verifier (one round): **PASS**. It ran a fake Gemini server on this computer and called it through the real transport with every logger at DEBUG: the key appeared nowhere; the request, the thought-part skipping, the cost (`cost=0.000200`) and a 429 waited out once were as specified. Its four small findings are fixed: an empty `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` or `GEMINI_URL` now means the default; keys next to a `$ref` are changed like any other (a `format` or `const` there crashed); `default` and `examples` are left out of the schema; eval workers start with the mock unless a suite names a model.
+
+**Results** (2026-12-23, mock): full backend suite passed (4,492, plus the 775 tests that failed only because `finsight_test` hit PostgreSQL's 1,600-column limit, re-run after rebuilding it); `evals/tests` 376, `.claude/loop` 63; eval gate **PASS**, 95 metrics unchanged.
+
 **Mac-only steps** (Nilesh, one at a time, the key's quota is shared): in `.env` set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=<key>`; then `.venv/bin/python evals/run.py --provider gemini` (at least 10 of 12 explanations `ok`), then `ask`, `agent`, `multi_agent`, `red_team` and `judge` with `--provider gemini` (each suite's real-model marks). Whether Google accepts every FinSight schema is first known from these runs.
 
 ## Files

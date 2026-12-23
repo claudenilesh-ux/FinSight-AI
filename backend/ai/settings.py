@@ -197,7 +197,10 @@ def read_gemini_key() -> str:
 
 # A Gemini model name: it goes into the URL path, so only safe characters.
 def read_gemini_model(name: str, default: str) -> str:
-    model = os.environ.get(name, default)
+    model = os.environ.get(name, "")
+    # Empty means missing: the default.
+    if model == "":
+        model = default
     if GEMINI_MODEL_PATTERN.fullmatch(model) is None:
         raise SettingsError(
             f"{name} must be 1 to 100 letters, digits, '.', '-' or '_', not '{model}'."
@@ -207,7 +210,10 @@ def read_gemini_model(name: str, default: str) -> str:
 
 # https only, except http to this computer (tests); no user, password, query or fragment.
 def read_gemini_url() -> str:
-    url = os.environ.get("GEMINI_URL", DEFAULT_GEMINI_URL)
+    url = os.environ.get("GEMINI_URL", "")
+    # Empty means missing: the default.
+    if url == "":
+        url = DEFAULT_GEMINI_URL
     message = (
         "GEMINI_URL must be an https address with no user, password, query or fragment "
         "(http only to 127.0.0.1 or localhost)."

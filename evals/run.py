@@ -251,6 +251,9 @@ def stop_server(server: subprocess.Popen) -> None:
 class Worker:
     def __init__(self, database_url: str, redis_address: str, extra_env: dict, log_path: Path):
         env = {**os.environ, "DATABASE_URL": database_url, "REDIS_URL": redis_address}
+        # The mock unless extra_env names a model (spec 11e), as for the API servers.
+        env["LLM_PROVIDER"] = "mock"
+        env["LLM_MOCK_MODE"] = "normal"
         set_server_env(env)
         env.update(extra_env)
         self.log_path = log_path

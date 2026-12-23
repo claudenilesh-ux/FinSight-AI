@@ -98,10 +98,21 @@ def test_a_bad_key_is_refused_without_showing_it(gemini, bad_key):
     assert bad_key not in message
 
 
-@pytest.mark.parametrize("bad_model", ["gemini/flash", "gemini?x=1", "", "gemini flash", "a" * 101])
+@pytest.mark.parametrize("bad_model", ["gemini/flash", "gemini?x=1", "gemini flash", "a" * 101])
 def test_a_bad_model_name_is_refused(gemini, bad_model):
     gemini.setenv("GEMINI_MODEL", bad_model)
     refused("GEMINI_MODEL must be 1 to 100 letters")
+
+
+# Empty means missing (as for every setting): the defaults are used.
+def test_empty_model_and_url_mean_the_defaults(gemini):
+    gemini.setenv("GEMINI_MODEL", "")
+    gemini.setenv("GEMINI_FALLBACK_MODEL", "")
+    gemini.setenv("GEMINI_URL", "")
+    settings = read_settings()
+    assert settings.gemini_model == "gemini-3.5-flash-lite"
+    assert settings.gemini_fallback_model == "gemini-3.1-flash-lite"
+    assert settings.gemini_url == "https://generativelanguage.googleapis.com"
 
 
 def test_a_bad_backup_model_name_is_refused(gemini):

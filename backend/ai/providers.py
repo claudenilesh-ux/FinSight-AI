@@ -1482,7 +1482,10 @@ def inline_part(part, definitions: dict, names_on_the_way: list[str]):
             for field_name, field_schema in value.items():
                 properties[field_name] = inline_part(field_schema, definitions, names_on_the_way)
             result["properties"] = properties
-        elif key in ["enum", "required", "default", "examples"]:
+        elif key in ["default", "examples"]:
+            # Not on Google's keyword list, and not needed: the gateway checks the answer.
+            continue
+        elif key in ["enum", "required"]:
             # Plain values, not schemas.
             result[key] = value
         else:
@@ -1502,11 +1505,15 @@ def inline_reference(part: dict, definitions: dict, names_on_the_way: list[str])
             f"The answer's schema cannot be sent to Gemini: {name} is not defined."
         )
     result = inline_part(definitions[name], definitions, names_on_the_way + [name])
-    # Keys next to the $ref (such as a description) are kept on top of the copy.
+    # Keys next to the $ref (such as a description) are kept on top of the copy, after
+    # the same changes as anywhere else (a "const" becomes an "enum", and so on).
+    siblings = {}
     for key, value in part.items():
-        if key == "$ref":
-            continue
-        result[key] = inline_part({key: value}, definitions, names_on_the_way)[key]
+        if key != "$ref":
+            siblings[key] = value
+    changed = inline_part(siblings, definitions, names_on_the_way)
+    for key, value in changed.items():
+        result[key] = value
     return result
 
 
@@ -1700,7 +1707,9 @@ class GeminiProvider(Provider):
         feedback = answer.get("promptFeedback")
         if isinstance(feedback, dict) and feedback.get("blockReason"):
             reason = gemini_word(feedback.get("blockReason"))
-            raise ProviderRefused(f"Gemini refused the request: {reason or 'BLOCKED'}.")
+            if reason == "":
+                reason = "BLOCKED"
+            raise ProviderRefused(f"Gemini refused the request: {reason}.")
 
         candidates = answer.get("candidates")
         if candidates is None or candidates == []:

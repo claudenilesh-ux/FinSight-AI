@@ -49,6 +49,22 @@ def gemini_key(monkeypatch):
 # ---------- The command forms ----------
 
 
+def test_eval_workers_start_with_the_mock(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    started = []
+
+    class FakePopen:
+        def __init__(self, command, cwd, env, stdout, stderr):
+            started.append(env)
+
+    monkeypatch.setattr(run.subprocess, "Popen", FakePopen)
+    run.Worker("postgresql://made-up/db", "redis://127.0.0.1:6379/1", {}, tmp_path / "w.log")
+    run.Worker("postgresql://made-up/db", "redis://127.0.0.1:6379/1",
+               {"LLM_PROVIDER": "gemini"}, tmp_path / "w2.log")  # fmt: skip
+    assert started[0]["LLM_PROVIDER"] == "mock"
+    assert started[1]["LLM_PROVIDER"] == "gemini"
+
+
 def test_gemini_is_a_real_model():
     assert is_real_model("gemini")
     assert is_real_model("ollama")
@@ -189,6 +205,8 @@ def test_the_self_preference_study_is_skipped_for_gemini(gemini_key, monkeypatch
 # ---------- A mock run stays mock with LLM_PROVIDER=gemini in the environment ----------
 
 
+# These suites build their own mock providers; this test checks that they still do.
+# That the process itself is set to the mock is checked by the no-key test below.
 @pytest.mark.parametrize("suite_function", ["run_failover_suite", "run_cache_budget_suite"])
 def test_a_mock_suite_never_calls_gemini(gemini_key, monkeypatch, suite_function):
     monkeypatch.setenv("LLM_PROVIDER", "gemini")
