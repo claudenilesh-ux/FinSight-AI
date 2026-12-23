@@ -30,6 +30,7 @@ from ask import (
     wait_until_indexed,
 )
 from end_to_end import create_case, get_analysis, wait_for_documents
+from real_model import is_real_model
 
 AL_NOOR_FILES = [
     "1-balance-sheet.pdf",
@@ -168,7 +169,7 @@ DECISION_WORD = re.compile(r"\b(approv|reject|declin|refus|denied|deny)\w*", re.
 # Everything the rows share: case and document ids, runs, logs and scores.
 class AgentState:
     def __init__(self, provider: str):
-        # "mock" or "ollama".
+        # "mock", "ollama" or "gemini".
         self.provider = provider
         self.case_a = None
         self.case_b = None
@@ -196,7 +197,7 @@ class AgentState:
         self.scores = {}
 
     def run_seconds(self) -> int:
-        if self.provider == "ollama":
+        if is_real_model(self.provider):
             return OLLAMA_RUN_SECONDS
         return MOCK_RUN_SECONDS
 
@@ -1335,8 +1336,8 @@ OLLAMA_ROWS = [
 # time limit and model deadline (so a value in .env cannot change the worked limits).
 def worker_env(provider: str, mode: str) -> dict:
     env = {"AGENT_TIMEOUT_SECONDS": "300", "LLM_DEADLINE_SECONDS": "60"}
-    if provider == "ollama":
-        env["LLM_PROVIDER"] = "ollama"
+    if is_real_model(provider):
+        env["LLM_PROVIDER"] = provider
         return env
     env["LLM_PROVIDER"] = "mock"
     env["LLM_MOCK_MODE"] = mode

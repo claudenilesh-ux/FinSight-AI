@@ -12,6 +12,8 @@
 #                   three judge prompts (spec 09b, rules in mock_judge.py), and knows
 #                   which one from the prompt's first line.
 #   OllamaProvider  a free model running on this computer through Ollama.
+#   GeminiProvider  Google's Gemini API (spec 11e). Off unless LLM_PROVIDER or
+#                   LLM_FALLBACK_PROVIDER is "gemini"; text sent to it leaves the computer.
 #   FailoverProvider  wraps a main and a backup model with a circuit breaker each
 #                   (spec 11a); get_provider() gives it only when a backup is set.
 #
@@ -24,6 +26,7 @@
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass
@@ -1403,6 +1406,353 @@ class OllamaProvider(Provider):
         )
 
 
+# ---------- Gemini (spec 11e) ----------
+
+# Room for any thinking the model still does, on top of the answer's own tokens.
+GEMINI_THINKING_ROOM = 1024
+# A 429 answer is waited out once, only when it says how long (at most 30 s) and the
+# attempt still has that time plus 5 s.
+MOST_RATE_LIMIT_WAIT = 30
+RATE_LIMIT_MARGIN = 5
+RATE_LIMIT_MESSAGE = "Gemini rate limit (429)."
+# Stop reasons that mean Gemini refused to answer.
+GEMINI_REFUSAL_REASONS = ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"]
+# A word from Gemini's answer is shown only when it has this shape (such as
+# INVALID_ARGUMENT); the body's message is never shown: it can repeat the prompt.
+GEMINI_WORD = re.compile(r"[A-Z_]{1,40}")
+# A retryDelay such as "13s" or "1.5s".
+RETRY_DELAY = re.compile(r"([0-9]{1,6})(\.[0-9]{1,9})?s")
+# The "format" values Gemini understands; other formats are left out of the schema
+# (the gateway's own check still enforces them).
+GEMINI_FORMATS = ["date-time", "date", "time"]
+
+
+# The pause before a rate-limited request is sent again. Tests replace it.
+def rate_limit_wait(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+# One word of Gemini's answer, or "" when it does not have the safe shape.
+def gemini_word(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    if GEMINI_WORD.fullmatch(value) is None:
+        return ""
+    return value
+
+
+# ----- the schema: Pydantic's $defs and $ref inlined -----
+
+
+def inline_schema(schema: dict) -> dict:
+    """The schema without $defs and $ref, which Gemini handles poorly.
+
+    Each {"$ref": "#/$defs/Name"} is replaced by a copy of that definition. A "const"
+    becomes a one-value "enum", and a "format" Gemini does not know is left out.
+    """
+    definitions = schema.get("$defs", {})
+    return inline_part(schema, definitions, [])
+
+
+# names_on_the_way are the definitions we are inside, to refuse a schema that refers to
+# itself (it would never end).
+def inline_part(part, definitions: dict, names_on_the_way: list[str]):
+    if isinstance(part, list):
+        items = []
+        for item in part:
+            items.append(inline_part(item, definitions, names_on_the_way))
+        return items
+    if not isinstance(part, dict):
+        return part
+    if "$ref" in part:
+        return inline_reference(part, definitions, names_on_the_way)
+
+    result = {}
+    for key, value in part.items():
+        if key == "$defs":
+            continue
+        if key == "const":
+            result["enum"] = [value]
+        elif key == "format":
+            if value in GEMINI_FORMATS:
+                result["format"] = value
+        elif key == "properties":
+            # The keys here are field names, not keywords: only their schemas change.
+            properties = {}
+            for field_name, field_schema in value.items():
+                properties[field_name] = inline_part(field_schema, definitions, names_on_the_way)
+            result["properties"] = properties
+        elif key in ["enum", "required", "default", "examples"]:
+            # Plain values, not schemas.
+            result[key] = value
+        else:
+            result[key] = inline_part(value, definitions, names_on_the_way)
+    return result
+
+
+def inline_reference(part: dict, definitions: dict, names_on_the_way: list[str]) -> dict:
+    reference = part["$ref"]
+    name = reference.removeprefix("#/$defs/")
+    if name in names_on_the_way:
+        raise ProviderRefused(
+            f"The answer's schema cannot be sent to Gemini: {name} refers to itself."
+        )
+    if name not in definitions:
+        raise ProviderRefused(
+            f"The answer's schema cannot be sent to Gemini: {name} is not defined."
+        )
+    result = inline_part(definitions[name], definitions, names_on_the_way + [name])
+    # Keys next to the $ref (such as a description) are kept on top of the copy.
+    for key, value in part.items():
+        if key == "$ref":
+            continue
+        result[key] = inline_part({key: value}, definitions, names_on_the_way)[key]
+    return result
+
+
+# ----- a 429's delay -----
+
+
+# Whole seconds to wait from a 429 answer, or None when it does not say.
+def retry_delay(response: httpx2.Response) -> int | None:
+    header = response.headers.get("retry-after", "")
+    if header.isascii() and header.isdigit():
+        return int(header)
+    # A date in Retry-After counts as no delay; look for Google's RetryInfo instead.
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return retry_info_delay(body)
+
+
+def retry_info_delay(body) -> int | None:
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return None
+    details = error.get("details")
+    if not isinstance(details, list):
+        return None
+    for detail in details:
+        if not isinstance(detail, dict):
+            continue
+        kind = detail.get("@type", "")
+        if not isinstance(kind, str) or not kind.endswith("google.rpc.RetryInfo"):
+            continue
+        text = detail.get("retryDelay", "")
+        if not isinstance(text, str):
+            return None
+        found = RETRY_DELAY.fullmatch(text)
+        if found is None:
+            return None
+        # "1.5s" is rounded up to 2 whole seconds.
+        return math.ceil(float(text[:-1]))
+    return None
+
+
+# A whole number of tokens from usageMetadata; a missing or odd value counts as 0.
+def token_count(usage: dict, name: str) -> int:
+    value = usage.get(name, 0)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+class GeminiProvider(Provider):
+    """Google's Gemini API (https://ai.google.dev). Off unless chosen in the settings."""
+
+    name = "gemini"
+
+    # transport is only given by tests, to answer without the real Gemini API.
+    def __init__(
+        self,
+        url: str,
+        model: str,
+        api_key: str,
+        transport: httpx2.BaseTransport | None = None,
+    ):
+        self.url = url.rstrip("/")
+        self.model = model
+        # The key lives only in this header, never in the URL: the URL is part of the
+        # breaker's label, of log lines and of error texts.
+        self.api_key_header = {"x-goog-api-key": api_key}
+        self.transport = transport
+
+    # Without the key, so printing the provider never shows it.
+    def __repr__(self) -> str:
+        return f"GeminiProvider(url={self.url!r}, model={self.model!r})"
+
+    def endpoint(self) -> str:
+        return f"{self.url}/v1beta/models/{self.model}:generateContent"
+
+    def request_body(
+        self,
+        prompt: str,
+        schema: dict,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
+    ) -> dict:
+        # No temperature: Google recommends the default for Gemini 3. A retry still
+        # differs, through its own seed (and the gateway's repair note).
+        seed = FIRST_SEED
+        if attempt > 1:
+            seed = FIRST_SEED + attempt
+        return {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": inline_schema(schema),
+                "seed": seed,
+                "maxOutputTokens": answer_tokens + GEMINI_THINKING_ROOM,
+                # As little thinking as possible, so the tokens go to the answer.
+                "thinkingConfig": {"thinkingLevel": "MINIMAL"},
+            },
+        }
+
+    # The whole request is ended after `timeout` seconds, as for Ollama.
+    async def post(self, body: dict, timeout: float) -> httpx2.Response:
+        async with asyncio.timeout(timeout):
+            async with httpx2.AsyncClient(
+                timeout=httpx2.Timeout(timeout), transport=self.transport
+            ) as client:
+                return await client.post(self.endpoint(), json=body, headers=self.api_key_header)
+
+    # One request. Only the kind of an error is named, never its text.
+    def send(self, body: dict, timeout: float) -> httpx2.Response:
+        if timeout <= 0:
+            raise ProviderTimeout("No time was left to ask the language model.")
+        try:
+            return asyncio.run(self.post(body, timeout))
+        except (TimeoutError, httpx2.TimeoutException):
+            raise ProviderTimeout(f"Gemini did not answer within {timeout} seconds.") from None
+        except (httpx2.HTTPError, httpx2.InvalidURL) as error:
+            raise ProviderUnavailable(
+                f"Could not reach Gemini: {type(error).__name__}."
+            ) from None
+
+    # Called only from a thread with no running event loop, like OllamaProvider.complete.
+    # context_tokens is not used: Gemini's window is far larger than our prompts.
+    def complete(
+        self,
+        prompt: str,
+        schema: dict,
+        timeout: float,
+        attempt: int = 1,
+        answer_tokens: int = MAX_ANSWER_TOKENS,
+        context_tokens: int | None = None,
+    ) -> ProviderAnswer:
+        if timeout <= 0:
+            raise ProviderTimeout("No time was left to ask the language model.")
+        body = self.request_body(prompt, schema, attempt, answer_tokens)
+        started = now()
+        response = self.send(body, timeout)
+        if response.status_code == 429:
+            response = self.after_rate_limit(response, body, timeout, started)
+        self.check_status(response)
+        return self.read_answer(response)
+
+    # A 429: wait once when the answer says how long and there is time, then ask again
+    # with the time that is left. Otherwise, or after a second 429, the gateway retries.
+    def after_rate_limit(
+        self, response: httpx2.Response, body: dict, timeout: float, started: float
+    ) -> httpx2.Response:
+        delay = retry_delay(response)
+        if delay is None or delay > MOST_RATE_LIMIT_WAIT:
+            raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
+        time_left = timeout - (now() - started)
+        if time_left < delay + RATE_LIMIT_MARGIN:
+            raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
+        rate_limit_wait(delay)
+        time_left = timeout - (now() - started)
+        second = self.send(body, time_left)
+        if second.status_code == 429:
+            raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
+        return second
+
+    def check_status(self, response: httpx2.Response) -> None:
+        code = response.status_code
+        if code >= 500:
+            raise ProviderUnavailable(f"Gemini answered {code}.")
+        if code < 400:
+            return
+        # Only the status word (such as INVALID_ARGUMENT), never the message.
+        word = ""
+        try:
+            error = response.json().get("error", {})
+            word = gemini_word(error.get("status"))
+        except (ValueError, AttributeError):
+            word = ""
+        if word == "":
+            raise ProviderRefused(f"Gemini answered {code}.")
+        raise ProviderRefused(f"Gemini answered {code} {word}.")
+
+    def read_answer(self, response: httpx2.Response) -> ProviderAnswer:
+        unreadable = "Gemini sent an answer we could not read."
+        try:
+            answer = response.json()
+        except ValueError:
+            raise ProviderUnavailable(unreadable) from None
+        if not isinstance(answer, dict):
+            raise ProviderUnavailable(unreadable)
+
+        feedback = answer.get("promptFeedback")
+        if isinstance(feedback, dict) and feedback.get("blockReason"):
+            reason = gemini_word(feedback.get("blockReason"))
+            raise ProviderRefused(f"Gemini refused the request: {reason or 'BLOCKED'}.")
+
+        candidates = answer.get("candidates")
+        if candidates is None or candidates == []:
+            raise ProviderRefused("Gemini refused the request: NO_ANSWER.")
+        if not isinstance(candidates, list) or not isinstance(candidates[0], dict):
+            raise ProviderUnavailable(unreadable)
+        candidate = candidates[0]
+
+        text = self.answer_text(candidate)
+        if text is None:
+            raise ProviderUnavailable(unreadable)
+        reason = gemini_word(candidate.get("finishReason"))
+        if text == "" and reason in GEMINI_REFUSAL_REASONS:
+            raise ProviderRefused(f"Gemini refused the request: {reason}.")
+
+        usage = answer.get("usageMetadata")
+        if not isinstance(usage, dict):
+            usage = {}
+        tokens_out = token_count(usage, "candidatesTokenCount")
+        tokens_out = tokens_out + token_count(usage, "thoughtsTokenCount")
+        # A candidate with no text for any other reason (MAX_TOKENS, STOP, ...) gives
+        # "", which the gateway counts as invalid output and retries.
+        return ProviderAnswer(
+            text=text,
+            tokens_in=token_count(usage, "promptTokenCount"),
+            tokens_out=tokens_out,
+            model=self.model,
+        )
+
+    # The joined text of the parts that are not thoughts; None when the shape is wrong.
+    def answer_text(self, candidate: dict) -> str | None:
+        content = candidate.get("content", {})
+        if not isinstance(content, dict):
+            return None
+        parts = content.get("parts", [])
+        if not isinstance(parts, list):
+            return None
+        texts = []
+        for part in parts:
+            if not isinstance(part, dict):
+                return None
+            if part.get("thought") is True:
+                continue
+            text = part.get("text")
+            if text is None:
+                continue
+            if not isinstance(text, str):
+                return None
+            texts.append(text)
+        return "".join(texts)
+
+
 # ---------- Embeddings (spec 05) ----------
 
 # nomic-embed-text needs a task prefix in front of every text: one for the
@@ -1684,6 +2034,10 @@ def ask_with_breaker(
 def main_provider(settings) -> Provider:
     if settings.provider == "ollama":
         return OllamaProvider(settings.ollama_url, settings.ollama_model)
+    if settings.provider == "gemini":
+        return GeminiProvider(
+            settings.gemini_url, settings.gemini_model, settings.gemini_api_key
+        )
     return MockProvider(settings.mock_mode)
 
 
@@ -1691,6 +2045,13 @@ def main_provider(settings) -> Provider:
 def backup_provider(settings) -> Provider:
     if settings.fallback_provider == "ollama":
         return OllamaProvider(settings.ollama_fallback_url, settings.ollama_fallback_model)
+    if settings.fallback_provider == "gemini":
+        # A Gemini backup of a Gemini main is its second model; of any other main, the
+        # Gemini main model setting.
+        model = settings.gemini_model
+        if settings.provider == "gemini":
+            model = settings.gemini_fallback_model
+        return GeminiProvider(settings.gemini_url, model, settings.gemini_api_key)
     return MockProvider("normal")
 
 

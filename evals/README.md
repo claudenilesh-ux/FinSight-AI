@@ -12,12 +12,16 @@ Evals check the finished app from the outside, through the real API, with answer
 .venv/bin/python evals/run.py multi_agent --provider ollama  # the multi-agent review with the real model (Mac)
 .venv/bin/python evals/run.py judge --provider ollama        # the memo judge with the real model (Mac)
 .venv/bin/python evals/run.py red_team --provider ollama     # the attacks against the real model (Mac; never gated)
+.venv/bin/python evals/run.py --provider gemini              # explanations with Gemini (Mac, key in .env; also ask, agent,
+                                                             # multi_agent, red_team, judge, one suite at a time)
 .venv/bin/python evals/label_gold.py --labeller "Nilesh"     # label the judge's gold set (a person at a terminal)
 .venv/bin/python evals/run.py --gate        # all suites, then the gate against evals/baseline.json
 .venv/bin/python evals/prove_gate.py        # proof that the gate blocks a worse prompt
 ```
 
 Every run is recorded in the app database (see "Eval history and the gate" below). Add `--no-record` when you only want to see the scores.
+
+**Gemini (spec 11e).** `--provider gemini` works in every form `--provider ollama` does and runs the same real-model rows with the same pass marks; the run is recorded with the provider `gemini` and the `GEMINI_MODEL` name. It needs `GEMINI_API_KEY` in `.env`. Text sent to Gemini leaves the computer, and on Google's unpaid tier Google may use prompts and answers and people may read them, so the evals use only the fictional samples. Run one suite at a time: the key's free quota is shared, and a 429 is waited out once only when Gemini says how long. The red team's two metrics `ollama_not_exercised` and `ollama_critical_high_shown` keep their names (the baseline and the history use them) and mean the run's real model, Ollama or Gemini. The judge's self-preference study stays Ollama only. Like Ollama runs, Gemini runs are never gated, and mock runs stay mock even with `LLM_PROVIDER=gemini` in `.env`.
 
 The evals use the mock language model and the mock embedding model (`mock-hash-v1`), whatever `.env` says. `--embedding ollama` switches the embedding model to Ollama (`OLLAMA_EMBED_MODEL`, default `nomic-embed-text`); it needs `ollama pull nomic-embed-text` first.
 

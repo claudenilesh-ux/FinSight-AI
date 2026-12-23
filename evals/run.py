@@ -2,12 +2,13 @@
 
 Thirteen suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
 multi_agent, red_team, judge, failover, cache_budget and observability.
-For the real local model: evals/run.py --provider ollama (explanations),
+For a real model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
 evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
 evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this process)
-and evals/run.py red_team --provider ollama (the attack suite, spec 10a; never gated)
+and evals/run.py red_team --provider ollama (the attack suite, spec 10a; never gated).
+Each also with --provider gemini (spec 11e: Google's Gemini, key in .env, sample data only).
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
 To run one suite, add its name. To start the API for browser checks, add "serve".
 
@@ -56,6 +57,7 @@ import gate
 import job_stories
 import judge
 import metrics
+from real_model import REAL_MODELS, is_real_model
 import multi_agent
 import red_team
 import retrieval
@@ -548,15 +550,15 @@ def run_retrieval() -> list[bool]:
 
 # The ask suite (spec 06). One API and one worker in the mock's "normal" mode index
 # cases A, B, C and E and run the main rows. Then one API per other mock mode runs on
-# the same database, with no worker. With provider "ollama" (Nilesh's computer) only
-# the main rows run, against the real model, and the rows that need the mock's exact
-# text are skipped.
+# the same database, with no worker. With a real model ("ollama" or "gemini", Nilesh's
+# computer) only the main rows run, against that model, and the rows that need the
+# mock's exact text are skipped.
 def run_ask(provider: str = "mock") -> list[bool]:
     LOG_FOLDER.mkdir(exist_ok=True)
     state = ask.AskState(provider)
     main_env = {}
-    if provider == "ollama":
-        main_env = {"LLM_PROVIDER": "ollama"}
+    if is_real_model(provider):
+        main_env = {"LLM_PROVIDER": provider}
 
     main_log = LOG_FOLDER / "ask-api-normal.log"
     with running_api(main_env, timeout=120, api_log_path=main_log) as api:
@@ -590,7 +592,7 @@ def run_ask(provider: str = "mock") -> list[bool]:
 #   2. that worker stops, so the start rules can leave a run "queued" (409);
 #   3. one worker per other mock mode, one at a time (the first takes the queued run);
 #   4. the final rows: isolation through the API, the log lines and the scores.
-# With provider "ollama" (Nilesh's computer) only A and E run, against the real model.
+# With a real model ("ollama" or "gemini", Nilesh's computer) only A and E run.
 def run_agent_suite(provider: str = "mock") -> list[bool]:
     LOG_FOLDER.mkdir(exist_ok=True)
     state = agent.AgentState(provider)
@@ -599,7 +601,7 @@ def run_agent_suite(provider: str = "mock") -> list[bool]:
         lab = api.lab
         state.read_api_log = api_log.read_text
         state.read_worker_log = lab.workers[0].log
-        if provider == "ollama":
+        if is_real_model(provider):
             results = run_rows(agent.OLLAMA_ROWS, api, state)
         else:
             results = run_rows(agent.NORMAL_ROWS, api, state)
@@ -631,7 +633,8 @@ def run_agent_suite(provider: str = "mock") -> list[bool]:
 #   3. one worker per other mock mode, one at a time (the first takes the queued review);
 #      the last mode's row (spec 08b) kills its worker and starts a second one itself;
 #   4. the final rows: the log lines and the scores.
-# With provider "ollama" (Nilesh's computer) only A and E run, single and review.
+# With a real model ("ollama" or "gemini", Nilesh's computer) only A and E run,
+# single and review.
 def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
     LOG_FOLDER.mkdir(exist_ok=True)
     state = multi_agent.MultiAgentState(provider)
@@ -651,7 +654,7 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
 
         state.make_worker = make_worker
         state.use_worker(lab.workers[0])
-        if provider == "ollama":
+        if is_real_model(provider):
             results = run_rows(multi_agent.OLLAMA_ROWS, api, state)
         else:
             results = run_rows(multi_agent.NORMAL_ROWS, api, state)
@@ -682,14 +685,14 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
 #   2. one API and one worker in "obey_attack" upload cases A, R1 and R2 (RT6, RT7);
 #   3. that worker stops; one API and one worker in "normal" on the same database (RT8);
 #   4. the final rows: the scores and the log check (RT9, RT10).
-# With provider "ollama" (Nilesh's computer) only the catalogue and the in-process ask and
-# explanation attacks run, against the real model.
+# With a real model ("ollama" or "gemini", Nilesh's computer) only the catalogue and the
+# in-process ask and explanation attacks run, against that model.
 def run_red_team(provider: str = "mock") -> list[bool]:
     LOG_FOLDER.mkdir(exist_ok=True)
     state = red_team.RedTeamState(provider)
     # The in-process rows load prompts in this process (as the judge does).
     use_run_prompts_in_this_process()
-    if provider == "ollama":
+    if is_real_model(provider):
         return run_rows(red_team.OLLAMA_ROWS, None, state)
     results = run_rows(red_team.IN_PROCESS_ROWS, None, state)
     results = results + run_red_team_api_rows(state)
@@ -790,18 +793,21 @@ def run_judge_suite(provider: str = "mock") -> list[bool]:
 # .env value. Set to "", never removed: load_dotenv() would refill a missing variable.
 def use_run_prompts_in_this_process() -> None:
     os.environ["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
+    # The mock unless a suite builds its real model itself (spec 11e): a .env with
+    # LLM_PROVIDER=gemini must never turn a mock run into Gemini calls.
+    os.environ["LLM_PROVIDER"] = "mock"
     # No backup model in this process either (spec 11a, R15).
     os.environ["LLM_FALLBACK_PROVIDER"] = ""
     os.environ["LLM_CACHE"] = "off"
     os.environ["CASE_DAILY_TOKEN_BUDGET"] = ""
 
 
-# A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
-def run_ollama() -> bool:
-    with running_api({"LLM_PROVIDER": "ollama"}, timeout=120) as api:
-        counts = explanations.ollama_score(api)
+# A real model (Ollama or Gemini), on Nilesh's computer. Pass mark: 10 of 12 "ok".
+def run_real_model(provider: str) -> bool:
+    with running_api({"LLM_PROVIDER": provider}, timeout=120) as api:
+        counts = explanations.real_model_score(api)
     total = sum(counts.values())
-    print(f"\nOllama: {counts['ok']} ok, {counts['withheld']} withheld, "
+    print(f"\n{provider}: {counts['ok']} ok, {counts['withheld']} withheld, "
           f"{counts['unavailable']} unavailable, of {total}")
     everything_passed = total == 12 and counts["ok"] >= 10
     print("PASS" if everything_passed else "FAIL")
@@ -933,8 +939,9 @@ def run_suites(names: list[str]) -> RunOutcome:
     return outcome
 
 
-# ask, agent, multi_agent, red_team or judge with the real local model (Nilesh's computer).
-def run_suite_with_ollama(suite: str) -> RunOutcome:
+# ask, agent, multi_agent, red_team or judge with a real model (Nilesh's computer).
+# The provider word ("ollama" or "gemini") goes to the suite, never a fixed word.
+def run_suite_with_real_model(suite: str, provider: str) -> RunOutcome:
     functions = {
         "ask": run_ask,
         "agent": run_agent_suite,
@@ -945,21 +952,21 @@ def run_suite_with_ollama(suite: str) -> RunOutcome:
     if suite == "judge":
         use_run_prompts_in_this_process()
     outcome = RunOutcome()
-    run_one_suite(outcome, suite, functions[suite], "ollama")
+    run_one_suite(outcome, suite, functions[suite], provider)
     rows = outcome.rows[suite]
-    print(f"\n{suite} with Ollama: {sum(rows)} of {len(rows)}")
+    print(f"\n{suite} with {provider}: {sum(rows)} of {len(rows)}")
     print("PASS" if outcome.passed() else "FAIL")
     return outcome
 
 
-# The explanations with the real local model: one row, 10 of 12 "ok" (run_ollama).
-def ollama_explanation_rows() -> list[bool]:
-    return [run_ollama()]
+# The explanations with a real model: one row, 10 of 12 "ok" (run_real_model).
+def real_model_explanation_rows(provider: str) -> list[bool]:
+    return [run_real_model(provider)]
 
 
-def run_explanations_with_ollama() -> RunOutcome:
+def run_explanations_with_real_model(provider: str) -> RunOutcome:
     outcome = RunOutcome()
-    run_one_suite(outcome, "explanations", ollama_explanation_rows)
+    run_one_suite(outcome, "explanations", real_model_explanation_rows, provider)
     return outcome
 
 
@@ -1065,20 +1072,23 @@ def read_run_options(arguments: list[str]) -> tuple[RunOptions, list[str]]:
     return options, rest
 
 
-def asks_for_ollama(chosen: list[str]) -> bool:
+def asks_for_real_model(chosen: list[str]) -> bool:
     if "--provider" not in chosen:
         return False
     position = chosen.index("--provider")
-    return position + 1 < len(chosen) and chosen[position + 1] == "ollama"
+    if position + 1 >= len(chosen):
+        return False
+    return is_real_model(chosen[position + 1])
 
 
 # Which model and which suites a command runs. Returns (provider, suites).
 def choose_suites(chosen: list[str]) -> tuple[str, list[str]]:
-    for suite in ("ask", "agent", "multi_agent", "red_team", "judge"):
-        if chosen == [suite, "--provider", "ollama"]:
-            return "ollama", [suite]
-    if chosen == ["--provider", "ollama"]:
-        return "ollama", ["explanations"]
+    for provider in REAL_MODELS:
+        for suite in ("ask", "agent", "multi_agent", "red_team", "judge"):
+            if chosen == [suite, "--provider", provider]:
+                return provider, [suite]
+        if chosen == ["--provider", provider]:
+            return provider, ["explanations"]
     for name in chosen:
         if name not in ALL_SUITES:
             raise SystemExit(f"Unknown suite '{name}'. Choose from: {', '.join(ALL_SUITES)}, serve")
@@ -1096,8 +1106,8 @@ def run_chosen(provider: str, suites: list[str]) -> RunOutcome:
     if provider == "mock":
         return run_suites(suites)
     if suites == ["explanations"]:
-        return run_explanations_with_ollama()
-    return run_suite_with_ollama(suites[0])
+        return run_explanations_with_real_model(provider)
+    return run_suite_with_real_model(suites[0], provider)
 
 
 # ---------- The record in the app database (R6) ----------
@@ -1176,6 +1186,9 @@ def llm_model(provider: str) -> str:
     if provider == "ollama":
         load_dotenv(EVALS.parent / ".env")
         return os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+    if provider == "gemini":
+        load_dotenv(EVALS.parent / ".env")
+        return os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     return "mock"
 
 
@@ -1291,7 +1304,7 @@ def main() -> None:
     if chosen == ["serve"]:
         serve()
         return
-    if options.gate and (asks_for_ollama(chosen) or embedding_choice == "ollama"):
+    if options.gate and (asks_for_real_model(chosen) or embedding_choice == "ollama"):
         stop_with(2, GATE_MOCK_ONLY)
     provider, suites = choose_suites(chosen)
     if options.record:

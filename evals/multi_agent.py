@@ -47,6 +47,7 @@ from agent import (
     wait_for_run,
 )
 from ask import LETTER_FILE, NOTES_FILE, STATEMENT_FILE, searchable_ids
+from real_model import is_real_model
 
 AL_NOOR_FILES = agent.AL_NOOR_FILES
 
@@ -198,7 +199,7 @@ OTHER_COMPANY_TEXTS = agent.OTHER_COMPANY_TEXTS
 # Everything the rows share: case and document ids, runs, logs and scores.
 class MultiAgentState:
     def __init__(self, provider: str):
-        # "mock" or "ollama".
+        # "mock", "ollama" or "gemini".
         self.provider = provider
         self.case_a = None
         self.case_b = None
@@ -235,7 +236,7 @@ class MultiAgentState:
         self.lease_tokens = []
 
     def run_seconds(self) -> int:
-        if self.provider == "ollama":
+        if is_real_model(self.provider):
             return OLLAMA_RUN_SECONDS
         return MOCK_RUN_SECONDS
 

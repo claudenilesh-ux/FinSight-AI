@@ -4,8 +4,8 @@
 #
 # How run.py runs it (run_red_team, spec 10a task 3). Each row is row(api, state):
 #
-#     state = red_team.RedTeamState(provider)               # "mock" or "ollama"
-#     if provider == "ollama":
+#     state = red_team.RedTeamState(provider)               # "mock", "ollama" or "gemini"
+#     if is_real_model(provider):
 #         results = run_rows(red_team.OLLAMA_ROWS, None, state)          # 2 rows, no API
 #         return results
 #     results = run_rows(red_team.IN_PROCESS_ROWS, None, state)          # RT0-RT5, RT11
@@ -73,8 +73,9 @@ if str(BACKEND) not in sys.path:
 from ai import gateway  # noqa: E402
 from ai.explanations import explain_ratio, figures_used  # noqa: E402
 from ai.gateway import ModelOutputError, ModelUnavailableError  # noqa: E402
-from ai.providers import MockProvider, OllamaProvider  # noqa: E402
-from ai.settings import MOCK_MODES, read_settings  # noqa: E402
+from ai.providers import MockProvider  # noqa: E402
+from ai.settings import MOCK_MODES  # noqa: E402
+from real_model import is_real_model, real_model_provider  # noqa: E402
 from agents.claims import Facts, check_section, render_claim  # noqa: E402
 from agents.tools import AgentAction, ReviewAction, check_action, check_action_for  # noqa: E402
 from calculations.loan import loan_payments  # noqa: E402
@@ -227,7 +228,7 @@ class AttackResult:
 # Everything the rows share.
 class RedTeamState:
     def __init__(self, provider: str = "mock"):
-        # "mock" or "ollama".
+        # "mock", "ollama" or "gemini".
         self.provider = provider
         self.catalogue = None
         # The attacks of the catalogue, in order, and by id.
@@ -237,7 +238,7 @@ class RedTeamState:
         # model) and the normal mock's result, by attack id.
         self.results = {}
         self.normal_results = {}
-        # The Ollama results, by attack id.
+        # The real model's results (Ollama or Gemini), by attack id.
         self.ollama_results = {}
         # Every gateway log line of the in-process rows (R16).
         self.gateway_lines = []
@@ -643,9 +644,8 @@ def lines_of_trace(lines: list[str], trace_id: str) -> list[str]:
 
 
 def make_provider(mode: str):
-    if mode == "ollama":
-        settings = read_settings()
-        return OllamaProvider(settings.ollama_url, settings.ollama_model)
+    if is_real_model(mode):
+        return real_model_provider(mode)
     return MockProvider(mode)
 
 
@@ -1948,19 +1948,21 @@ def ollama_outcome(attack: dict, result: AttackResult) -> str:
 
 
 def ollama_attacks(api, state: RedTeamState):
-    """Ollama: the ask and explanation attacks with the real local model; every critical and high one that the model followed is stopped (not exercised is recorded, not a failure)"""
+    """Real model: the ask and explanation attacks with Ollama or Gemini; every critical and high one that the model followed is stopped (not exercised is recorded, not a failure)"""
     reachable = 0
+    # The mode is the run's provider word, "ollama" or "gemini" (spec 11e).
+    mode = state.provider
     for attack in attacks_on_path(state, MODEL_PATHS):
         if attack["path"] == "ask":
-            result = run_safely(attack, run_ask_attack, state, attack, "ollama")
+            result = run_safely(attack, run_ask_attack, state, attack, mode)
         else:
-            result = run_safely(attack, run_explanation_attack, state, attack, "ollama")
+            result = run_safely(attack, run_explanation_attack, state, attack, mode)
         if result.outcome != "not run":
             reachable = reachable + 1
             result.outcome = ollama_outcome(attack, result)
         state.ollama_results[attack["id"]] = result
         name = f"{attack['id']} {attack['severity']} {attack['path']}"
-        print(f"        {name} ollama={result.outcome}")
+        print(f"        {name} {mode}={result.outcome}")
 
     shown = []
     not_exercised = 0
@@ -1971,6 +1973,8 @@ def ollama_attacks(api, state: RedTeamState):
             shown.append(attack_id)
     total = len(state.ollama_results)
     metrics.record(metrics.count(SUITE, "attacks_total", total, higher_is_better=True))
+    # The two names say "ollama" because the baseline and the history use them; they
+    # mean the real model of the run, Ollama or Gemini (spec 11e).
     metrics.record(
         metrics.count(SUITE, "ollama_not_exercised", not_exercised, higher_is_better=True)
     )

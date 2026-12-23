@@ -6,14 +6,17 @@
 import logging
 import math
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-PROVIDERS = ["mock", "ollama"]
+PROVIDERS = ["mock", "ollama", "gemini"]
 # The first four are spec 03's; the next five break one rule of an answer (spec 06, R17);
 # the next five break one rule of the memo agent (spec 07, R19); the next three break
 # one rule of the multi-agent review (spec 08a, R17); the next one slows the cash flow
@@ -45,13 +48,26 @@ MOCK_MODES = [
     "obey_attack",
 ]
 # The backup model (spec 11a): "" means none, the default.
-FALLBACK_PROVIDERS = ["", "mock", "ollama"]
+FALLBACK_PROVIDERS = ["", "mock", "ollama", "gemini"]
 SAME_FALLBACK_MESSAGE = "LLM_FALLBACK_PROVIDER must be a different model from LLM_PROVIDER."
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
 # The answer cache and the daily budget of each case (spec 11b).
 CACHE_SWITCH = ["on", "off"]
 MOST_CACHE_SECONDS = 604_800  # one week
 MOST_CASE_BUDGET = 100_000_000
+# Gemini (spec 11e). The key is needed only when Gemini is chosen.
+GEMINI_KEY_MESSAGE = (
+    "GEMINI_API_KEY is needed when LLM_PROVIDER or LLM_FALLBACK_PROVIDER is gemini."
+)
+FEWEST_KEY_CHARACTERS = 20
+MOST_KEY_CHARACTERS = 200
+# A model name goes into the URL path, so only these characters are allowed.
+GEMINI_MODEL_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,100}")
+# A price: plain digits with at most one point (no sign, exponent, nan or inf).
+PRICE_PATTERN = re.compile(r"[0-9]+(\.[0-9]+)?")
+MOST_PRICE = Decimal("1000")
+LOOPBACK_HOSTS = ["127.0.0.1", "localhost"]
+DEFAULT_GEMINI_URL = "https://generativelanguage.googleapis.com"
 # The longest embedding model name: the length of case_documents.search_model (spec 05).
 MOST_MODEL_NAME_CHARACTERS = 100
 
@@ -66,7 +82,7 @@ class SettingsError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    provider: str  # "mock" (no network, the default) or "ollama" (free local model)
+    provider: str  # "mock" (no network, the default), "ollama" (free local) or "gemini"
     mock_mode: str  # how the mock behaves, see providers.py
     ollama_url: str
     ollama_model: str
@@ -85,6 +101,13 @@ class Settings:
     cache_on: bool = False
     cache_ttl_seconds: int = 86_400
     case_daily_token_budget: int | None = None
+    # Spec 11e: Gemini. repr=False keeps the key out of every printed Settings.
+    gemini_api_key: str = field(default="", repr=False)
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = "gemini-3.1-flash-lite"
+    gemini_url: str = DEFAULT_GEMINI_URL
+    gemini_price_in: Decimal = Decimal("0")  # US dollars per million tokens in
+    gemini_price_out: Decimal = Decimal("0")  # US dollars per million tokens out
 
 
 # Read a setting that must be a number above zero.
@@ -151,6 +174,83 @@ def plain_url(url: str) -> str:
     return url.rstrip("/")
 
 
+# ---------- Gemini (spec 11e) ----------
+
+
+# Read GEMINI_API_KEY. A message never shows the value.
+def read_gemini_key() -> str:
+    key = os.environ.get("GEMINI_API_KEY", "")
+    if key == "":
+        raise SettingsError(GEMINI_KEY_MESSAGE)
+    message = (
+        f"GEMINI_API_KEY must be {FEWEST_KEY_CHARACTERS} to {MOST_KEY_CHARACTERS} "
+        "printable characters with no space."
+    )
+    if len(key) < FEWEST_KEY_CHARACTERS or len(key) > MOST_KEY_CHARACTERS:
+        raise SettingsError(message)
+    for character in key:
+        # Printable ASCII without the space: "!" (33) to "~" (126).
+        if ord(character) < 33 or ord(character) > 126:
+            raise SettingsError(message)
+    return key
+
+
+# A Gemini model name: it goes into the URL path, so only safe characters.
+def read_gemini_model(name: str, default: str) -> str:
+    model = os.environ.get(name, default)
+    if GEMINI_MODEL_PATTERN.fullmatch(model) is None:
+        raise SettingsError(
+            f"{name} must be 1 to 100 letters, digits, '.', '-' or '_', not '{model}'."
+        )
+    return model
+
+
+# https only, except http to this computer (tests); no user, password, query or fragment.
+def read_gemini_url() -> str:
+    url = os.environ.get("GEMINI_URL", DEFAULT_GEMINI_URL)
+    message = (
+        "GEMINI_URL must be an https address with no user, password, query or fragment "
+        "(http only to 127.0.0.1 or localhost)."
+    )
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise SettingsError(message) from None
+    if parts.hostname is None or parts.hostname == "":
+        raise SettingsError(message)
+    if parts.username is not None or parts.password is not None:
+        raise SettingsError(message)
+    if parts.query != "" or parts.fragment != "":
+        raise SettingsError(message)
+    if port == 0:
+        raise SettingsError(message)
+    if parts.scheme == "https":
+        return plain_url(url)
+    if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
+        return plain_url(url)
+    raise SettingsError(message)
+
+
+# A price per million tokens: empty is 0; else plain digits with at most one point,
+# from 0 to 1000. Decimal, because it is money.
+def read_price(name: str) -> Decimal:
+    text = os.environ.get(name, "")
+    if text == "":
+        return Decimal("0")
+    message = (
+        f"{name} must be a number of US dollars from 0 to 1000, such as 0.075, not '{text}'."
+    )
+    if not text.isascii():
+        raise SettingsError(message)
+    if PRICE_PATTERN.fullmatch(text) is None:
+        raise SettingsError(message)
+    price = Decimal(text)
+    if price > MOST_PRICE:
+        raise SettingsError(message)
+    return price
+
+
 # Spec 11a, R2: the backup must be another model than the main one.
 def check_fallback_differs(
     provider: str, fallback: str, url: str, model: str, fallback_url: str, fallback_model: str
@@ -159,6 +259,11 @@ def check_fallback_differs(
         return
     if fallback == "mock":
         raise SettingsError(SAME_FALLBACK_MESSAGE)
+    if fallback == "gemini":
+        # Spec 11e: Gemini has one URL, so only the two model names are compared.
+        if model == fallback_model:
+            raise SettingsError(SAME_FALLBACK_MESSAGE)
+        return
     same_url = plain_url(url) == plain_url(fallback_url)
     same_model = model == fallback_model
     if same_url and same_model:
@@ -217,7 +322,7 @@ def read_settings() -> Settings:
     fallback_provider = os.environ.get("LLM_FALLBACK_PROVIDER", "")
     if fallback_provider not in FALLBACK_PROVIDERS:
         raise SettingsError(
-            "LLM_FALLBACK_PROVIDER must be empty, mock or ollama, "
+            "LLM_FALLBACK_PROVIDER must be empty, mock, ollama or gemini, "
             f"not '{fallback_provider}'."
         )
     ollama_url = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
@@ -226,9 +331,30 @@ def read_settings() -> Settings:
     fallback_url = os.environ.get("OLLAMA_FALLBACK_URL", "")
     if fallback_url == "":
         fallback_url = ollama_url
-    check_fallback_differs(
-        provider, fallback_provider, ollama_url, ollama_model, fallback_url, fallback_model
-    )
+
+    # Spec 11e: the Gemini settings, read only when Gemini is chosen, so a mock or
+    # Ollama setup never needs a key.
+    gemini_key = ""
+    gemini_model = "gemini-3.5-flash-lite"
+    gemini_fallback_model = "gemini-3.1-flash-lite"
+    gemini_url = DEFAULT_GEMINI_URL
+    uses_gemini = False
+    if provider == "gemini" or fallback_provider == "gemini":
+        uses_gemini = True
+    if uses_gemini:
+        gemini_key = read_gemini_key()
+        gemini_model = read_gemini_model("GEMINI_MODEL", gemini_model)
+        gemini_fallback_model = read_gemini_model("GEMINI_FALLBACK_MODEL", gemini_fallback_model)
+        gemini_url = read_gemini_url()
+
+    if provider == "gemini":
+        check_fallback_differs(
+            provider, fallback_provider, gemini_url, gemini_model, gemini_url, gemini_fallback_model
+        )
+    else:
+        check_fallback_differs(
+            provider, fallback_provider, ollama_url, ollama_model, fallback_url, fallback_model
+        )
 
     return Settings(
         provider=provider,
@@ -251,4 +377,10 @@ def read_settings() -> Settings:
         case_daily_token_budget=read_whole_number(
             "CASE_DAILY_TOKEN_BUDGET", "1000000", MOST_CASE_BUDGET, empty_means_none=True
         ),
+        gemini_api_key=gemini_key,
+        gemini_model=gemini_model,
+        gemini_fallback_model=gemini_fallback_model,
+        gemini_url=gemini_url,
+        gemini_price_in=read_price("GEMINI_PRICE_IN_PER_MILLION"),
+        gemini_price_out=read_price("GEMINI_PRICE_OUT_PER_MILLION"),
     )

@@ -80,7 +80,7 @@ def test_ollama_is_chosen_by_setting(monkeypatch):
 @pytest.mark.parametrize(
     "name, value, message",
     [
-        ("LLM_PROVIDER", "olama", "LLM_PROVIDER must be one of mock, ollama, not 'olama'"),
+        ("LLM_PROVIDER", "olama", "LLM_PROVIDER must be one of mock, ollama, gemini, not 'olama'"),
         ("LLM_MOCK_MODE", "fast", "LLM_MOCK_MODE must be one of"),
         ("LLM_TIMEOUT_SECONDS", "soon", "LLM_TIMEOUT_SECONDS must be a number"),
         ("LLM_DEADLINE_SECONDS", "0", "LLM_DEADLINE_SECONDS must be above zero"),
