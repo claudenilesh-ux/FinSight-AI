@@ -8,6 +8,7 @@ import asyncio
 import socket
 import threading
 import time
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 
 import database.connection
 import worker
-from database.connection import API_QUERY_SECONDS, engine, new_engine
+from database.connection import API_QUERY_SECONDS, STILL_WORKING, engine, new_engine
 from database.limited_connection import EXTRA_WAIT_SECONDS, connect_with_limit
 from database.tables import DocumentRow
 from jobs.time_limits import DATABASE_WORK_SECONDS
@@ -158,6 +159,26 @@ def test_a_slow_query_is_stopped_by_the_database(monkeypatch):
     limited.dispose()
 
 
+# The worker holds the document's row while it saves a big file. The database works, so
+# the person must not read that it is down.
+def test_a_file_that_is_being_saved_has_its_own_message(monkeypatch):
+    case_id = new_case()
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    monkeypatch.setattr(database.connection, "query_seconds", TEST_SECONDS)
+    limited = new_engine(engine.url)
+    monkeypatch.setattr(database.connection, "engine", limited)
+    with Session(engine) as saving:
+        saving.get(DocumentRow, UUID(document_id), with_for_update=True)
+        response = client.delete(f"/cases/{case_id}/documents/{document_id}")
+    limited.dispose()
+    assert response.status_code == 503
+    assert response.json() == {"detail": STILL_WORKING}
+    assert count_rows(DocumentRow) == 1
+    # The save is over: now the delete works.
+    monkeypatch.undo()
+    assert client.delete(f"/cases/{case_id}/documents/{document_id}").status_code == 204
+
+
 # ---------- The limits ----------
 
 
@@ -168,6 +189,7 @@ def test_options_in_the_address_are_kept():
     with connection:
         assert connection.execute("SHOW application_name").fetchone() == ("kept",)
         assert connection.execute("SHOW statement_timeout").fetchone() == ("1s",)
+        assert connection.execute("SHOW lock_timeout").fetchone() == ("800ms",)
 
 
 # The API gives up before the worker does: a person waits for it.

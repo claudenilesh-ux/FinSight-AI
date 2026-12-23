@@ -7,6 +7,7 @@ from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import Depends
+from psycopg.errors import LockNotAvailable
 from sqlalchemy import URL, Engine, create_engine, event, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
@@ -81,6 +82,19 @@ def database_is_reachable(engine_to_check: Engine = health_engine) -> bool:
 # What a person sees when the database does not work. It does not say "nothing was saved":
 # when the connection breaks while the database confirms a save, we cannot know.
 DATABASE_DOWN = "The database is not available right now. Please try again in a minute."
+
+# What a person sees when another step holds the row they want to change, for example the
+# worker is saving a big file that they want to delete.
+STILL_WORKING = "The app is still working on this. Please try again in a minute."
+
+
+# The sentence for one of the errors below.
+def try_again_message(error: Exception) -> str:
+    # error.orig is the error of the database driver.
+    if isinstance(getattr(error, "orig", None), LockNotAvailable):
+        return STILL_WORKING
+    return DATABASE_DOWN
+
 
 # The errors that mean "the database itself has a problem", so trying again can help:
 #   OperationalError   it cannot be reached, it stopped or froze during our work, or it is overloaded

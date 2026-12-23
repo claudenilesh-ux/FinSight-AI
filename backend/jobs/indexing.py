@@ -24,6 +24,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from arq import Retry
+from psycopg.errors import QueryCanceled
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import DataError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -53,6 +54,9 @@ INDEX_BUSY_RETRY_SPREAD_SECONDS = 5
 INDEX_ARQ_MOST_TRIES = 500
 # The most chunks one document may have (bounds the embedding work).
 MOST_CHUNKS = 3000
+# Chunks are sent to the database in parts of this many, all in one transaction. The search
+# index makes each row slow, and one query has a time limit (worker.py, startup).
+CHUNKS_PER_QUERY = 200
 MOST_SEARCH_TRIES = 3
 # Wait this long before trying again after a database or model error.
 INDEX_RETRY_SECONDS = 10
@@ -231,6 +235,9 @@ def save_chunks(
             embedding_model=model,
         )
         session.add(chunk)
+        # flush sends the rows; only the commit at the end really saves them.
+        if (number + 1) % CHUNKS_PER_QUERY == 0:
+            session.flush()
 
     document.search_status = "indexed"
     document.search_model = model
@@ -467,6 +474,10 @@ async def save_index(document_id: UUID, outcome: StepFourOutcome, model: str, tr
         # counted: retried like a failed embedding, then "failed" on try 3 (R12).
         return await after_failed_embedding(document_id, tries, error, model)
     except SQLAlchemyError as error:
+        if isinstance(getattr(error, "orig", None), QueryCanceled):
+            # The save took too long and the database stopped it. It would probably take
+            # as long again, so this try stays counted: never an endless loop.
+            return await after_failed_embedding(document_id, tries, error, model)
         # The vectors were made; only the database failed. The try is given back.
         logger.warning("Database error saving the chunks of document %s: %s", document_id, type(error).__name__)
         return await give_back_and_retry(document_id)

@@ -783,6 +783,42 @@ def test_a_data_error_while_saving_counts_the_try(monkeypatch):
     assert get_document(document_id).search_tries == 1
 
 
+# A save that takes longer than the time limit would take as long again, so it counts too.
+def test_a_save_stopped_by_the_time_limit_counts_the_try(monkeypatch):
+    def too_slow(session, document_id, drafts, vectors, model):
+        session.execute(text("SET LOCAL statement_timeout = 50"))
+        session.execute(text("SELECT pg_sleep(5)"))
+
+    document_id = new_ready_document(new_case())
+    monkeypatch.setattr(jobs.indexing, "save_chunks", too_slow)
+    for expected_tries in [1, 2]:
+        with pytest.raises(Retry):
+            run_index(make_ctx(FakeEmbedder()), document_id)
+        assert get_document(document_id).search_tries == expected_tries
+    assert run_index(make_ctx(FakeEmbedder()), document_id) == "failed"
+
+
+# A big document is sent in several short queries, still in one transaction: when the last
+# part fails, the parts before it are undone too.
+def test_chunks_are_sent_in_parts_and_saved_all_or_nothing(monkeypatch):
+    monkeypatch.setattr(jobs.indexing, "CHUNKS_PER_QUERY", 2)
+    document_id = new_ready_document(new_case())
+    drafts = []
+    vectors = []
+    for number in range(5):
+        drafts.append(ChunkDraft(page_number=1, chunk_index=number, section=None, text=f"chunk {number}"))
+        vectors.append(mock_vector(f"chunk {number}"))
+    good_vector = vectors[4]
+    vectors[4] = [1e39] * len(good_vector)
+    with pytest.raises(DataError):
+        run_write(save_chunks, document_id, drafts, vectors, MOCK_EMBEDDING_MODEL)
+    assert count_chunks(document_id) == 0
+
+    vectors[4] = good_vector
+    assert run_write(save_chunks, document_id, drafts, vectors, MOCK_EMBEDDING_MODEL) == "indexed"
+    assert count_chunks(document_id) == 5
+
+
 def test_a_data_error_while_saving_on_try_3_fails_the_document(monkeypatch, caplog):
     case_id = new_case()
     document_id = new_ready_document(case_id)

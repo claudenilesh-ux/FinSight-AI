@@ -12,6 +12,11 @@ from typing import Any
 import psycopg
 from psycopg import errors
 
+# A query may also wait because another transaction is changing the same row. That is not a
+# broken database, so it ends a little earlier, with its own error (LockNotAvailable):
+# the API can then say what is really going on.
+LOCK_WAIT_PART = 0.8
+
 # How much longer we wait than the database's own limit.
 EXTRA_WAIT_SECONDS = 2
 
@@ -43,7 +48,8 @@ def connect_with_limit(seconds: float, *arguments, **settings) -> LimitedConnect
     # Keep options that are already there. The last one wins, so ours comes last.
     options = settings.pop("options", None) or ""
     milliseconds = int(seconds * 1000)
-    options = f"{options} -c statement_timeout={milliseconds}".strip()
-    connection = LimitedConnection.connect(*arguments, options=options, **settings)
+    lock_milliseconds = int(milliseconds * LOCK_WAIT_PART)
+    options = f"{options} -c statement_timeout={milliseconds} -c lock_timeout={lock_milliseconds}"
+    connection = LimitedConnection.connect(*arguments, options=options.strip(), **settings)
     connection.most_wait_seconds = seconds + EXTRA_WAIT_SECONDS
     return connection
