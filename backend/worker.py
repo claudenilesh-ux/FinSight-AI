@@ -149,6 +149,10 @@ async def startup(ctx: dict) -> None:
 # Runs when the worker is asked to stop. arq calls shutdown (below) only after it has
 # talked to Redis, so while Redis is away the reading processes are stopped here.
 def stop_pool_without_redis(ctx: dict, main_task: asyncio.Task) -> None:
+    # Not cancelled: the worker stops because of an error, and arq first lets the running
+    # reads finish and be saved.
+    if not main_task.cancelled():
+        return
     if WAIT_FOR_REDIS.away and "shared_pool" in ctx:
         stop_pool(ctx["shared_pool"].pool)
 

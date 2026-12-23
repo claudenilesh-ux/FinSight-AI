@@ -84,11 +84,20 @@ class WaitForRedis(Retry):
                 # A wrong password. Waiting would not help.
                 raise
             except REDIS_AWAY_ERRORS as error:
-                await fail(error)
+                await self.clean_up(fail, error)
                 if not self.waiting:
                     raise
                 self.note_away(error)
                 await asyncio.sleep(SECONDS_BETWEEN_TRIES)
+
+    # Closing a broken connection can fail too, for example when it takes too long.
+    # That must not end the waiting.
+    async def clean_up(self, fail, error: Exception) -> None:
+        try:
+            await fail(error)
+        except REDIS_AWAY_ERRORS:
+            if not self.waiting:
+                raise
 
     def note_away(self, error: Exception) -> None:
         if not self.away:

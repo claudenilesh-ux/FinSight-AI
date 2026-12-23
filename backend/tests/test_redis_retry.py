@@ -12,7 +12,7 @@ from arq import cron
 
 import worker
 from jobs import redis_retry
-from jobs.documents import sweep_documents
+from jobs.documents import SharedPool, sweep_documents
 from jobs.redis_retry import WaitForRedis, worker_redis_settings
 
 
@@ -62,6 +62,42 @@ def test_a_failed_command_is_tried_until_redis_is_back(error):
     assert asyncio.run(waiting.call_with_retry(command.do, command.fail)) == "PONG"
     assert command.calls == 21
     assert command.clean_ups == 20
+
+
+def test_a_failed_clean_up_does_not_end_the_waiting():
+    async def fail(error: Exception) -> None:
+        raise redis.TimeoutError("Timed out closing connection")
+
+    command = FakeCommand([redis.ConnectionError("down")] * 3)
+    waiting = WaitForRedis()
+    waiting.waiting = True
+    assert asyncio.run(waiting.call_with_retry(command.do, fail)) == "PONG"
+    assert command.calls == 4
+
+
+# While Redis is away, only a worker that was asked to stop ends its reading processes.
+# After an error, arq lets the running reads finish first.
+@pytest.mark.parametrize("asked_to_stop", [True, False])
+def test_the_reading_processes_are_stopped_only_when_asked(monkeypatch, asked_to_stop):
+    stopped = []
+    monkeypatch.setattr(worker, "stop_pool", stopped.append)
+    monkeypatch.setattr(worker.WAIT_FOR_REDIS, "away", True)
+
+    async def fail() -> None:
+        raise redis.AuthenticationError("wrong password")
+
+    async def run() -> asyncio.Task:
+        main_task = asyncio.create_task(fail())
+        if asked_to_stop:
+            main_task.cancel()
+        await asyncio.gather(main_task, return_exceptions=True)
+        return main_task
+
+    worker.stop_pool_without_redis({"shared_pool": SharedPool("the pool")}, asyncio.run(run()))
+    if asked_to_stop:
+        assert stopped == ["the pool"]
+    else:
+        assert stopped == []
 
 
 @pytest.mark.parametrize("error", [redis.AuthenticationError("wrong password"), redis.ResponseError("bad command")])
