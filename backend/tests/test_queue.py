@@ -226,7 +226,8 @@ def test_worker_settings():
     assert settings.job_timeout == 570
     assert settings.on_startup is worker.startup
     assert settings.on_shutdown is worker.shutdown
-    # The worker uses the Redis database from REDIS_URL, with arq's own retry defaults.
+    # The worker uses the Redis database from REDIS_URL, and waits when Redis is away
+    # (test_redis_retry.py).
     assert settings.redis_settings.database == 3
     assert settings.redis_settings.conn_retries == RedisSettings().conn_retries
 

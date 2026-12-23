@@ -102,7 +102,7 @@ The other rows are extended: A's normal review has `resumes` 0 and its `agent ru
 
 The jobs suite's killed-worker story waits up to 360 s (was 270 s): the review's arq timeout with its checkpoint saves makes the worker lock 310 s at the story's settings.
 
-Two stories make Redis fail in the middle of a job. Their worker reaches Redis through a gate (`redis_gate.py`). Closing the gate cuts the worker's connections and refuses new ones, the same as a stopped Redis, while the real Redis keeps running for everyone else. In the second story the evals' Redis database is also emptied. Both move a document's time back in the database instead of waiting for the sweep's limits.
+Three stories make Redis fail: in the middle of a job, together with the worker and with its data lost, and while the worker is being stopped. Their worker reaches Redis through a gate (`redis_gate.py`). Closing the gate cuts the worker's connections and refuses new ones, the same as a stopped Redis, while the real Redis keeps running for everyone else. The stories move a document's time back in the database instead of waiting for the sweep's limits.
 
 ## Eval history and the gate (spec 09a)
 
