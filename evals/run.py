@@ -76,7 +76,7 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "red_team", "judge", "failover",
+    "agent", "multi_agent", "failover", "red_team", "judge",
 ]  # fmt: skip
 # The suites that start their own APIs and workers (the rest share one API), and the
 # judge, which runs in this process with no API, worker, database or Redis (spec 09b).
@@ -731,6 +731,7 @@ def run_red_team_normal_rows(lab: JobLab, state) -> list[bool]:
 # The failover suite (spec 11a). It runs in this process, with a fake clock: no API,
 # no worker, no database. Its rows are in failover.py.
 def run_failover_suite() -> list[bool]:
+    use_run_prompts_in_this_process()
     state = failover.FailoverState()
     try:
         results = run_rows(failover.ROWS, None, state)
@@ -872,6 +873,8 @@ def run_suites(names: list[str]) -> RunOutcome:
         ("ask", run_ask),
         ("agent", run_agent_suite),
         ("multi_agent", run_multi_agent_suite),
+        # Spec 11a: model failover, in this process with a fake clock.
+        ("failover", run_failover_suite),
         ("red_team", run_red_team),
     ]
     for suite, function in later_suites:
@@ -884,12 +887,6 @@ def run_suites(names: list[str]) -> RunOutcome:
         print("\njudge")
         use_run_prompts_in_this_process()
         run_one_suite(outcome, "judge", run_judge_suite)
-
-    # Spec 11a: model failover, in this process with a fake clock.
-    if "failover" in names:
-        print("\nfailover")
-        use_run_prompts_in_this_process()
-        run_one_suite(outcome, "failover", run_failover_suite)
 
     print_scores(outcome)
     return outcome
