@@ -5,7 +5,7 @@ from threading import Lock
 
 import pymupdf
 
-from pdf.hidden import hidden_spans
+from pdf.hidden import CHAR_BOX, CHAR_CODE, scan_page
 
 MAX_PAGES = 200
 
@@ -146,6 +146,50 @@ def bands_of_page(spans: list) -> list[pymupdf.Rect]:
     return bands
 
 
+# ---------- A redaction must never touch visible text (PR review finding 3) ----------
+#
+# A redaction removes every character it touches. Hidden text drawn over a visible
+# line (1-point letters over "Revenue 4,200", or a white-out correction) would take
+# visible characters with it: "venue 4,200", or a figure with fewer digits. So when
+# a band touches a visible character, the page loses all of its text instead, and
+# it is listed with the kind "overlap": the analyst reviews it, and no figure is
+# read from it.
+
+OVERLAP = "overlap"
+# A page whose hidden-text check was skipped (too many pairs, see pdf/hidden.py).
+TOO_COMPLEX = "too_complex"
+
+
+# True when a band shares some area with a visible character that is not a space.
+def band_touches_span(band: pymupdf.Rect, span: dict) -> bool:
+    if not band.intersects(pymupdf.Rect(span["bbox"])):
+        return False
+    for char in span["chars"]:
+        if chr(char[CHAR_CODE]).isspace():
+            continue
+        if band.intersects(pymupdf.Rect(char[CHAR_BOX])):
+            return True
+    return False
+
+
+# True when any band touches any visible character of the page.
+def bands_touch_visible_text(bands: list, visible_spans: list) -> bool:
+    for band in bands:
+        for span in visible_spans:
+            if band_touches_span(band, span):
+                return True
+    return False
+
+
+# The kinds, with one more kind added, sorted and without repeats.
+def kinds_with(kinds: list[str], extra: str) -> list[str]:
+    together = list(kinds)
+    if extra not in together:
+        together.append(extra)
+    together.sort()
+    return together
+
+
 # Remove the hidden text inside the bands from this in-memory page. Pictures and
 # lines stay; the file itself is never changed.
 def remove_text(page: pymupdf.Page, bands: list) -> None:
@@ -170,15 +214,24 @@ def kinds_of(spans: list) -> list[str]:
 
 # Read one page without the text a person cannot see. A page with no hidden text
 # is read exactly as page_text reads it; it is never redacted.
+# Three cases give the page no text at all (it is still listed with its kinds):
+# a page too complex to check, a page that would need too many redactions, and a
+# page where a redaction would touch visible text (kind "overlap").
 def read_page(page: pymupdf.Page) -> PageRead:
-    spans = hidden_spans(page)
+    scan = scan_page(page)
+    spans = scan.hidden
     if not spans:
         return PageRead(text=page_text(page), hidden_kinds=[])
+    kinds = kinds_of(spans)
+    if TOO_COMPLEX in kinds:
+        return PageRead(text="", hidden_kinds=kinds)
     bands = bands_of_page(spans)
     if len(bands) > MAX_BANDS:
-        return PageRead(text="", hidden_kinds=kinds_of(spans))
+        return PageRead(text="", hidden_kinds=kinds)
+    if bands_touch_visible_text(bands, scan.visible):
+        return PageRead(text="", hidden_kinds=kinds_with(kinds, OVERLAP))
     remove_text(page, bands)
-    return PageRead(text=page_text(page), hidden_kinds=kinds_of(spans))
+    return PageRead(text=page_text(page), hidden_kinds=kinds)
 
 
 # Every real PDF starts with these characters. The file name alone proves nothing.

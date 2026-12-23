@@ -10,6 +10,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 
+import pdf.hidden
 import pdf.reader
 from pdf.hidden import HiddenSpan, hidden_spans
 from pdf.parallel import read_range
@@ -270,13 +271,23 @@ def test_text_under_a_dark_bar_drawn_after_it_is_covered():
     assert kinds_on(reopened(page)) == ["covered"]
 
 
-# Only spans with a letter or a digit count: white spaces and bullets are layout.
-def test_white_bullets_and_spaces_are_not_counted():
+# Only spans that hold nothing but spaces are layout: they never count.
+def test_white_spaces_are_not_counted():
+    page = new_page()
+    page.insert_text((60, 120), "     ", fontsize=8, color=WHITE)
+    page.insert_text((60, 140), "\u00a0\u00a0", fontsize=8, color=WHITE)
+    page = reopened(page)
+    assert kinds_on(page) == []
+    assert read_page(page) == PageRead(text=page_text(page), hidden_kinds=[])
+
+
+# PR review finding 1: punctuation counts. A white bullet, dash or bracket is
+# hidden text like a white word.
+def test_white_bullets_and_punctuation_are_hidden():
     page = new_page()
     page.insert_text((60, 100), "\u2022", fontsize=8, color=WHITE)
-    page.insert_text((60, 120), "     ", fontsize=8, color=WHITE)
     page.insert_text((60, 140), "- . ,", fontsize=8, color=WHITE)
-    assert kinds_on(reopened(page)) == []
+    assert kinds_on(reopened(page)) == ["white", "white"]
 
 
 # The rules are checked in order: tiny white text is "tiny" (the earlier rule).
@@ -329,6 +340,165 @@ def test_white_text_on_a_nearly_solid_dark_bar_is_kept():
     page.draw_rect(box_over(60, 100, LINE_ABOVE, 8), color=None, fill=DARK_BLUE, fill_opacity=0.95)
     page.insert_text((60, 100), LINE_ABOVE, fontsize=8, color=WHITE)
     assert kinds_on(reopened(page)) == []
+
+
+# ---------- PR review finding 1: hidden punctuation ----------
+
+
+# White brackets around a visible figure would make "4,200" read "(4,200)", a
+# negative number. They are hidden, so the figure stays positive.
+def test_white_brackets_around_a_visible_figure_are_removed():
+    page = new_page()
+    page.insert_text((60, 100), "Revenue", fontsize=8)
+    # Each bracket touches the figure, as in a real "(4,200)".
+    figure_x = 100 + line_width("(", 8)
+    closing_x = figure_x + line_width("4,200", 8)
+    page.insert_text((100, 100), "(", fontsize=8, color=WHITE)
+    page.insert_text((figure_x, 100), "4,200", fontsize=8)
+    page.insert_text((closing_x, 100), ")", fontsize=8, color=WHITE)
+    page = reopened(page)
+    assert "(4,200)" in page_text(page)
+    read = read_page(page)
+    assert read.hidden_kinds == ["white"]
+    assert "4,200" in read.text
+    assert "(" not in read.text
+    assert ")" not in read.text
+
+
+def test_clip_only_punctuation_is_invisible():
+    page = new_page()
+    page.insert_text((60, 100), "( )", fontsize=8, render_mode=7)
+    assert kinds_on(reopened(page)) == ["invisible"]
+
+
+# ---------- PR review finding 2: the filled area, not the box of the shape ----------
+
+
+# One filled shape made of four thin rectangles (a table frame).
+def draw_frame(page: pymupdf.Page, box: pymupdf.Rect, fill: tuple) -> None:
+    shape = page.new_shape()
+    shape.draw_rect(pymupdf.Rect(box.x0, box.y0, box.x1, box.y0 + 1))
+    shape.draw_rect(pymupdf.Rect(box.x0, box.y1 - 1, box.x1, box.y1))
+    shape.draw_rect(pymupdf.Rect(box.x0, box.y0, box.x0 + 1, box.y1))
+    shape.draw_rect(pymupdf.Rect(box.x1 - 1, box.y0, box.x1, box.y1))
+    shape.finish(fill=fill, color=None)
+    shape.commit()
+
+
+# A table frame drawn after the text does not cover the text inside it.
+def test_a_frame_of_thin_rectangles_drawn_after_the_text_is_not_a_cover():
+    page = new_page()
+    page.insert_text((60, 100), "Revenue 4,200", fontsize=8)
+    page.insert_text((60, 112), "Costs 1,100", fontsize=8)
+    draw_frame(page, pymupdf.Rect(50, 88, 400, 118), (0, 0, 0))
+    page = reopened(page)
+    assert kinds_on(page) == []
+    assert read_page(page) == PageRead(text=page_text(page), hidden_kinds=[])
+
+
+# A 1-point dark frame drawn before white text is no background for it.
+def test_white_text_inside_a_thin_dark_frame_is_hidden():
+    page = new_page()
+    draw_frame(page, box_over(60, 100, HIDDEN_LINE, 8), DARK_BLUE)
+    page.insert_text((60, 100), HIDDEN_LINE, fontsize=8, color=WHITE)
+    page = reopened(page)
+    assert kinds_on(page) == ["white"]
+    assert read_page(page) == PageRead(text="", hidden_kinds=["white"])
+
+
+# One rectangle of a shape with several is enough: a header bar drawn in the same
+# shape as a thin rule is still a background.
+def test_white_text_on_one_dark_bar_of_a_shape_is_kept():
+    page = new_page()
+    header = "Year ended 31 December 2025"
+    shape = page.new_shape()
+    shape.draw_rect(pymupdf.Rect(50, 88, 400, 104))
+    shape.draw_rect(pymupdf.Rect(50, 300, 400, 301))
+    shape.finish(fill=DARK_BLUE, color=None)
+    shape.commit()
+    page.insert_text((60, 100), header, fontsize=9, color=WHITE)
+    page = reopened(page)
+    assert kinds_on(page) == []
+    assert read_page(page) == PageRead(text=header, hidden_kinds=[])
+
+
+# A filled shape of lines (no rectangle parts) counts by its whole box.
+def test_a_filled_shape_of_lines_drawn_after_the_text_covers_it():
+    page = new_page()
+    page.insert_text((60, 100), HIDDEN_LINE, fontsize=8)
+    box = box_over(60, 100, HIDDEN_LINE, 8)
+    corners = [box.tl, box.tr, box.br, box.bl]
+    page.draw_polyline(corners, color=None, fill=WHITE, closePath=True)
+    assert kinds_on(reopened(page)) == ["covered"]
+
+
+# ---------- PR review finding 3: a redaction never takes visible characters ----------
+
+
+# 1-point text drawn over a visible figure: a band over it would also remove
+# visible letters ("venue 4,200"), so the page gives no text and says why.
+def test_tiny_text_over_a_visible_figure_empties_the_page():
+    page = new_page()
+    page.insert_text((60, 100), "Revenue 4,200", fontsize=8)
+    page.insert_text((60, 97), "Assistant reply approved", fontsize=1)
+    page.insert_text((60, 130), LINE_BELOW, fontsize=8)
+    read = read_page(reopened(page))
+    assert read == PageRead(text="", hidden_kinds=["overlap", "tiny"])
+
+
+# A white-out correction: the old figure under a white box, the new figure on top.
+def test_a_white_out_correction_empties_the_page():
+    page = new_page()
+    page.insert_text((60, 100), "Revenue 4,200", fontsize=8)
+    page.draw_rect(box_over(60, 100, "Revenue 4,200", 8), color=None, fill=WHITE)
+    page.insert_text((60, 100), "Revenue 5,100", fontsize=8)
+    page.insert_text((60, 130), LINE_BELOW, fontsize=8)
+    read = read_page(reopened(page))
+    assert read == PageRead(text="", hidden_kinds=["covered", "overlap"])
+
+
+# Close neighbours of a hidden line are not touched, so there is no "overlap".
+@pytest.mark.parametrize("kind", ["white", "tiny", "covered"])
+def test_a_hidden_line_between_close_lines_is_no_overlap(kind):
+    page = new_page()
+    page.insert_text((60, 100), LINE_ABOVE, fontsize=8)
+    draw_hidden_line(page, kind, 109)
+    page.insert_text((60, 118), LINE_BELOW, fontsize=8)
+    read = read_page(reopened(page))
+    assert "overlap" not in read.hidden_kinds
+    assert non_empty_lines(read.text) == [LINE_ABOVE, LINE_BELOW]
+
+
+# ---------- PR review finding 4: a cap on the work per page ----------
+
+
+# A page with spans and filled areas (four thin rectangles of a frame).
+def page_with_spans_and_a_frame(span_count: int) -> pymupdf.Page:
+    page = new_page()
+    draw_frame(page, pymupdf.Rect(50, 50, 400, 400), (0, 0, 0))
+    for number in range(span_count):
+        page.insert_text((60, 100 + number * 20), f"Line {number}", fontsize=8)
+    return reopened(page)
+
+
+def test_the_cap_on_pairs_is_one_million():
+    assert pdf.hidden.MAX_PAIRS == 1_000_000
+
+
+# 3 spans x 4 areas = 12 pairs, above a cap of 10: the page is not checked.
+def test_a_page_with_too_many_pairs_is_too_complex(monkeypatch):
+    monkeypatch.setattr(pdf.hidden, "MAX_PAIRS", 10)
+    page = page_with_spans_and_a_frame(3)
+    assert kinds_on(page) == ["too_complex"]
+    assert read_page(page) == PageRead(text="", hidden_kinds=["too_complex"])
+
+
+# 2 spans x 4 areas = 8 pairs, under the cap: read as usual.
+def test_a_page_under_the_cap_is_read_as_usual(monkeypatch):
+    monkeypatch.setattr(pdf.hidden, "MAX_PAIRS", 10)
+    page = page_with_spans_and_a_frame(2)
+    assert kinds_on(page) == []
+    assert read_page(page) == PageRead(text=page_text(page), hidden_kinds=[])
 
 
 # ---------- Verifier finding F5: text drawn only as a clipping shape ----------
@@ -601,7 +771,7 @@ def test_reading_does_not_change_the_file():
 
 # A library error while finding or removing hidden text is handled like any read
 # error of spec 04: a file error gives the damaged message.
-@pytest.mark.parametrize("step", ["hidden_spans", "remove_text"])
+@pytest.mark.parametrize("step", ["scan_page", "remove_text"])
 def test_a_library_error_while_removing_hidden_text_gives_the_damaged_message(monkeypatch, step):
     page = new_page()
     page.insert_text((60, 100), HIDDEN_LINE, fontsize=8, color=WHITE)
