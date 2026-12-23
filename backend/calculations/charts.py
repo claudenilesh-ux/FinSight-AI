@@ -52,6 +52,16 @@ def amounts_of(names: list[str], figures: dict[str, Figure]) -> dict[str, Decima
     return {name: figures[name].amount for name in names}
 
 
+# A total below zero would make the amounts worked out from it wrong. For example, current
+# liabilities of -800 inside total liabilities of 1,100 would give 1,900 "due later".
+def find_negative_total(names: list[str], amounts: dict[str, Decimal]) -> str | None:
+    for name in names:
+        if amounts[name] < 0:
+            label = name.replace("_", " ").capitalize()
+            return f"{label} cannot be negative."
+    return None
+
+
 # Cash next to the loan payments, without and with the new loan.
 def cash_and_loan_payments(
     figures: dict[str, Figure], inconsistencies: list[Inconsistency]
@@ -104,8 +114,13 @@ def assets_and_funding(figures: dict[str, Figure], inconsistencies: list[Inconsi
     if chart.problem is not None:
         return chart
 
-    add_currency_and_period(chart, figures["total_assets"])
     amounts = amounts_of(BALANCE_FIGURES, figures)
+    # Every balance sheet total except equity, which can really be negative.
+    chart.problem = find_negative_total(BALANCE_FIGURES[:-1], amounts)
+    if chart.problem is not None:
+        return chart
+
+    add_currency_and_period(chart, figures["total_assets"])
     owns = {
         "current_assets": amounts["total_current_assets"],
         "long_term_assets": amounts["total_assets"] - amounts["total_current_assets"],

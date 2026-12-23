@@ -8,6 +8,8 @@ export interface Piece {
   name: string;
   left: number;
   width: number;
+  /** For an amount below zero: where it ends, counted from the right. Otherwise null. */
+  right: number | null;
 }
 
 // Where zero is, and the pieces of every bar in the order of the bars.
@@ -53,9 +55,11 @@ export function barLengths(bars: ChartBar[]): BarLengths {
     for (const part of bar.parts) {
       const size = Math.abs(Number(part.amount));
       let start = right;
+      let fromRight: number | null = null;
       if (Number(part.amount) < 0) {
         left -= size;
         start = left;
+        fromRight = 100 - ((left + size) / whole) * 100;
       } else {
         right += size;
       }
@@ -63,6 +67,7 @@ export function barLengths(bars: ChartBar[]): BarLengths {
         name: part.name,
         left: (start / whole) * 100,
         width: (size / whole) * 100,
+        right: fromRight,
       });
     }
     result.push(pieces);

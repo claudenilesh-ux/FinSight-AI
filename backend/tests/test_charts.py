@@ -226,3 +226,15 @@ def test_a_quarter_is_not_put_next_to_a_year_of_the_new_loan():
     assert [bar.name for bar in chart.bars] == ["cash_available", "payments_now"]
     assert chart.period == "Quarter ended 31 December 2025"
     assert chart.note.startswith("The new loan is not shown. ")
+
+
+def test_a_negative_total_is_not_used_to_work_out_other_amounts():
+    page = balance_sheet(1500, 1100, 400)
+    changes = {
+        "Total current liabilities": ("liabilities 800", "liabilities (800)"),
+        "Total current assets": ("assets 600", "assets (600)"),
+    }
+    for label, (old, new) in changes.items():
+        assert old in page
+        chart = charts_of(page.replace(old, new))["assets_and_funding"]
+        assert (chart.bars, chart.problem) == ([], f"{label} cannot be negative.")

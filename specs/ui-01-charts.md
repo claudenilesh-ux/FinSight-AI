@@ -45,6 +45,7 @@ The analyst sees at a glance how the amounts behind the ratios compare, for exam
 | Very small amount next to a large one (below 1.5% of the width) | Drawn as a thin line of 3 px, so it never looks like zero |
 | All amounts zero | Bars have no length, nothing is divided by zero |
 | Interest or principal written with a minus sign | Counted as a positive payment, as in the ratio |
+| Current assets, total assets or liabilities below zero | No bars and the reason, because "due later" would be wrong. Equity may be negative |
 | Balance sheet that does not add up | Both bars are drawn as read, with different lengths. The warning at the top already says so |
 | Two documents disagree about revenue | The profit chart gives the reason |
 | No loan terms on the case, or the loan in another currency | R4 |
@@ -108,4 +109,4 @@ Worked out by hand from the sample PDFs.
 
 ## Result
 
-Spec check: 1 High, 5 Medium, 4 Low, all answered in the text. Build check: PASS, with 2 Medium (very small amounts were invisible; no test for the drawn lengths) and 3 Low; the Medium ones and the missing API tests are fixed, the rest is in the tracker's known gaps. Tests: API 3,559, web 180.
+Spec check: 1 High, 5 Medium, 4 Low, all answered in the text. Build check: PASS, with 2 Medium (very small amounts were invisible; no test for the drawn lengths) and 3 Low; the Medium ones and the missing API tests are fixed, the rest is in the tracker's known gaps. Tests: API 3,560, web 181. GitHub review (PR 15): 2 findings, both fixed (a negative total gave wrong debts; a very small loss crossed the zero line).

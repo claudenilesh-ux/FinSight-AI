@@ -36,13 +36,15 @@
                 <span>{{ title(bar.name) }}</span>
                 <strong>{{ bar.total | number: decimals(bar.total) }}</strong>
               </p>
-              <!-- The picture. The same amounts are in the text around it. -->
+              <!-- The picture. The same amounts are in the text around it. A piece below zero
+                   is placed from the right, so it always ends at the zero line. -->
               <div class="lane" aria-hidden="true">
                 @for (piece of view.lengths.bars[row]; track piece.name) {
                   <span
                     [class]="'piece ' + colour(piece.name)"
                     [class.tiny]="isTiny(piece)"
-                    [style.left.%]="piece.left"
+                    [style.left.%]="piece.right === null ? piece.left : null"
+                    [style.right.%]="piece.right"
                     [style.width.%]="piece.width"
                     [title]="title(piece.name)"
                   ></span>

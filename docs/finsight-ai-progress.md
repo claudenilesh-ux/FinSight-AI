@@ -691,7 +691,7 @@ Spec `specs/ui-01-charts.md`, asked for by Nilesh. Quick path: one spec check (a
 - The screenshots were not retaken for this fix. The results page now has a "Documents checked" table and a "Period" column.
 - The charts show one period. There is no trend, because only the latest period of each figure is used, even when a statement also has last year's column.
 - No chart shows the limit as a line: it is written next to the ratio. No chart shows debt to equity.
-- Negative current assets or current liabilities are not refused by `sanity.py`, so "Debts due later" could look too large then.
+- Negative current assets or current liabilities are not refused by `sanity.py`: the current ratio is still calculated then. The assets chart does refuse them.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
 - Rounded amounts in one file and exact amounts in another are reported as a conflict.
 - Limits are fixed in `backend/calculations/ratio_rules.py`. They cannot be changed per lender or industry.

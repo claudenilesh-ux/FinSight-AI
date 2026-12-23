@@ -149,3 +149,19 @@ it('keeps a very small amount visible, but not an amount of zero', () => {
   const tiny = Array.from(pieces).map((piece) => piece.classList.contains('tiny'));
   expect(tiny).toEqual([true, false, false]);
 });
+
+it('ends a small loss at the zero line and never crosses it', () => {
+  const amount = '-10000';
+  const loss = { name: 'net_profit', total: amount, parts: [{ name: 'net_profit', amount }] };
+  const sales = {
+    name: 'revenue',
+    total: '3000000',
+    parts: [{ name: 'revenue', amount: '3000000' }],
+  };
+  const page = show({ ...CASH, bars: [sales, loss] }, COVERAGE);
+  const zero = parseFloat(page.querySelector<HTMLElement>('.zero')!.style.left);
+  const [, piece] = page.querySelectorAll<HTMLElement>('.piece');
+  expect(piece.classList.contains('tiny')).toBe(true);
+  expect(piece.style.left).toBe('');
+  expect(100 - parseFloat(piece.style.right)).toBeCloseTo(zero);
+});
