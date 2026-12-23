@@ -59,6 +59,7 @@ from agents.review_store import (
 )
 from agents.safeguards import REPEATS_BEFORE_STOP, RunLimits, repeated_call_result
 from agents.store import StepRecord
+from agents.step_span import step_span, step_span_attributes
 from agents.tools import (
     ReviewAction,
     review_action_model,
@@ -248,6 +249,7 @@ def record_step(
     ex: Execution, step: StepRecord, model: str | None = None, prompt_version: str | None = None
 ) -> None:
     ex.limits.record_step(step.progress)
+    step_span_attributes(step.tool, step.outcome)
     save_review_step(
         ex.run_id,
         ex.agent,
@@ -476,7 +478,13 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
 
 def tool_steps_until_stop(ex: Execution, context: RunContext, provider, needs_review) -> str:
     while True:
-        reason = one_tool_step(ex, context, provider, needs_review)
+        # Out of budget: end before a step span opens (spec 11d R8).
+        stop = ex.limits.budget_stop(now(), ex.tokens_in + ex.tokens_out)
+        if stop is not None:
+            return stop
+        step_number = ex.limits.steps_used + 1
+        with step_span(ex.run_id, step_number):
+            reason = one_tool_step(ex, context, provider, needs_review)
         if reason is not None:
             return reason
 

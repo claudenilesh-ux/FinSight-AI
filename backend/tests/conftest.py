@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, make_url, text
 
 from ai.breaker import reset_breakers
+from observability import tracing
 
 load_dotenv()
 
@@ -36,6 +37,8 @@ os.environ["LLM_CACHE"] = "off"
 os.environ["CASE_DAILY_TOKEN_BUDGET"] = ""
 # No worker metrics page (spec 11c): test workers never bind port 9101.
 os.environ["WORKER_METRICS_PORT"] = ""
+# No traces sent (spec 11d); set to empty, never removed, so .env cannot switch them on.
+os.environ["TRACING"] = ""
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.
@@ -64,6 +67,15 @@ with create_engine(dev_url, isolation_level="AUTOCOMMIT").connect() as connectio
 
 # Building the test tables from the migrations tests the migrations too.
 command.upgrade(Config(Path(__file__).parents[1] / "alembic.ini"), "head")
+
+
+# Spec 11d: tracing is off at the start and end of every test; a test that wants spans
+# calls tracing.use_memory_exporter() itself.
+@pytest.fixture(autouse=True)
+def tracing_off():
+    tracing.stop_tracing()
+    yield
+    tracing.stop_tracing()
 
 
 # Spec 11a: every test starts with no circuit breakers, so a breaker one test opened
