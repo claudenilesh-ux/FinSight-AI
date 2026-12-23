@@ -191,4 +191,6 @@ def explain_ratio(
         check=check_numbers,
         provider=provider,
         guard=check_safety,
+        # The same ratio with the same data gets the same explanation (spec 11b).
+        cache=True,
     )

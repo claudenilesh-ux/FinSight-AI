@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from ai.cache import clear_case_cache
 from database.connection import DbSession
 from database.tables import CaseRow, DocumentRow, PageRow
 from jobs.queue import JobQueue
@@ -167,4 +168,7 @@ def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Res
     # then finds no document and gives up (jobs/documents.py).
     session.delete(document)
     session.commit()
+    # Spec 11b: cached answers may hold the deleted file's text, so the case's cached
+    # answers go too. Other cases' answers stay.
+    clear_case_cache(str(case_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)

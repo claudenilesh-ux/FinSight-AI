@@ -30,6 +30,10 @@ os.environ["LLM_PROMPTS_FOLDER"] = ""
 # No backup model (spec 11a, R15): a backup from .env would answer for the model a test
 # names. Set to empty, never removed, so load_dotenv cannot bring the .env value back.
 os.environ["LLM_FALLBACK_PROVIDER"] = ""
+# No answer cache and no case budget (spec 11b, R11): a test sees every real call.
+# Tests of the cache and the budget turn them on for themselves.
+os.environ["LLM_CACHE"] = "off"
+os.environ["CASE_DAILY_TOKEN_BUDGET"] = ""
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.

@@ -48,6 +48,10 @@ MOCK_MODES = [
 FALLBACK_PROVIDERS = ["", "mock", "ollama"]
 SAME_FALLBACK_MESSAGE = "LLM_FALLBACK_PROVIDER must be a different model from LLM_PROVIDER."
 EMBEDDING_PROVIDERS = ["mock", "ollama"]
+# The answer cache and the daily budget of each case (spec 11b).
+CACHE_SWITCH = ["on", "off"]
+MOST_CACHE_SECONDS = 604_800  # one week
+MOST_CASE_BUDGET = 100_000_000
 # The longest embedding model name: the length of case_documents.search_model (spec 05).
 MOST_MODEL_NAME_CHARACTERS = 100
 
@@ -76,6 +80,11 @@ class Settings:
     ollama_fallback_model: str = "qwen2.5:3b"
     ollama_fallback_url: str = "http://127.0.0.1:11434"  # never empty: OLLAMA_URL by default
     breaker_cooldown_seconds: float = 30.0  # how long an open circuit breaker stays open
+    # Spec 11b: the answer cache, how long an answer is kept, and the daily token budget
+    # of each case (None: no budget).
+    cache_on: bool = False
+    cache_ttl_seconds: int = 86_400
+    case_daily_token_budget: int | None = None
 
 
 # Read a setting that must be a number above zero.
@@ -102,6 +111,29 @@ def read_embed_model() -> str:
             f"not {len(model)}."
         )
     return model
+
+
+# Read a whole number setting between 1 and most (spec 11b). An empty value is allowed
+# only when empty_means_none is True, and then gives None.
+def read_whole_number(name: str, default: str, most: int, empty_means_none: bool) -> int | None:
+    text = os.environ.get(name, default)
+    if text == "" and empty_means_none:
+        return None
+    message = f"{name} must be a whole number from 1 to {most:,}, not '{text}'."
+    if not text.isascii() or not text.isdigit():
+        raise SettingsError(message)
+    number = int(text)
+    if number < 1 or number > most:
+        raise SettingsError(message)
+    return number
+
+
+# Read LLM_CACHE: "on" or "off".
+def read_cache_switch() -> bool:
+    text = os.environ.get("LLM_CACHE", "on")
+    if text not in CACHE_SWITCH:
+        raise SettingsError(f"LLM_CACHE must be on or off, not '{text}'.")
+    return text == "on"
 
 
 # Read a model name setting: 1 to 100 characters.
@@ -212,4 +244,11 @@ def read_settings() -> Settings:
         ollama_fallback_model=fallback_model,
         ollama_fallback_url=fallback_url,
         breaker_cooldown_seconds=read_seconds("LLM_BREAKER_COOLDOWN_SECONDS", "30"),
+        cache_on=read_cache_switch(),
+        cache_ttl_seconds=read_whole_number(
+            "LLM_CACHE_TTL_SECONDS", "86400", MOST_CACHE_SECONDS, empty_means_none=False
+        ),
+        case_daily_token_budget=read_whole_number(
+            "CASE_DAILY_TOKEN_BUDGET", "1000000", MOST_CASE_BUDGET, empty_means_none=True
+        ),
     )

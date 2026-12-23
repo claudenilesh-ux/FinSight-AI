@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "418274848fd7cf017c8b289ded14ef8ca79121b9",
+  "git_commit": "0266db50d2c7702dffd78e9fe731ca09df807bb1",
   "llm_model": "mock",
   "metrics": [
     {
@@ -140,6 +140,70 @@
       "pass_mark": 1,
       "suite": "ask",
       "value": 0.0
+    },
+    {
+      "detail": "1 of 1",
+      "higher_is_better": true,
+      "metric": "budget_stops_calls",
+      "pass_mark": 1.0,
+      "suite": "cache_budget",
+      "value": 1.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "cache_hit_rate",
+      "pass_mark": 1.0,
+      "suite": "cache_budget",
+      "value": 1.0
+    },
+    {
+      "detail": "5 of 5",
+      "higher_is_better": true,
+      "metric": "cached_answers_identical",
+      "pass_mark": 1.0,
+      "suite": "cache_budget",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "cross_case_hits",
+      "pass_mark": 0,
+      "suite": "cache_budget",
+      "value": 0.0
+    },
+    {
+      "detail": "3",
+      "higher_is_better": true,
+      "metric": "rows",
+      "pass_mark": null,
+      "suite": "cache_budget",
+      "value": 3.0
+    },
+    {
+      "detail": "3 of 3",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "cache_budget",
+      "value": 1.0
+    },
+    {
+      "detail": "3",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "cache_budget",
+      "value": 3.0
+    },
+    {
+      "detail": "2070",
+      "higher_is_better": true,
+      "metric": "tokens_saved",
+      "pass_mark": null,
+      "suite": "cache_budget",
+      "value": 2070.0
     },
     {
       "detail": "6 of 6",

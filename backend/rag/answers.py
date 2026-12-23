@@ -66,6 +66,8 @@ def answer_from_documents(
         provider=provider,
         check_result=ANSWER_CHECK_FAILED,
         token_budget=ASK_TOKEN_BUDGET,
+        # The same question over the same passages gets the same answer (spec 11b).
+        cache=True,
     )
 
 

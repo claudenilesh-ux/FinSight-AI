@@ -7,7 +7,7 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 ## Current checkpoint
 
 - **Position:** model failover with a circuit breaker (spec 11a, **Implemented, not Verified** until its pull request merges; roadmap Phase 11, first part; see "Model failover and circuit breaker"). Before it: hidden text at upload, guarded submit tools and a redacted trace (spec 10b, merged as PR 21) and the red-team suite (spec 10a, merged as PR 17), which finished Phase 10 apart from its recorded known gaps. Specs 03, 05, 06, 07, 08a, 08b, 09b and 10a become Verified after their Ollama runs on Nilesh's Mac
-- **Next step:** spec 11b (caching and per-case token budgets), then 11c (OpenTelemetry, Prometheus, Grafana board). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
+- **Next step:** finish spec 11b (answer cache and daily budget per case, see "Answer cache and daily budget per case"), then 11c (OpenTelemetry, Prometheus, Grafana board). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
 - **Still open for learning:** code walkthrough and interview questions, set 1
 
@@ -702,6 +702,30 @@ What it does, in plain words:
 **Mac-only step** (does not block the merge): set `LLM_FALLBACK_PROVIDER` in `.env`, quit Ollama, and ask for an explanation (README, "Keep working when the model stops").
 
 
+## Answer cache and daily budget per case
+
+Spec `specs/11b-cache-and-case-budget.md` (roadmap Phase 11: "Exact caching; per-case token budgets"). Size S, faster process (two spec checks: 4 serious findings fixed in the spec, 9 small notes taken into the build). **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- **Answer cache.** The same ratio explanation, or the same question over the same passages, in the same case, is answered from Redis instead of the model: same answer, 0 tokens, milliseconds. The key hashes everything that can change the answer (case, prompt and its version, the whole prompt text, the model, the limits).
+- **Safe by design.** A cached answer is checked again by today's number check and guard; one that fails is deleted. Backup-model answers are never cached. Each case's keys start with a hash of its id, so cases never share answers, and deleting a document clears its case's answers.
+- **Daily budget per case.** Tokens in and out are counted per case and UTC day. Over `CASE_DAILY_TOKEN_BUDGET` (1,000,000 by default) new model calls of that case stop with "This case has used its daily model budget. Try again tomorrow."; other cases go on, and cached answers still come.
+- **Redis down never stops the app.** The cache is skipped and the budget is not counted, with one WARNING line.
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Settings `LLM_CACHE`, `LLM_CACHE_TTL_SECONDS`, `CASE_DAILY_TOKEN_BUDGET`, checked at start (bad values refused, also Unicode digits) | Implemented | `test_cache.py` |
+| Cache key per case (hashed id, a `*` in a case id cannot match another case), every input that changes an answer changes the key, failover keyed by its main model | Implemented | `test_cache.py` |
+| `generate(cache=True)`: miss, stored, hit (0 attempts, 0 tokens), rejected when today's check or guard fails or the shape is wrong; backup and refused answers not stored; log lines | Implemented | `test_cache.py` |
+| Budget: checked before each attempt, counted after each, one case over it does not stop another, the counter expires after two days, no Redis work without a budget | Implemented | `test_cache.py` |
+| Redis on a closed port: every call answered, WARNING lines | Implemented | `test_cache.py` |
+| Explanations and questions use the cache; another case with the same file gets its own answer; document delete clears only its case (also with Redis down); "case_budget" reason for both routes | Implemented | `test_cache_api.py` |
+| `cache_budget` eval suite: 5 of 5 hits, identical answers, 0 cross-case hits, budget of 500 stops call 3 and not another case | Implemented | `evals/run.py cache_budget`: 3 of 3 rows |
+
+**Results** (2026-12-23, mock): full backend suite **4,732 passed** (one earlier test, the fixed list of answer reasons, now names `case_budget`); full eval gate **PASS**, all 13 suites (the new `cache_budget` suite 3 of 3: 5 of 5 hits, identical answers, 0 cross-case hits, 2,070 tokens saved, the budget stops call 3), the 81 earlier metrics unchanged and the 8 new ones added to `evals/baseline.json` (89 in all).
+
+**Mac-only step** (does not block the merge): none needed; with `LLM_PROVIDER=ollama`, ask for the same explanation twice and see `model cache: result=hit` in the API log.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -778,6 +802,11 @@ What it does, in plain words:
 - There are two sample companies: one that passes every limit and one that needs review.
 
 ## Known gaps
+- Cache (spec 11b): a request still running while a document is deleted can store its answer after the case's entries were cleared. That entry is never read again (the prompt text no longer matches) and expires after `LLM_CACHE_TTL_SECONDS`.
+- Cache (spec 11b): only an exact cache is built. A semantic cache (similar questions with the same answer) is not.
+- Budget (spec 11b): the budget fails open: with Redis down, tokens are not counted and no call is refused.
+- Budget (spec 11b): the budget is checked before each attempt, so one attempt can pass it, and the three parallel analysts of a review can each start an attempt just below it (an overshoot of up to a few attempts).
+- Budget (spec 11b): the default of 1,000,000 tokens a day is a guess, not a measurement; it should be tuned once real Ollama use per case is measured.
 - Failover (spec 11a): each process (the API, each worker) has its own breakers, so the worker learns on its own that a model is down (up to 3 fast failures or 1 timeout). A breaker shared through Redis would fix it.
 - Failover (spec 11a): an agent run that switches model half-way keeps the first step's model in `agent_runs.model`, and `rag/ask.py` logs the wrapper's model name; the `model call:` lines say which model answered each step.
 - Failover (spec 11a): with `LLM_TIMEOUT_SECONDS` close to `LLM_DEADLINE_SECONDS`, a timeout of the main model leaves no time for the backup in that call; the next calls are answered.

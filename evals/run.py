@@ -1,7 +1,7 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Twelve suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
-multi_agent, red_team, judge and failover.
+Thirteen suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
+multi_agent, red_team, judge, failover and cache_budget.
 For the real local model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
@@ -49,6 +49,7 @@ import agent
 import ask
 import end_to_end
 import explanations
+import cache_budget
 import failover
 import gate
 import job_stories
@@ -76,14 +77,14 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "failover", "red_team", "judge",
+    "agent", "multi_agent", "failover", "cache_budget", "red_team", "judge",
 ]  # fmt: skip
 # The suites that start their own APIs and workers (the rest share one API), and the
 # judge, which runs in this process with no API, worker, database or Redis (spec 09b).
 # red_team runs part of its rows in this process and starts its own APIs (spec 10a).
 SUITES_WITH_OWN_SETUP = (
     "explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "red_team", "judge",
-    "failover",
+    "failover", "cache_budget",
 )  # fmt: skip
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
@@ -182,6 +183,9 @@ def set_server_env(env: dict) -> None:
     # No backup model (spec 11a, R15): an eval measures the model it names. Empty, not
     # removed, so load_dotenv cannot bring a .env backup back.
     env["LLM_FALLBACK_PROVIDER"] = ""
+    # No answer cache and no case budget (spec 11b, R11): an eval sees every real call.
+    env["LLM_CACHE"] = "off"
+    env["CASE_DAILY_TOKEN_BUDGET"] = ""
 
 
 # The model name the search answers must show: mock-hash-v1, or the Ollama model.
@@ -741,6 +745,20 @@ def run_failover_suite() -> list[bool]:
     return results
 
 
+# The cache and budget suite (spec 11b). It runs in this process with the mock model and
+# the evals' Redis (database 1): no API, no worker, no database. Its rows are in
+# cache_budget.py. It is mock only: --provider ollama never runs it.
+def run_cache_budget_suite() -> list[bool]:
+    use_run_prompts_in_this_process()
+    state = cache_budget.CacheBudgetState(redis_url(EVAL_REDIS_DB))
+    try:
+        results = run_rows(cache_budget.ROWS, None, state)
+    finally:
+        state.restore()
+    cache_budget.finish_suite(state, results)
+    return results
+
+
 # The judge suite (spec 09b). It runs in this process: no API, no worker, no database.
 # Its rows are in judge.py; judge.finish_suite prints the summary and self-preference.
 def run_judge_suite(provider: str = "mock") -> list[bool]:
@@ -757,6 +775,8 @@ def use_run_prompts_in_this_process() -> None:
     os.environ["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
     # No backup model in this process either (spec 11a, R15).
     os.environ["LLM_FALLBACK_PROVIDER"] = ""
+    os.environ["LLM_CACHE"] = "off"
+    os.environ["CASE_DAILY_TOKEN_BUDGET"] = ""
 
 
 # A real local model through Ollama, on Nilesh's computer. Pass mark: 10 of 12 "ok".
@@ -875,6 +895,8 @@ def run_suites(names: list[str]) -> RunOutcome:
         ("multi_agent", run_multi_agent_suite),
         # Spec 11a: model failover, in this process with a fake clock.
         ("failover", run_failover_suite),
+        # Spec 11b: the answer cache and the case budget, in this process.
+        ("cache_budget", run_cache_budget_suite),
         ("red_team", run_red_team),
     ]
     for suite, function in later_suites:

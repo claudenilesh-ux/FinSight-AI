@@ -74,6 +74,9 @@ class ProviderAnswer:
     model: str
     # The name of the provider that answered, set by FailoverProvider (spec 11a, R9).
     provider: str = ""
+    # True when the backup answered (spec 11b: such an answer is never cached). A name is
+    # not enough: a main and a backup that are both Ollama are both called "ollama".
+    from_backup: bool = False
 
 
 class ProviderTimeout(Exception):
@@ -1633,6 +1636,7 @@ class FailoverProvider(Provider):
             self.full_timeout_seconds,
         )
         answer.provider = self.backup.name
+        answer.from_backup = True
         return answer
 
 
