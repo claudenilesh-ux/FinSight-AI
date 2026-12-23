@@ -271,12 +271,15 @@ class JobLab:
         self.log_folder = LOG_FOLDER
         self.log_folder.mkdir(exist_ok=True)
 
-    def start_worker(self, extra_env: dict | None = None) -> Worker:
+    # With redis_address, the worker uses that address, for example a RedisGate's.
+    def start_worker(self, extra_env: dict | None = None, redis_address: str | None = None) -> Worker:
         if extra_env is None:
             extra_env = {}
+        if redis_address is None:
+            redis_address = self.redis_url
         log_path = self.log_folder / f"worker-{len(self.workers) + 1}.log"
         log_path.write_text("")
-        worker = Worker(self.database_url, self.redis_url, extra_env, log_path)
+        worker = Worker(self.database_url, redis_address, extra_env, log_path)
         self.workers.append(worker)
         return worker
 
@@ -291,6 +294,10 @@ class JobLab:
                 yield api
         finally:
             stop_server(server)
+
+    # Delete everything the evals have in Redis, as if Redis lost its data.
+    def lose_redis_data(self) -> None:
+        empty_redis(self.redis_url)
 
     def stop_all(self) -> None:
         for worker in self.workers:
