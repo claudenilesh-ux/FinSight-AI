@@ -6,6 +6,10 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CaseDocuments } from './case-documents';
 import { CaseDocument, CreditCase } from '../api/cases-api';
 
+// The API's answer when its database is down.
+const DOWN = { detail: 'The database is not available right now. Please try again in a minute.' };
+const UNAVAILABLE = { status: 503, statusText: 'Service Unavailable' };
+
 const CASE: CreditCase = {
   id: 'case-1',
   company_name: 'Dubai Star Trading LLC',
@@ -394,6 +398,15 @@ describe('CaseDocuments', () => {
     expect(button('Yes')!.disabled).toBe(false);
   });
 
+  it('says to try the delete again in a minute when the database is down', async () => {
+    const request = await deleteFirstOfTwo();
+    request.flush(DOWN, UNAVAILABLE);
+    await render();
+    expect(page.querySelector('[role=alert]')!.textContent).toBe(
+      `Could not delete the file. ${DOWN.detail}`,
+    );
+  });
+
   // Found in a review: after a failed try, a successful "Yes" still showed the old error.
   it('shows only the success message when "Yes" works after a failed try', async () => {
     const failing = await deleteFirstOfTwo();
@@ -626,6 +639,14 @@ describe('CaseDocuments', () => {
     expect(documents.textContent).not.toContain(REFRESH_FAILED);
     await wait(10000);
     http.expectNone({ method: 'GET', url: LIST });
+  });
+
+  it('says to try again in a minute when the database is down', async () => {
+    http.expectOne({ method: 'GET', url: LIST }).flush(DOWN, UNAVAILABLE);
+    await render();
+    expect(page.querySelector('section.documents [role=alert]')!.textContent).toBe(
+      `Documents could not be loaded. ${DOWN.detail}`,
+    );
   });
 
   it('does not poll when every file is ready or failed', async () => {

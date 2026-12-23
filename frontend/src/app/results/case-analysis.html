@@ -1,5 +1,5 @@
 @if (analysis.error()) {
-  <p role="alert" class="error">The figures and ratios could not be loaded.</p>
+  <p role="alert" class="error">{{ analysisError() }}</p>
 } @else if (analysis.hasValue()) {
   <!-- Documents still being read in the background: their figures are not in the results. -->
   @if (processingNote(); as note) {
