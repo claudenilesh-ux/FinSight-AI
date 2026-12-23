@@ -68,7 +68,13 @@ from agents.tools import (
     run_review_tool,
     validated_review_arguments,
 )
-from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, ModelUnavailableError, generate
+from ai.gateway import (
+    ANSWER_CHECK_FAILED,
+    CaseBudgetExceededError,
+    ModelOutputError,
+    ModelUnavailableError,
+    generate,
+)
 from ai.providers import Embedder, Provider
 from database.connection import engine
 from database.tables import CaseRow, DocumentRow, PageRow
@@ -374,6 +380,11 @@ def ask_for_action(ex: Execution, context, provider, needs_review, step_number, 
             token_budget=ex.limits.tokens_left(tokens),
             answer_tokens=TOOL_AGENT_ANSWER_TOKENS,
         )
+    except CaseBudgetExceededError as error:
+        # Before ModelUnavailableError, which it is a kind of: the case used its daily
+        # token budget (spec 11b), so the run names that instead of "not reached".
+        record_model_error(ex, step_number, "case_budget", error, started)
+        return "case_budget"
     except ModelUnavailableError as error:
         record_model_error(ex, step_number, "model_unavailable", error, started)
         return "model_unavailable"
@@ -558,6 +569,11 @@ def ask_for_draft(ex: Execution, data: dict, context: RunContext, provider, roun
             answer_tokens=WRITER_ANSWER_TOKENS,
             context_tokens=WRITER_CONTEXT_TOKENS,
         )
+    except CaseBudgetExceededError as error:
+        # Before ModelUnavailableError, which it is a kind of: the case used its daily
+        # token budget (spec 11b), so the run names that instead of "not reached".
+        record_model_error(ex, 1, "case_budget", error, started)
+        return "case_budget"
     except ModelUnavailableError as error:
         record_model_error(ex, 1, "model_unavailable", error, started)
         return "model_unavailable"

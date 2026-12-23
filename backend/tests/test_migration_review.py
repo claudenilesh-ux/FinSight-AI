@@ -41,6 +41,8 @@ TASK_STATUS_OF_REASON = {
     "critic_rounds": "stopped",
     "interrupted": "stopped",
     "error": "stopped",
+    # Spec 11b: the case used its daily token budget (added by its own migration).
+    "case_budget": "stopped",
 }
 
 # The reasons a "stopped" task may have.
@@ -337,10 +339,13 @@ def test_the_migration_writes_the_names_by_hand():
     assert "from database" not in source
     for name in REVIEW_AGENTS:
         assert f"'{name}'" in source
+    # "case_budget" came later, with its own migration (spec 11b).
     for reason in AGENT_TASK_STOP_REASONS:
-        assert f"'{reason}'" in source
+        if reason != "case_budget":
+            assert f"'{reason}'" in source
     for reason in AGENT_STOP_REASONS:
-        assert f"'{reason}'" in source
+        if reason != "case_budget":
+            assert f"'{reason}'" in source
 
 
 # ---------------------------------------------------------------------------
@@ -349,8 +354,9 @@ def test_the_migration_writes_the_names_by_hand():
 
 
 def test_the_stop_reasons_end_with_the_two_of_the_review():
-    assert len(AGENT_STOP_REASONS) == 15
-    assert list(AGENT_STOP_REASONS[-2:]) == ["agent_stopped", "critic_rounds"]
+    # Then the case budget of spec 11b.
+    assert len(AGENT_STOP_REASONS) == 16
+    assert list(AGENT_STOP_REASONS[-3:]) == ["agent_stopped", "critic_rounds", "case_budget"]
 
 
 @pytest.mark.parametrize("kind", ["single", "review"])
