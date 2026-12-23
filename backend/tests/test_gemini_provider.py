@@ -333,13 +333,22 @@ def test_the_retry_gets_only_the_time_that_is_left(waits, monkeypatch):
     "first",
     [
         error_response(429, "RESOURCE_EXHAUSTED"),  # no delay given
-        error_response(429, headers={"Retry-After": "31"}),  # too long
         error_response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}),
         error_response(429, details=retry_info("forever")),
     ],
 )
-def test_a_429_without_a_usable_delay_fails_at_once(waits, first):
+def test_a_429_without_a_usable_delay_waits_3_seconds(waits, first):
     seen = []
+    provider = provider_with([first, ok()], seen)
+    answer = provider.complete("p", SCHEMA, timeout=30)
+    assert answer.text == GOOD_TEXT
+    assert waits == [3]
+    assert len(seen) == 2
+
+
+def test_a_429_asking_for_too_long_a_wait_fails_at_once(waits):
+    seen = []
+    first = error_response(429, headers={"Retry-After": "31"})
     provider = provider_with([first, ok()], seen)
     with pytest.raises(ProviderUnavailable) as caught:
         provider.complete("p", SCHEMA, timeout=30)
@@ -358,15 +367,52 @@ def test_a_429_without_enough_time_fails_at_once(waits):
     assert len(seen) == 1
 
 
-def test_a_second_429_is_never_followed_by_a_third_request(waits):
+def test_a_busy_gemini_is_asked_at_most_three_times(waits):
     seen = []
-    first = error_response(429, headers={"Retry-After": "1"})
-    second = error_response(429, headers={"Retry-After": "1"})
-    provider = provider_with([first, second, ok()], seen)
+    busy = error_response(429, headers={"Retry-After": "1"})
+    provider = provider_with([busy, busy, busy, ok()], seen)
     with pytest.raises(ProviderUnavailable) as caught:
         provider.complete("p", SCHEMA, timeout=30)
     assert str(caught.value) == "Gemini rate limit (429)."
-    assert len(seen) == 2
+    assert len(seen) == 3
+    assert waits == [1, 1]
+
+
+def test_a_503_is_asked_again_after_3_then_8_seconds(waits):
+    seen = []
+    overloaded = error_response(503, "UNAVAILABLE")
+    provider = provider_with([overloaded, overloaded, ok()], seen)
+    answer = provider.complete("p", SCHEMA, timeout=30)
+    assert answer.text == GOOD_TEXT
+    assert waits == [3, 8]
+    assert len(seen) == 3
+
+
+def test_a_503_that_stays_fails_as_unavailable(waits):
+    seen = []
+    overloaded = error_response(503, "UNAVAILABLE")
+    provider = provider_with([overloaded, overloaded, overloaded, ok()], seen)
+    with pytest.raises(ProviderUnavailable) as caught:
+        provider.complete("p", SCHEMA, timeout=30)
+    assert str(caught.value) == "Gemini answered 503."
+    assert len(seen) == 3
+
+
+def test_a_503_without_time_for_the_wait_fails_at_once(waits):
+    seen = []
+    provider = provider_with([error_response(503), ok()], seen)
+    with pytest.raises(ProviderUnavailable):
+        provider.complete("p", SCHEMA, timeout=7)
+    assert waits == []
+    assert len(seen) == 1
+
+
+def test_a_500_is_not_asked_again(waits):
+    seen = []
+    provider = provider_with([error_response(500), ok()], seen)
+    with pytest.raises(ProviderUnavailable):
+        provider.complete("p", SCHEMA, timeout=30)
+    assert len(seen) == 1
 
 
 # ---------- R6: the schema ----------

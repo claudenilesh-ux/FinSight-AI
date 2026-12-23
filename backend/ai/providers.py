@@ -1421,6 +1421,11 @@ GEMINI_THINKING_ROOM = 1024
 MOST_RATE_LIMIT_WAIT = 30
 RATE_LIMIT_MARGIN = 5
 RATE_LIMIT_MESSAGE = "Gemini rate limit (429)."
+# A busy Gemini (429 with no wait given, or 503 "overloaded") is asked again after these
+# waits, while the attempt has time left. The real runs on the Mac (2026-12-23) had 10
+# answers 429 and 13 answers 503, and the gateway's own 1 s and 2 s waits were too short.
+BUSY_WAITS = [3, 8]
+BUSY_CODES = [429, 503]
 # Stop reasons that mean Gemini refused to answer.
 GEMINI_REFUSAL_REASONS = ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"]
 # A word from Gemini's answer is shown only when it has this shape (such as
@@ -1661,28 +1666,37 @@ class GeminiProvider(Provider):
         body = self.request_body(prompt, schema, attempt, answer_tokens)
         started = now()
         response = self.send(body, timeout)
-        if response.status_code == 429:
-            response = self.after_rate_limit(response, body, timeout, started)
+        if response.status_code in BUSY_CODES:
+            response = self.after_busy(response, body, timeout, started)
         self.check_status(response)
         return self.read_answer(response)
 
-    # A 429: wait once when the answer says how long and there is time, then ask again
-    # with the time that is left. Otherwise, or after a second 429, the gateway retries.
-    def after_rate_limit(
+    # A 429 or a 503: wait and ask again, at most twice, while the attempt has time left.
+    # The wait is the one the answer asks for (a 429's retry delay, at most 30 s), else
+    # 3 s, then 8 s. Still busy, or no time for the wait: the gateway's retries and the
+    # failover take over.
+    def after_busy(
         self, response: httpx2.Response, body: dict, timeout: float, started: float
     ) -> httpx2.Response:
-        delay = retry_delay(response)
-        if delay is None or delay > MOST_RATE_LIMIT_WAIT:
+        for busy_wait in BUSY_WAITS:
+            delay = busy_wait
+            if response.status_code == 429:
+                asked = retry_delay(response)
+                if asked is not None:
+                    delay = asked
+            if delay > MOST_RATE_LIMIT_WAIT:
+                break
+            time_left = timeout - (now() - started)
+            if time_left < delay + RATE_LIMIT_MARGIN:
+                break
+            rate_limit_wait(delay)
+            time_left = timeout - (now() - started)
+            response = self.send(body, time_left)
+            if response.status_code not in BUSY_CODES:
+                return response
+        if response.status_code == 429:
             raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
-        time_left = timeout - (now() - started)
-        if time_left < delay + RATE_LIMIT_MARGIN:
-            raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
-        rate_limit_wait(delay)
-        time_left = timeout - (now() - started)
-        second = self.send(body, time_left)
-        if second.status_code == 429:
-            raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
-        return second
+        raise ProviderUnavailable(f"Gemini answered {response.status_code}.")
 
     def check_status(self, response: httpx2.Response) -> None:
         code = response.status_code
