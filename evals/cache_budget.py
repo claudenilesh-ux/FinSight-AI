@@ -99,15 +99,18 @@ class CacheBudgetState:
         # Imported here, not at the top (N6): the module reads REDIS_URL when it is used.
         from ai.cache import budget_key, cache_client, clear_case_cache
 
-        for case_id in self.cases:
-            clear_case_cache(case_id)
-            cache_client().delete(budget_key(case_id))
-        for name, value in self.saved_env.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-        ai.gateway.wait = self.saved_wait
+        try:
+            for case_id in self.cases:
+                clear_case_cache(case_id)
+                cache_client().delete(budget_key(case_id))
+        finally:
+            # The settings and the wait come back even when Redis fails here.
+            for name, value in self.saved_env.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            ai.gateway.wait = self.saved_wait
 
 
 def no_wait(seconds: float) -> None:

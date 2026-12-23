@@ -10,6 +10,7 @@ import uuid
 import pytest
 
 import ai.cache
+import ai.providers
 import ai.gateway
 from ai.cache import (
     cache_key,
@@ -398,3 +399,39 @@ def test_redis_down_never_stops_a_call(cache_on, monkeypatch, caplog):
             warnings.append(record.getMessage())
     assert len(warnings) > 0
     assert clear_case_cache(case_id) == 0
+
+
+# ---------- Verifier findings V1 and V2 ----------
+
+
+class Down(Provider):
+    """A main model that refuses every call."""
+
+    name = "down"
+    model = "down-model"
+    url = "http://127.0.0.1:9"
+
+    def complete(self, prompt, schema, timeout, attempt=1, **limits) -> ProviderAnswer:
+        raise ai.providers.ProviderUnavailable("connection refused")
+
+
+def test_a_real_failover_backup_answer_is_not_stored(cache_on):
+    # V1: FailoverProvider itself marks the backup's answer, not a fake.
+    case_id = new_case(cache_on)
+    backup = Counting()
+    wrapped = FailoverProvider(Down(), backup, 30, 30)
+    first = ask(wrapped, case_id)
+    second = ask(wrapped, case_id)
+    assert first.cached is False and second.cached is False
+    assert backup.calls == 2
+
+
+def test_the_budget_is_checked_before_every_attempt(cache_on, monkeypatch):
+    # V2: attempt 1 brings the case over the budget with a bad answer; attempt 2 is
+    # never started.
+    monkeypatch.setenv("CASE_DAILY_TOKEN_BUDGET", "100")
+    case_id = new_case(cache_on)
+    provider = Counting(text="not json", tokens_in=100, tokens_out=20)
+    with pytest.raises(CaseBudgetExceededError):
+        ask(provider, case_id, cache=False)
+    assert provider.calls == 1
