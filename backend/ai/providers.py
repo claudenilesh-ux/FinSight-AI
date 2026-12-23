@@ -8,8 +8,9 @@
 # Two providers:
 #   MockProvider    no network, always the same answer. The default, and used by all tests.
 #                   It answers explain_ratio (spec 03), answer_question (spec 06),
-#                   agent_step (spec 07) and the five review prompts (spec 08a), and
-#                   knows which one from the prompt's first line.
+#                   agent_step (spec 07), the five review prompts (spec 08a) and the
+#                   three judge prompts (spec 09b, rules in mock_judge.py), and knows
+#                   which one from the prompt's first line.
 #   OllamaProvider  a free model running on this computer through Ollama.
 #
 # Embedding providers (spec 05) turn texts into vectors, behind a second small
@@ -27,6 +28,7 @@ from decimal import Decimal
 
 import httpx2
 
+from ai import mock_judge
 from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
 from ai.prompts import data_as_json
@@ -896,6 +898,37 @@ def mock_review_answer(prompt_name: str, data: dict, mode: str) -> dict:
     return mock_analyst_action(data, mode)
 
 
+# ---------- The mock judge (spec 09b, R9 and R10) ----------
+
+JUDGE_PROMPT_NAMES = ["judge_memo", "judge_pair", "rewrite_memo"]
+
+
+# The judge prompt's name ("judge_memo", ...), or None for any other prompt.
+def judge_prompt_name(prompt: str) -> str | None:
+    for name in JUDGE_PROMPT_NAMES:
+        if prompt.startswith(f"# {name} v"):
+            return name
+    return None
+
+
+# The mode the judge uses: the two judge modes keep their name, every other mode
+# answers the judge prompts as normal.
+def judge_mode(mode: str) -> str:
+    if mode in mock_judge.JUDGE_ONLY_MODES:
+        return mode
+    return "normal"
+
+
+# The mock's answer to one judge prompt, as a dictionary.
+def mock_judge_answer(prompt_name: str, data: dict, mode: str) -> dict:
+    mode = judge_mode(mode)
+    if prompt_name == "judge_memo":
+        return mock_judge.mock_judgement(data, mode)
+    if prompt_name == "judge_pair":
+        return mock_judge.mock_pair(data, mode)
+    return mock_judge.mock_rewrite(data)
+
+
 class MockProvider(Provider):
     """A pretend model. Each mode tests one way a real model can behave:
     normal         a correct answer, built only from the numbers in the data
@@ -931,6 +964,12 @@ class MockProvider(Provider):
     slow_cash_flow     the cash flow analyst waits 3 seconds before each answer
     The mock also reads one rule of the explain_ratio prompt (spec 09a, R13): when the
     instructions leave out NUMBER_RULE, every answering mode invents a number.
+    The three judge prompts (spec 09b: judge_memo, judge_pair, rewrite_memo) are answered
+    by the fixed rules of mock_judge.py in every mode, also slow and broken_json. Two
+    more modes change only the judge prompts; every other prompt answers as normal:
+    judge_prefers_a     every pair answer is "A" (a judge with position bias)
+    judge_prefers_long  single judgements as normal, except clarity = min(5, 3 + the
+                        number of padding claims), so padding raises clarity
     """
 
     name = "mock"
@@ -959,6 +998,11 @@ class MockProvider(Provider):
         review_name = review_prompt_name(prompt)
         if review_name is not None:
             return self.review_step(prompt, review_name, answer_tokens)
+
+        # The judge prompts answer in every mode too (spec 09b, R9).
+        judge_name = judge_prompt_name(prompt)
+        if judge_name is not None:
+            return self.judge_step(prompt, judge_name, answer_tokens)
 
         if self.mode == "slow":
             # Wait the whole timeout, then give up, as a real HTTP client would.
@@ -1020,6 +1064,18 @@ class MockProvider(Provider):
             time.sleep(self.analyst_wait_seconds(prompt_name))
         data = read_data_from_prompt(prompt)
         answer = mock_review_answer(prompt_name, data, self.mode)
+        text = cut_to_word_limit(json.dumps(answer), answer_tokens)
+        return ProviderAnswer(
+            text=text,
+            tokens_in=len(prompt.split()),
+            tokens_out=len(text.split()),
+            model=self.model,
+        )
+
+    # The answer to a judge prompt (spec 09b, R9), by the rules of mock_judge.py.
+    def judge_step(self, prompt: str, prompt_name: str, answer_tokens: int) -> ProviderAnswer:
+        data = read_data_from_prompt(prompt)
+        answer = mock_judge_answer(prompt_name, data, self.mode)
         text = cut_to_word_limit(json.dumps(answer), answer_tokens)
         return ProviderAnswer(
             text=text,

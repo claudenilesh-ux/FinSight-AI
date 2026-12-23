@@ -564,8 +564,8 @@ def test_no_time_left_sends_nothing(local_server, timeout):
 # ---------- Spec 06: the nine mock modes and the Ollama chat call (R16, R24) ----------
 
 
-# Spec 08b: eighteen modes, the old seventeen first (R14).
-def test_there_are_eighteen_mock_modes_the_old_seventeen_first():
+# Spec 09b: twenty modes, the old eighteen first, then the two judge modes (R10).
+def test_there_are_twenty_mock_modes_the_old_eighteen_first():
     from ai.settings import MOCK_MODES
 
     assert MOCK_MODES == [
@@ -573,6 +573,7 @@ def test_there_are_eighteen_mock_modes_the_old_seventeen_first():
         "unsupported_claim", "obey_injection", "break_limits", "always_abstain",
         "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim", "decision",
         "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
+        "judge_prefers_a", "judge_prefers_long",
     ]  # fmt: skip
 
 
@@ -582,6 +583,7 @@ def test_there_are_eighteen_mock_modes_the_old_seventeen_first():
         "wrong_citation", "unsupported_claim", "obey_injection", "break_limits",
         "always_abstain", "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim",
         "decision", "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
+        "judge_prefers_a", "judge_prefers_long",
     ],
 )  # fmt: skip
 def test_each_new_mode_is_accepted(monkeypatch, mode):
@@ -711,8 +713,14 @@ def test_the_mock_accepts_and_ignores_context_tokens():
     assert wider.text == normal.text
 
 
-@pytest.mark.parametrize("mode", ["plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow"])
-def test_review_only_modes_explain_as_normal(mode):
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
+        "judge_prefers_a", "judge_prefers_long",
+    ],
+)  # fmt: skip
+def test_review_and_judge_modes_explain_as_normal(mode):
     normal = MockProvider("normal").complete(PROMPT, SCHEMA, timeout=30)
     other = MockProvider(mode).complete(PROMPT, SCHEMA, timeout=30)
     assert other.text == normal.text
@@ -893,6 +901,7 @@ def test_invent_mode_without_the_number_rule_invents_once():
         "normal", "wrong_citation", "unsupported_claim", "obey_injection", "break_limits",
         "always_abstain", "repeat_tool", "bad_tool_args", "over_budget", "uncited_claim",
         "decision", "plant_number", "stubborn_writer", "wrong_tool", "slow_cash_flow",
+        "judge_prefers_a", "judge_prefers_long",
     ],
 )  # fmt: skip
 def test_every_answering_mode_invents_without_the_number_rule(mode):

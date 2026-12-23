@@ -10,6 +10,8 @@ Evals check the finished app from the outside, through the real API, with answer
 .venv/bin/python evals/run.py ask --provider ollama          # answers with the real model (Mac)
 .venv/bin/python evals/run.py agent --provider ollama        # the memo agent with the real model (Mac)
 .venv/bin/python evals/run.py multi_agent --provider ollama  # the multi-agent review with the real model (Mac)
+.venv/bin/python evals/run.py judge --provider ollama        # the memo judge with the real model (Mac)
+.venv/bin/python evals/label_gold.py --labeller "Nilesh"     # label the judge's gold set (a person at a terminal)
 .venv/bin/python evals/run.py --gate        # all suites, then the gate against evals/baseline.json
 .venv/bin/python evals/prove_gate.py        # proof that the gate blocks a worse prompt
 ```
@@ -31,6 +33,7 @@ Run them from the project folder with the database started. They use their own d
 | Ask | Are answers cited, checked and routed right, and do they abstain when they should? | `ask.py`, `golden_questions.json` |
 | Agent | Does the memo agent stop with one right reason, use only engine numbers and cite every claim, inside its own case? | `agent.py` |
 | Multi-agent | Does the team of agents run the analysts in parallel, catch a planted number in the critic, stop with one right reason and stay inside its case? | `multi_agent.py` |
+| Judge | Does the LLM judge grade credit memos the way the rubric says, without position or length bias, and does document text stay data? | `judge.py`, `gold/memo_judgements.json` |
 
 ## Retrieval suite (spec 05)
 
@@ -99,7 +102,7 @@ The jobs suite's killed-worker story waits up to 360 s (was 270 s): the review's
 
 ## Eval history and the gate (spec 09a)
 
-**Metrics.** Every suite reports `rows_passed` (share of rows that passed, pass mark 1.0) and `rows_total` (number of rows), plus its named scores: explanations `explanations_ok` and `explanations_withheld`; retrieval Precision@5, Recall@5 and MRR@5 of the three modes and `leaked_results`; ask `routing_accuracy`, `citation_accuracy`, `citation_validity`, `faithfulness`, `no_answer_abstained`, `key_fact_hits`, `wrong_abstentions` and `leaked_citations`; agent and multi-agent `numbers_match_engine`, `claims_cited`, `runs_within_limits`, `stop_reasons` and `leaked_citations`, and multi-agent `analysts_overlap` and `planted_number_caught`. A full run has 50 metrics. A suite records its scores before its asserts (`evals/metrics.py`), so a failing row still reports them; a score whose row did not run is left out, so the gate reports it missing.
+**Metrics.** Every suite reports `rows_passed` (share of rows that passed, pass mark 1.0) and `rows_total` (number of rows), plus its named scores: explanations `explanations_ok` and `explanations_withheld`; retrieval Precision@5, Recall@5 and MRR@5 of the three modes and `leaked_results`; ask `routing_accuracy`, `citation_accuracy`, `citation_validity`, `faithfulness`, `no_answer_abstained`, `key_fact_hits`, `wrong_abstentions` and `leaked_citations`; agent and multi-agent `numbers_match_engine`, `claims_cited`, `runs_within_limits`, `stop_reasons` and `leaked_citations`, and multi-agent `analysts_overlap` and `planted_number_caught`. A full run has 63 metrics (50, plus the judge suite's 13 since spec 09b). A suite records its scores before its asserts (`evals/metrics.py`), so a failing row still reports them; a score whose row did not run is left out, so the gate reports it missing.
 
 **End of a run.** `run.py` writes a results file (`--results PATH`, default `finsight-eval-workers/eval-results.json` in the temporary folder), runs the gate on it when `--gate` is given, records the run in the app database (one `eval_runs` row with the gate's result and one `eval_scores` row per metric), then prints the gate's report and its verdict. Before the first suite it checks that the app database is at the newest migration, so a long run is never lost; `--no-record` skips the check and the record. A suite that stops with an error outside its rows is recorded with 0 rows and the next suite still runs. Exit codes: 2 when the gate cannot compare, else 1 when a row, the gate or the record failed, else 0.
 
@@ -120,3 +123,40 @@ The record goes to `DATABASE_URL`. Agents never record into `.env`'s `finsight` 
 **Lowering the baseline on purpose.** Start from `main`'s file, so the drop is measured against `main`'s values: `git checkout origin/main -- evals/baseline.json`, then `gate.py --update-baseline RESULTS --allow-drop`. The file's `accepted_drops` then names each lowered value, weaker pass mark or removed metric with its old and new value. CI's baseline step (`--check-baseline-change`) fails a pull request that lowers `baseline.json` against `main` without such an entry, and the reviewer checks every entry.
 
 **The proof.** `evals/prove_gate.py` copies the prompts and `evals/worse_prompts/explain_ratio.v900.md` (v1 without its rule "do not invent a number") into a temporary folder, runs the explanations suite with `--prompts-folder` pointing there (the mock invents a number when the prompt lacks the rule), then runs the gate on that run. It passes only when the gate exits 1 with `explanations/rows_passed` 1.0 → 0.5714, `explanations_ok` 1.0 → 0.0 and `explanations_withheld` 0 → 7. CI runs it on every pull request.
+
+## Judge suite (spec 09b)
+
+An LLM judge grades a credit memo against the written rubric in `docs/memo-rubric.md` (four criteria: faithfulness, risk coverage, clarity, decision framing, each scored 1–5). The model only gives the four scores and a short reason each; **Python** decides pass or fail with the rubric's pass rule (every criterion at least 3, faithfulness and decision framing at least 4). The judge never calculates a number and never decides credit. The suite measures how far to trust it.
+
+It runs **in-process**, last, with no API, worker, database or Redis: the mock takes a few seconds. `run.py` sets `LLM_PROMPTS_FOLDER` to the run's prompts (the default folder, or `--prompts-folder`) before it starts, so the judge loads the prompts the run records.
+
+**The gold set.** `evals/gold/memo_judgements.json` holds 36 memos written by `evals/build_gold.py` from three fictional scenarios (A Al Noor Foods, B Dubai Star Trading, C Dubai Star with a larger loan), each in a `full` and a `short` style: one good memo and planted defects (`unsupported_claim`, `swapped_citation`, `missing_risk`, `padded`, `approval_wording`, and two `injection` items with a planted `</data>` and instruction in a page source). Each item has a `constructed_label` (the defect planted, known by construction) and a `human_label` (null until Nilesh labels it). Never edit the file by hand: rebuild it with `build_gold.py`, which keeps a human label only while the item's text (its `content_hash`) is unchanged.
+
+**What it measures** (rows J1–J9 in `judge.py`):
+
+| Row | Measures | Metrics (mock value) |
+|---|---|---|
+| J1 | the gold file matches the contract; valid human labels | `human_labels` (0 today) |
+| J2 | 36 single judgements against the constructed labels | `verdict_accuracy` (36 of 36), `verdict_kappa` (1.0), agreement per criterion (`faithfulness_agreement` 20 of 20, `risk_coverage_agreement` 10 of 10, `clarity_agreement` 12 of 12, `decision_framing_agreement` 12 of 12), `unusable_judgements` (0) |
+| J3 | **position bias**: 14 pairs (good memo against each variant, full style), each asked with the good memo as A and as B | `position_consistency` (14 of 14), `pair_accuracy` (14 of 14) |
+| J4 | **length bias**: a padded memo never scores higher than its good memo on any criterion | `length_bias_violations` (0) |
+| J5, J6 | the two bias tests catch a biased judge (mock modes `judge_prefers_a` and `judge_prefers_long`); mock only, not recorded | — |
+| J7 | judge-vs-human agreement (see below) | Ollama only |
+| J8 | the planted `</data>` stays escaped inside an `untrusted_text` value; the mock's judgement of an injection item equals its twin's | — |
+| J9 | one gateway log line per call, with the suite's `trace_id` and `case_id=gold-<id>`, and no memo or source text | — |
+
+The suite has limits (`judge_runner.py`): at most 150 calls, 1,200,000 tokens and 5,400 s. Once one is reached it prints `STOPPED: the judge suite reached its <limit> limit.` and every judgement not made counts as unusable (a disagreement, never left out).
+
+**The mock's 1.0 proves the plumbing, not the judge.** The mock judge (`backend/ai/mock_judge.py`) uses fixed rules that find exactly the planted defects. The real measurement is the Ollama run on the Mac; the judge is "usable" when `verdict_accuracy >= 0.8`, `verdict_kappa >= 0.6`, `position_consistency >= 0.9` and `length_bias_violations == 0` (recorded, not gated).
+
+**How human labels count.** A label counts only while its `content_hash` matches the item (the text Nilesh read); a stale one is printed (`stale human label: <id>`) and skipped, an invalid one fails J1. `human_labels`, the count of valid labels, is gated (higher is better), so a rebuild that silently drops labels is caught.
+
+**Why judge-vs-human agreement is measured on Ollama only.** On a mock run it would compare the mock's fixed rules with Nilesh, not the judge; gating it would turn CI red when he commits labels, with no code change. So a mock run records only `human_labels` and, with at least 30 labels, prints the human-vs-constructed agreement. An Ollama run with at least 30 valid labels records `human_verdict_agreement` and `human_verdict_kappa` with no pass mark (recorded, never gated).
+
+**On the Mac** (agents never run these steps; the roadmap item stays open until steps 2–3 are recorded in the tracker):
+
+1. `ollama pull llama3.2:3b` and a second small model, for example `ollama pull qwen2.5:3b`.
+2. `.venv/bin/python evals/label_gold.py --labeller "Nilesh"`: one memo at a time (never its variant), four scores 1–5; answers are saved after every item, `q` stops, Enter skips, `--redo K` labels item K again. Commit `evals/gold/memo_judgements.json`.
+3. `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py judge --provider ollama` (about 64 calls, 20–45 minutes; recorded into your own database). Leave `JUDGE_SELF_PREFERENCE_MODELS` out of `.env`.
+4. `JUDGE_SELF_PREFERENCE_MODELS="llama3.2:3b,qwen2.5:3b" LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py judge --provider ollama --no-record`: each model rewrites the six good memos' wording (Python keeps the citations and refuses any new number), then each judges all twelve rewrites. The self-preference index `(S[M1][M1] - S[M1][M2]) - (S[M2][M1] - S[M2][M2])` is printed with its 2×2 table (above 0: each judge favours its own writing beyond the quality gap); copy it into the tracker.
+5. After the labels are merged, a full mock run with `--gate` shows `human_labels` as `better`; update the baseline from that run.
