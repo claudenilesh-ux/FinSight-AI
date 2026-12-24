@@ -1,10 +1,24 @@
-# FinSight-AI
+# FinSight AI
 
-FinSight AI
+FinSight AI is a credit-review copilot. An analyst opens a case, uploads a company's financial statements as PDFs, and gets checked ratios, answers with citations and a draft credit memo from a team of AI agents. Python calculates every number, every AI sentence names its source, and a person makes the decision.
+
+Built with FastAPI, PostgreSQL with pgvector, Redis, LangGraph and Angular.
+
+## Demo videos
+
+The companies and figures are fictional. The recordings use the built-in mock model, so they cost nothing to repeat and the agents answer faster than a real model would. Click a preview to open the full video.
+
+**1. From PDFs to checked ratios and cited answers** (1 minute). Open a case, upload the statements, follow a figure to its page, and ask the documents a question.
+
+[![Preview of the first video: a new case, the upload, the charts and ratios, and an answer with its source.](docs/demo/1-ratios-and-cited-answers.gif)](docs/demo/1-ratios-and-cited-answers.mp4)
+
+**2. A team of agents drafts the credit memo** (46 seconds). Three analysts work at the same time, then a risk analyst, a writer and a critic. A typed number is refused, and a person approves the memo.
+
+[![Preview of the second video: the agents' timeline, the draft memo, a refused edit and the approved memo.](docs/demo/2-multi-agent-memo.gif)](docs/demo/2-multi-agent-memo.mp4)
 
 ## Screenshots
 
-All companies and figures are fictional.
+All companies and figures are fictional. The AI text comes from the mock model.
 
 A case has three tabs: **Analysis**, **Ask the documents** and **Credit memo**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
 
@@ -48,7 +62,7 @@ The case list shows 20 cases at a time with Newer and Older buttons:
 
 Each ratio can be explained in plain words by a language model (a mock, or a free local model through Ollama). Every number in the explanation is checked against the results, and the sources are shown:
 
-![Current ratio row for Al Noor Foods LLC with an AI explanation below it, the label "AI draft. Every number was checked against the results.", the source 1-balance-sheet.pdf page 1, and the model and prompt version.](docs/screenshots/ratio-explanation.png)
+![Ratios table for Al Noor Foods LLC. Below the debt service coverage row is an AI explanation with the label "AI draft. Every number was checked against the results.", the source 3-cash-flow.pdf page 1, and the model and prompt version.](docs/screenshots/ratio-explanation.png)
 
 An upload answers at once and shows "Processing…" while a background worker reads the pages. The results say what is still missing and update by themselves when the file is ready:
 
@@ -88,11 +102,15 @@ The memo tab in the dark theme and at phone width (375 px), where the review com
 
 "Run a multi-agent review" starts a small team instead of one agent. A timeline shows one bar per agent, from when it started to when it ended. The three statement analysts run at the same time. "Run details" holds the full tables with status, steps and tokens:
 
+![A finished review. The bars of the three statement analysts lie side by side (0.9 s each), then the risk analyst, the writer and the critic. Run details lists every agent and each of its steps with tool, outcome, tokens and time.](docs/screenshots/review-parallel.png)
+
+If the worker stops in the middle of a review, the review goes on from its last checkpoint. Here the cash flow analyst was stopped and runs again:
+
 ![Credit memo tab of a resumed review with the line "Running: Cash flow analyst (resumed once)". Run details shows the cash flow analyst twice in the Agents table: "Stopped, This attempt was interrupted (the worker stopped)." and "attempt 2, Running".](docs/screenshots/review-running.png)
 
 When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts' bars lie side by side in time, and the risk analyst starts after them. This review was resumed once after its worker was killed (see "Resume a review after a crash" below), so the cash flow analyst has a stopped bar and a second one:
 
-![A finished review of 15 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.9 s), the cash flow analyst's stopped first attempt and its second attempt (9.2 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
+![A finished review of 15 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.8 s), the cash flow analyst's stopped first attempt and its second attempt (10.5 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
 
 The finished review in the dark theme and at phone width (375 px):
 
@@ -119,7 +137,7 @@ The finished review in the dark theme and at phone width (375 px):
 | `backend/tests/`        | API tests                                            |
 | `frontend/src/app/`     | Angular web app: `api/`, `cases/`, `charts/`, `documents/`, `results/`, `ask/`, `memo/` and `theme/` |
 | `samples/`              | Fictional financial statements to try                |
-| `docs/`                 | Progress tracker and screenshots                     |
+| `docs/`                 | Progress tracker, screenshots and demo videos        |
 
 ## Run everything with Docker
 
