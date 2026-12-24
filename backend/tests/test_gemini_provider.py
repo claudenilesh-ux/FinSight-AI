@@ -16,6 +16,7 @@ from ai.providers import (
     FailoverProvider,
     GeminiProvider,
     MockProvider,
+    ProviderQuotaUsedUp,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
@@ -825,3 +826,123 @@ def test_a_bad_pace_stops_with_a_message(gemini_settings, value):
         read_settings()
     assert "GEMINI_SECONDS_BETWEEN_CALLS must be a number of seconds from 0 to 60" in str(caught.value)
     assert TEST_KEY not in str(caught.value)
+
+
+# ---------- A used-up daily quota (Mac run, 2026-12-24) ----------
+# The real answer: 429 RESOURCE_EXHAUSTED with a QuotaFailure naming
+# GenerateRequestsPerDayPerProjectPerModel-FreeTier and a retryDelay of 16546s.
+
+
+def quota_failure(quota_id: str, delay: str = "16546s") -> list:
+    return [
+        {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [
+                {
+                    "quotaMetric": "generativelanguage.googleapis.com/generate_requests",
+                    "quotaId": quota_id,
+                }
+            ],
+        },
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+    ]
+
+
+DAILY_ID = "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+MINUTE_ID = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+
+
+def daily_429() -> httpx2.Response:
+    return error_response(429, "RESOURCE_EXHAUSTED", details=quota_failure(DAILY_ID))
+
+
+def test_a_daily_quota_429_ends_the_call_at_once(waits, caplog):
+    caplog.set_level(logging.INFO, logger="ai.providers")
+    seen = []
+    provider = provider_with([daily_429(), ok()], seen)
+    with pytest.raises(ProviderQuotaUsedUp) as caught:
+        provider.complete("p", SCHEMA, timeout=120)
+    assert str(caught.value) == "Gemini's daily quota is used up (429). Try again tomorrow."
+    assert waits == []
+    assert len(seen) == 1
+    lines = []
+    for record in caplog.records:
+        if record.getMessage().startswith("gemini quota:"):
+            lines.append(record.getMessage())
+    assert lines == [f"gemini quota: model={MODEL} quota=daily retried=no"]
+    assert busy_lines(caplog) == []
+
+
+def test_a_daily_quota_is_refused_so_it_is_not_retried():
+    assert issubclass(ProviderQuotaUsedUp, ProviderRefused)
+
+
+def test_a_daily_quota_after_a_busy_wait_also_ends_the_call(waits):
+    seen = []
+    busy = error_response(429, headers={"Retry-After": "1"})
+    provider = provider_with([busy, daily_429(), ok()], seen)
+    with pytest.raises(ProviderQuotaUsedUp):
+        provider.complete("p", SCHEMA, timeout=30)
+    assert waits == [1]
+    assert len(seen) == 2
+
+
+def test_a_per_minute_quota_is_still_waited_out(waits):
+    seen = []
+    minute = error_response(
+        429, "RESOURCE_EXHAUSTED", details=quota_failure(MINUTE_ID, delay="13s")
+    )
+    provider = provider_with([minute, ok()], seen)
+    answer = provider.complete("p", SCHEMA, timeout=60)
+    assert answer.text == GOOD_TEXT
+    assert waits == [13]
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        None,
+        "not a list",
+        [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": "x"}],
+        [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [7]}],
+        [{"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          "violations": [{"quotaId": 7}]}],
+        [{"@type": "type.googleapis.com/google.rpc.Other",
+          "violations": [{"quotaId": DAILY_ID}]}],
+    ],
+)  # fmt: skip
+def test_an_odd_quota_body_counts_as_an_ordinary_rate_limit(waits, details):
+    response = error_response(429, details=details, headers={"Retry-After": "61"})
+    with pytest.raises(ProviderUnavailable) as caught:
+        provider_with([response]).complete("p", SCHEMA, timeout=120)
+    assert not isinstance(caught.value, ProviderQuotaUsedUp)
+    assert str(caught.value) == "Gemini rate limit (429)."
+
+
+def test_a_daily_quota_on_another_status_is_not_a_quota_stop(waits):
+    response = error_response(503, details=quota_failure(DAILY_ID))
+    with pytest.raises(ProviderUnavailable) as caught:
+        provider_with([response, response, response]).complete("p", SCHEMA, timeout=60)
+    assert not isinstance(caught.value, ProviderQuotaUsedUp)
+
+
+def test_the_gateway_asks_once_when_the_daily_quota_is_used_up(gemini_settings, waits):
+    seen = []
+    provider = provider_with([daily_429(), daily_429(), daily_429()], seen)
+    with pytest.raises(Exception) as caught:
+        generate(
+            "explain_ratio", {"value": "2.33 times"}, ExplanationOutput, "case-1", "trace-1",
+            provider=provider,
+        )  # fmt: skip
+    assert "daily quota is used up" in str(caught.value)
+    assert len(seen) == 1
+
+
+def test_a_daily_quota_hands_over_to_the_backup(gemini_settings):
+    main = provider_with([daily_429()])
+    main.model = "gemini-quota-test"
+    backup = provider_with([ok()])
+    backup.model = "gemini-quota-backup"
+    failover = FailoverProvider(main, backup, 30, 30)
+    answer = failover.complete("p", SCHEMA, timeout=30)
+    assert answer.from_backup is True

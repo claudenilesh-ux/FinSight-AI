@@ -820,6 +820,8 @@ Part 2 of the fix (branch `fix/gemini-memo-agents-2`):
 
 For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minute 429 (the default 30 s does not). The critic's own checks are unchanged: if the `refused` lines show one check refusing every Gemini draft, the next fix is to its prompt, not to the check.
 
+**Daily quota (small fix, 2026-12-24).** The Mac's third run stopped at Gemini's free daily limit (429, quotaId `GenerateRequestsPerDayPerProjectPerModel-FreeTier`, limit 500, retryDelay 16546 s). Waits and retries cannot help with a daily limit, and every retry used one more call. Now a 429 whose QuotaFailure names a `PerDay` quota ends the call at once with "Gemini's daily quota is used up (429). Try again tomorrow." and a `gemini quota: model=... quota=daily retried=no` WARNING line. It is a refusal, so the gateway does not retry it; it still counts against the breaker, so a backup model, if set, takes over. A per-minute quota is still waited out. Tests: `test_gemini_provider.py` (the three that end the call failed with the check switched off). Not checked against the real Gemini: the body shape is the one the Mac thread reported.
+
 ## Traces in Jaeger
 
 Spec `specs/11d-tracing.md` (roadmap Phase 11: "OpenTelemetry tracing"). Faster process (two spec checks). **Implemented, not Verified** until its verifier and pull request.
