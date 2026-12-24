@@ -53,15 +53,12 @@ AL_NOOR_FILES = agent.AL_NOOR_FILES
 
 # How long a row waits for a run to end (as in the agent suite).
 MOCK_RUN_SECONDS = 120
-OLLAMA_RUN_SECONDS = 480
 
 # The limits of spec 08a (R7, Evals). The eval keeps its own copy on purpose.
 REVIEW_MOST_STEPS = 32
 REVIEW_TOKEN_BUDGET = 69000
 # A model call may overshoot its agent's budget by one attempt; five agents call a model.
 OVERSHOOTING_AGENTS = 5
-# AGENT_TIMEOUT_SECONDS 300 + LLM_DEADLINE_SECONDS 60 + 30 s for the last step's tools.
-MOST_RUN_SECONDS = 390
 CRITIC_ROUNDS = 3
 
 # Spec 08b: the resume row. Its workers run with LLM_DEADLINE_SECONDS 10, so their lease
@@ -237,7 +234,7 @@ class MultiAgentState:
 
     def run_seconds(self) -> int:
         if is_real_model(self.provider):
-            return OLLAMA_RUN_SECONDS
+            return agent.real_run_seconds()
         return MOCK_RUN_SECONDS
 
     # From now on, the rows read this worker's log.
@@ -1439,7 +1436,7 @@ def review_within_limits(run: dict) -> bool:
         return run["steps_used"] == 0
     if resumes > 0:
         return True
-    return seconds_between(run["started_at"], run["finished_at"]) <= MOST_RUN_SECONDS
+    return seconds_between(run["started_at"], run["finished_at"]) <= agent.most_run_seconds()
 
 
 def limits_score(state: MultiAgentState) -> tuple[int, int]:

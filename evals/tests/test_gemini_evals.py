@@ -232,3 +232,21 @@ def test_a_mock_suite_runs_with_gemini_chosen_and_no_key(monkeypatch):
     results = run.run_failover_suite()
     assert len(results) > 0
     assert all(results), results
+
+
+# A real model gets the deadline set on the command line; a mock run always gets 60.
+def test_a_real_model_gets_the_deadline_from_the_command_line(monkeypatch):
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "300")
+    assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "300"
+    assert agent.worker_env("mock", "normal")["LLM_DEADLINE_SECONDS"] == "60"
+    assert agent.most_run_seconds() == 630
+    assert agent.real_run_seconds() == 720
+
+
+def test_a_missing_or_odd_deadline_means_60(monkeypatch):
+    for text in ["", "abc", "30", "601", "３００", "-5"]:
+        monkeypatch.setenv("LLM_DEADLINE_SECONDS", text)
+        assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "60"
+    monkeypatch.delenv("LLM_DEADLINE_SECONDS")
+    assert agent.most_run_seconds() == 390
+    assert agent.real_run_seconds() == 480

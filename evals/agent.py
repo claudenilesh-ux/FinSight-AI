@@ -15,6 +15,7 @@
 # from the app's output, and the scores are worked out here, never by the app's own code.
 
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -50,6 +51,35 @@ MOST_STEPS = 16
 TOKEN_BUDGET = 60000
 # AGENT_TIMEOUT_SECONDS 300 + LLM_DEADLINE_SECONDS 60 + 30 s for the last step's tools.
 MOST_RUN_SECONDS = 390
+MOCK_DEADLINE_SECONDS = 60
+LONGEST_DEADLINE_SECONDS = 600
+
+
+# The deadline of one model call. Mock runs always use 60. For a real model, a value of
+# LLM_DEADLINE_SECONDS on the command line is let through (a slow model may need a
+# retry after a long wait); anything else, or nothing, means 60.
+def real_model_deadline_seconds() -> int:
+    text = os.environ.get("LLM_DEADLINE_SECONDS", "").strip()
+    if not text.isascii() or not text.isdigit():
+        return MOCK_DEADLINE_SECONDS
+    seconds = int(text)
+    if seconds < MOCK_DEADLINE_SECONDS or seconds > LONGEST_DEADLINE_SECONDS:
+        return MOCK_DEADLINE_SECONDS
+    return seconds
+
+
+# The longest a run may take: the agent's time limit, the longest model deadline and
+# 30 s for the last step's tools. With no deadline set this is MOST_RUN_SECONDS.
+def most_run_seconds() -> int:
+    return MOST_RUN_SECONDS - MOCK_DEADLINE_SECONDS + real_model_deadline_seconds()
+
+
+# How long the eval waits for a real-model run: 480 s, or longer when the run may take longer.
+def real_run_seconds() -> int:
+    longest = most_run_seconds() + 90
+    if longest > OLLAMA_RUN_SECONDS:
+        return longest
+    return OLLAMA_RUN_SECONDS
 
 UNKNOWN_ID = "00000000-0000-0000-0000-000000000000"
 REVIEWER = "Layla"
@@ -198,7 +228,7 @@ class AgentState:
 
     def run_seconds(self) -> int:
         if is_real_model(self.provider):
-            return OLLAMA_RUN_SECONDS
+            return real_run_seconds()
         return MOCK_RUN_SECONDS
 
 
@@ -1206,7 +1236,7 @@ def run_within_limits(run: dict) -> bool:
         return False
     if run["started_at"] is None or run["finished_at"] is None:
         return False
-    return seconds_between(run["started_at"], run["finished_at"]) <= MOST_RUN_SECONDS
+    return seconds_between(run["started_at"], run["finished_at"]) <= most_run_seconds()
 
 
 def limits_score(state: AgentState) -> tuple[int, int]:
@@ -1339,11 +1369,13 @@ OLLAMA_ROWS = [
 
 
 # The settings of a worker that runs the agent: the provider and mock mode, the default
-# time limit and model deadline (so a value in .env cannot change the worked limits).
+# time limit and model deadline (so a value in .env cannot change the worked limits). A real
+# model may get a longer deadline from the command line (real_model_deadline_seconds).
 def worker_env(provider: str, mode: str) -> dict:
     env = {"AGENT_TIMEOUT_SECONDS": "300", "LLM_DEADLINE_SECONDS": "60"}
     if is_real_model(provider):
         env["LLM_PROVIDER"] = provider
+        env["LLM_DEADLINE_SECONDS"] = str(real_model_deadline_seconds())
         return env
     env["LLM_PROVIDER"] = "mock"
     env["LLM_MOCK_MODE"] = mode
