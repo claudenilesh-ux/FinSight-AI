@@ -10,7 +10,7 @@ from prometheus_client import REGISTRY
 
 import ai.providers
 from ai.explanations import ExplanationOutput
-from ai.gateway import ModelOutputError, generate
+from ai.gateway import ModelOutputError, ModelQuotaUsedUpError, generate
 from ai.judge import MemoJudgement, PairJudgement
 from ai.providers import (
     FailoverProvider,
@@ -929,12 +929,13 @@ def test_a_daily_quota_on_another_status_is_not_a_quota_stop(waits):
 def test_the_gateway_asks_once_when_the_daily_quota_is_used_up(gemini_settings, waits):
     seen = []
     provider = provider_with([daily_429(), daily_429(), daily_429()], seen)
-    with pytest.raises(Exception) as caught:
+    with pytest.raises(ModelQuotaUsedUpError) as caught:
         generate(
             "explain_ratio", {"value": "2.33 times"}, ExplanationOutput, "case-1", "trace-1",
             provider=provider,
         )  # fmt: skip
     assert "daily quota is used up" in str(caught.value)
+    assert caught.value.attempts == 1
     assert len(seen) == 1
 
 

@@ -300,8 +300,9 @@ def test_the_memo_rows_hold_the_draft_status(clock, case_a):
 
 def test_every_stop_reason_has_a_message():
     assert STOP_REASONS == list(AGENT_STOP_REASONS)
-    # Spec 07's 13, the review's two (spec 08a, R30) and the case budget (spec 11b).
-    assert len(STOP_REASONS) == 16
+    # Spec 07's 13, the review's two (spec 08a, R30), the case budget (spec 11b) and
+    # the daily model quota (2026-12-24).
+    assert len(STOP_REASONS) == 17
     for reason in STOP_REASONS:
         assert STOP_MESSAGES[reason]
     assert STOP_MESSAGES["repeated_tool_call"] == "The agent repeated the same tool call."
@@ -794,3 +795,27 @@ def test_a_case_over_its_budget_ends_case_budget(clock, case_a, monkeypatch):
     )
     assert run["steps"][0]["summary"] == {"error": "case_budget"}
     assert len(provider.prompts_received) == 0
+
+
+# ---------- A used-up daily model quota (2026-12-24, found by the handbook) ----------
+
+
+class QuotaUsedUpProvider(MockProvider):
+    def complete(self, *args, **kwargs):
+        from ai.providers import ProviderQuotaUsedUp
+
+        self.prompts_received.append("asked")
+        raise ProviderQuotaUsedUp("Gemini's daily quota is used up (429). Try again tomorrow.")
+
+
+def test_a_used_up_daily_quota_ends_model_quota(clock, case_a):
+    provider = QuotaUsedUpProvider("normal")
+    run_id, reason = start(case_a["case_id"], provider)
+    run = load(run_id)
+    assert_stopped(run, "model_quota")
+    assert STOP_MESSAGES["model_quota"] == (
+        "The language model's daily quota is used up. Try again tomorrow."
+    )
+    assert run["steps"][0]["summary"] == {"error": "model_quota"}
+    # A refusal is not retried.
+    assert len(provider.prompts_received) == 1

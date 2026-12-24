@@ -23,6 +23,7 @@ AskReason = Literal[
     "model_output_unusable",
     "case_not_found",
     "case_budget",
+    "model_quota",
 ]
 AskStage = Literal["routing", "searching", "answering"]
 

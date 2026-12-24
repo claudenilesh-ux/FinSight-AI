@@ -25,6 +25,7 @@ from ai.gateway import (
     ANSWER_CHECK_FAILED,
     CaseBudgetExceededError,
     ModelOutputError,
+    ModelQuotaUsedUpError,
     ModelUnavailableError,
 )
 from ai.prompts import load_prompt
@@ -79,6 +80,11 @@ CASE_NOT_FOUND = (
 )
 # Spec 11b: the case has used its daily token budget.
 CASE_BUDGET = "This case has used its daily model budget. Try again tomorrow."
+# The model's provider has used up its daily quota (Gemini's free tier).
+MODEL_QUOTA = (
+    "Answers are not available right now: the language model's daily quota is used up. "
+    "Try again tomorrow."
+)
 MESSAGES = {
     "no_searchable_documents": NO_SEARCHABLE_DOCUMENTS,
     "not_in_documents": NOT_IN_DOCUMENTS,
@@ -90,6 +96,7 @@ MESSAGES = {
     "model_output_unusable": MODEL_OUTPUT_UNUSABLE,
     "case_not_found": CASE_NOT_FOUND,
     "case_budget": CASE_BUDGET,
+    "model_quota": MODEL_QUOTA,
 }
 
 
@@ -322,6 +329,13 @@ def model_outcome(
         # Before ModelUnavailableError, which it is a kind of (spec 11b).
         answer = make_answer(
             question, "documents", trace_id, "unavailable", reason="case_budget",
+            attempts=error.attempts, **failure_fields,
+        )  # fmt: skip
+        return Outcome(answer)
+    except ModelQuotaUsedUpError as error:
+        # Before ModelUnavailableError, which it is a kind of.
+        answer = make_answer(
+            question, "documents", trace_id, "unavailable", reason="model_quota",
             attempts=error.attempts, **failure_fields,
         )  # fmt: skip
         return Outcome(answer)

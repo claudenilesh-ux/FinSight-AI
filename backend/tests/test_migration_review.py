@@ -43,6 +43,8 @@ TASK_STATUS_OF_REASON = {
     "error": "stopped",
     # Spec 11b: the case used its daily token budget (added by its own migration).
     "case_budget": "stopped",
+    # A used-up daily model quota (added by its own migration, 2026-12-24).
+    "model_quota": "stopped",
 }
 
 # The reasons a "stopped" task may have.
@@ -340,11 +342,13 @@ def test_the_migration_writes_the_names_by_hand():
     for name in REVIEW_AGENTS:
         assert f"'{name}'" in source
     # "case_budget" came later, with its own migration (spec 11b).
+    # "model_quota" too (2026-12-24).
+    later = ["case_budget", "model_quota"]
     for reason in AGENT_TASK_STOP_REASONS:
-        if reason != "case_budget":
+        if reason not in later:
             assert f"'{reason}'" in source
     for reason in AGENT_STOP_REASONS:
-        if reason != "case_budget":
+        if reason not in later:
             assert f"'{reason}'" in source
 
 
@@ -354,9 +358,11 @@ def test_the_migration_writes_the_names_by_hand():
 
 
 def test_the_stop_reasons_end_with_the_two_of_the_review():
-    # Then the case budget of spec 11b.
-    assert len(AGENT_STOP_REASONS) == 16
-    assert list(AGENT_STOP_REASONS[-3:]) == ["agent_stopped", "critic_rounds", "case_budget"]
+    # Then the case budget of spec 11b and the daily model quota (2026-12-24).
+    assert len(AGENT_STOP_REASONS) == 17
+    assert list(AGENT_STOP_REASONS[-4:]) == [
+        "agent_stopped", "critic_rounds", "case_budget", "model_quota",
+    ]  # fmt: skip
 
 
 @pytest.mark.parametrize("kind", ["single", "review"])

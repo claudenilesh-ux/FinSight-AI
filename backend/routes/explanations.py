@@ -17,6 +17,8 @@ from ai.explanations import PROMPT_NAME, explain_ratio, figures_used
 from ai.gateway import (
     CaseBudgetExceededError,
     GUARD_CHECK_FAILED,
+    MODEL_QUOTA_MESSAGE,
+    ModelQuotaUsedUpError,
     NUMBER_CHECK_FAILED,
     ModelOutputError,
     ModelUnavailableError,
@@ -115,6 +117,10 @@ def explain(
     except CaseBudgetExceededError:
         # Before ModelUnavailableError, which it is a kind of (spec 11b).
         answer.reason = CASE_BUDGET_REACHED
+        return answer
+    except ModelQuotaUsedUpError:
+        # Before ModelUnavailableError, which it is a kind of.
+        answer.reason = MODEL_QUOTA_MESSAGE
         return answer
     except ModelUnavailableError:
         answer.reason = NOT_REACHABLE

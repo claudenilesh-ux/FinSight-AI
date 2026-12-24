@@ -294,6 +294,29 @@ def test_broken_json_is_unavailable(mock, process_now):
     assert answer["prompt_version"] == "explain_ratio v1"
 
 
+class QuotaUsedUpProvider(MockProvider):
+    def complete(self, *args, **kwargs):
+        from ai.providers import ProviderQuotaUsedUp
+
+        self.prompts_received.append("asked")
+        raise ProviderQuotaUsedUp("Gemini's daily quota is used up (429). Try again tomorrow.")
+
+
+def test_a_used_up_daily_quota_says_so(mock, monkeypatch, process_now):
+    case_id = dubai_star_case(process_now)
+    used_up = QuotaUsedUpProvider("normal")
+
+    def use_used_up():
+        return used_up
+
+    app.dependency_overrides[get_provider] = use_used_up
+    answer = explain(case_id, "current_ratio").json()
+    assert answer["status"] == "unavailable"
+    assert answer["explanation"] is None
+    assert answer["reason"] == "The language model's daily quota is used up. Try again tomorrow."
+    assert len(used_up.prompts_received) == 1
+
+
 def test_slow_model_is_unavailable(mock, monkeypatch, process_now):
     mock.mode = "slow"
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "0.05")
