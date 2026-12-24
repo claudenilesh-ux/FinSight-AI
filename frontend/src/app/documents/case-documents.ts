@@ -345,6 +345,42 @@ export class CaseDocuments {
     this.documents.reload();
   }
 
+  // Pages with no readable text, without the scanned pages that were not read:
+  // those already have their own line, so each page is named only once.
+  protected pagesWithoutText(document: CaseDocument) {
+    const pages: number[] = [];
+    for (const page of document.pages_without_text) {
+      if (!document.pages_without_ocr.includes(page)) {
+        pages.push(page);
+      }
+    }
+    return pages;
+  }
+
+  // "Pages 1, 2, 3 read from a scan (OCR). Check their figures." or '' when no page was.
+  protected readByOcrNote(document: CaseDocument) {
+    const pages = document.pages_read_by_ocr;
+    if (pages.length === 0) {
+      return '';
+    }
+    if (pages.length === 1) {
+      return `Page ${pages[0]} read from a scan (OCR). Check its figures.`;
+    }
+    return `Pages ${pages.join(', ')} read from a scan (OCR). Check their figures.`;
+  }
+
+  // "Pages 21, 22 look scanned but were not read." or '' when every scan was read.
+  protected withoutOcrNote(document: CaseDocument) {
+    const pages = document.pages_without_ocr;
+    if (pages.length === 0) {
+      return '';
+    }
+    if (pages.length === 1) {
+      return `Page ${pages[0]} looks scanned but was not read.`;
+    }
+    return `Pages ${pages.join(', ')} look scanned but were not read.`;
+  }
+
   // The id of a document's Delete button, so the focus can go back to it.
   protected deleteButtonId(document: CaseDocument) {
     return `delete-${document.id}`;

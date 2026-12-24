@@ -67,9 +67,10 @@
               </svg>
             </button>
           }
-          @if (document.status === 'ready' && document.pages_without_text.length) {
+          <!-- Scanned pages that were not read have their own line below, so they are left out here. -->
+          @if (document.status === 'ready' && pagesWithoutText(document).length) {
             <p class="error">
-              No readable text on page {{ document.pages_without_text.join(', ') }}
+              No readable text on page {{ pagesWithoutText(document).join(', ') }}
             </p>
           }
           <!-- Hidden text (white on white, tiny letters...) was removed: a person should check the page. -->
@@ -77,6 +78,14 @@
             <p class="error">
               Hidden text removed from page {{ document.pages_with_hidden_text.join(', ') }}. Needs review.
             </p>
+          }
+          <!-- Text read from a picture (OCR) can be misread: a person should check its figures. -->
+          @if (document.status === 'ready' && readByOcrNote(document)) {
+            <p class="error">{{ readByOcrNote(document) }}</p>
+          }
+          <!-- Scanned pages that were not read (OCR off, too many pages, too large or out of time). -->
+          @if (document.status === 'ready' && withoutOcrNote(document)) {
+            <p class="error">{{ withoutOcrNote(document) }}</p>
           }
         </li>
       }
