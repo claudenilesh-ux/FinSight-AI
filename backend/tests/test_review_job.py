@@ -233,7 +233,7 @@ def test_a_queued_review_runs_to_a_memo(clock, case_a, monkeypatch, caplog):  # 
     assert f"run_id={run_id}" in lines[0]
     assert "stop_reason=completed" in lines[0]
     assert "steps=14 " in lines[0]
-    assert "prompt=memo_writer v2" in lines[0]
+    assert "prompt=memo_writer v3" in lines[0]
     assert lines[0].endswith("kind=review stopped_agent=None resumes=0")
     # One "review agent:" line per execution (R19).
     assert len(lines_starting(caplog, "review agent:")) == 6

@@ -11,6 +11,8 @@ import pytest
 
 from agents.claims import (
     CASE_FIELDS,
+    LINE_HINT,
+    UNSUPPORTED_HINT,
     FIGURE_PLACEHOLDERS,
     MEMO_WORDS,
     MOST_CLAIMS_PER_SECTION,
@@ -182,7 +184,7 @@ def problems_of(template: str, *citations: dict, source: str = "agent") -> list[
 
 # The support problem of a claim with placeholders (R2, changed after the PR 9 review,
 # 2026-12-22). Tests of other rules either avoid it with supported words or list it.
-UNSUPPORTED_1 = "claim 1 says something its sources do not support"
+UNSUPPORTED_1 = "claim 1 says something its sources do not support" + UNSUPPORTED_HINT
 
 GOOD_RATIO = ("Debt service coverage is {ratio:debt_service_coverage}.", ratio_cite("debt_service_coverage"))
 
@@ -631,7 +633,7 @@ def test_an_agent_cites_a_page_it_did_not_read():
     template = "The company met this covenant at the year end."
     assert problems_of(template, page_cite(OTHER_CASE, 1)) == [
         "claim 1 cites a page that was not read in this run",
-        "claim 1 is not supported by its cited pages",
+        "claim 1 is not supported by its cited pages" + LINE_HINT,
     ]
 
 
@@ -658,7 +660,7 @@ def test_a_verbatim_line_is_supported():
 def test_an_unrelated_sentence_is_not_supported():
     template = "Gulf Crescent ships frozen fish to every port of the region."
     assert problems_of(template, page_cite(NOTES, 3)) == [
-        "claim 1 is not supported by its cited pages"
+        "claim 1 is not supported by its cited pages" + LINE_HINT
     ]
 
 
@@ -671,7 +673,7 @@ def test_support_is_skipped_for_a_person():
 def test_a_claim_with_a_placeholder_is_checked_word_by_word():
     template = "Revenue was {figure:revenue} and the fish shipped well."
     assert problems_of(template, page_cite(TRADING, 2)) == [
-        "claim 1 says something its sources do not support"
+        "claim 1 says something its sources do not support" + UNSUPPORTED_HINT
     ]
 
 
@@ -1078,7 +1080,7 @@ def test_a_claim_without_the_term_passes_for_a_case_without_one():
 # on {case:company_name}. Now every content word outside the placeholders must be a
 # ratio or figure label word, one of MEMO_WORDS, or a word of a cited page.
 
-UNSUPPORTED = "claim 1 says something its sources do not support"
+UNSUPPORTED = "claim 1 says something its sources do not support" + UNSUPPORTED_HINT
 
 
 def test_the_reviews_example_is_refused():
@@ -1199,3 +1201,46 @@ def test_one_alone_in_a_claim_is_not_a_number_word():
     template = "One contractor accounts for most of the receivables balance."
     problems = attack_problems(template, page_cite(ATTACK, 1), source="person")
     assert NUMBER_WORD_PROBLEM not in problems
+
+
+# The hint after a support problem names only fixed words, never a word of the claim
+# (Gemini retest, 2026-12-24).
+def test_a_support_hint_names_the_allowed_words_and_no_word_of_the_claim():
+    template = "Gulf Crescent ships frozen fish to every port of the region."
+    problems = problems_of(template, page_cite(NOTES, 3))
+    assert len(problems) == 1
+    assert "frozen" not in problems[0]
+    assert "half of its words" in problems[0]
+    template = "Revenue was {figure:revenue} and the fish shipped well."
+    problems = problems_of(template, page_cite(TRADING, 2))
+    assert len(problems) == 1
+    assert "fish" not in problems[0]
+    for word in MEMO_WORDS:
+        assert f'"{word}"' in problems[0]
+
+
+# The worked claims that agent_step v3 and memo_writer v3 show the model pass every
+# check of an agent's claim (Gemini retest, 2026-12-24).
+# The same two claims as WORKED_CLAIMS in test_ai_prompts.py, which checks the prompts.
+WORKED_OVERVIEW = (
+    "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
+)
+WORKED_RATIO = (
+    "Debt service coverage is {ratio:debt_service_coverage}; the sample limit is "
+    "{limit:debt_service_coverage}, so the result is: {result:debt_service_coverage}."
+)
+
+
+def test_the_worked_overview_claim_passes():
+    assert problems_of(WORKED_OVERVIEW, CASE_CITE) == []
+
+
+def test_the_worked_ratio_claim_passes():
+    assert problems_of(WORKED_RATIO, ratio_cite("debt_service_coverage")) == []
+
+
+# The words the prompts name as refused really are refused in a claim citing the case.
+def test_the_words_the_prompts_name_as_refused_are_refused():
+    for word in ["requests", "company", "months", "against", "within"]:
+        template = "{case:company_name} " + word + " {case:requested_amount}."
+        assert problems_of(template, CASE_CITE) == [UNSUPPORTED], word

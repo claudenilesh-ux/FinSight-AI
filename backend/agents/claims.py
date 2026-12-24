@@ -755,6 +755,22 @@ def every_word_is_supported(claim: ClaimIn, facts: Facts) -> bool:
     return True
 
 
+# What a refused claim may use instead, named from fixed lists only (never a word the
+# model wrote), so the next try knows what to change (Gemini retest, 2026-12-24).
+def memo_words_in_quotes() -> str:
+    quoted = []
+    for word in MEMO_WORDS:
+        quoted.append(f'"{word}"')
+    return ", ".join(quoted)
+
+
+UNSUPPORTED_HINT = (
+    "; outside placeholders use only words on a page the claim cites, words of ratio "
+    "and figure names, and " + memo_words_in_quotes()
+)
+LINE_HINT = "; copy at least half of its words from the page it cites"
+
+
 def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
     if source != "agent":
         return []
@@ -764,10 +780,10 @@ def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[
     if not has_placeholder and only_document_citations(claim):
         if line_is_supported(claim, facts):
             return []
-        return [f"claim {i} is not supported by its cited pages"]
+        return [f"claim {i} is not supported by its cited pages" + LINE_HINT]
     if every_word_is_supported(claim, facts):
         return []
-    return [f"claim {i} says something its sources do not support"]
+    return [f"claim {i} says something its sources do not support" + UNSUPPORTED_HINT]
 
 
 # On the rendered text: no credit decision (one problem, naming the first word), no

@@ -110,8 +110,8 @@ AGENT_PROMPTS = {
     "balance_sheet_analyst": "balance_sheet_analyst v1",
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
-    "risk_analyst": "risk_analyst v2",
-    "writer": "memo_writer v2",
+    "risk_analyst": "risk_analyst v3",
+    "writer": "memo_writer v3",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
 TASK_MESSAGES = {
@@ -658,7 +658,7 @@ def normal_review_in_a(api, state: MultiAgentState):
     check_stop(state, "A review normal", run, "completed")
     assert run["steps_used"] == 14, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
-    assert run["prompt_version"] == "memo_writer v2", run["prompt_version"]
+    assert run["prompt_version"] == "memo_writer v3", run["prompt_version"]
     check_labels(run)
 
     found_steps = []
