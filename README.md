@@ -32,6 +32,10 @@ A wrong file, such as another company's statement, can be deleted from a case af
 
 ![A case with two documents. Under the second file the panel says "Hidden text removed from page 2. Needs review."](docs/screenshots/hidden-text-note.png)
 
+A scanned statement (pages that are pictures, no text) is read by OCR, and the panel asks the analyst to check those figures:
+
+![The scanned Dubai Star statement in the documents panel: "Pages 1, 2, 3 read from a scan (OCR). Check their figures."](docs/screenshots/ocr-scanned-pages.png)
+
 A new case is created in a dialog:
 
 ![The New case dialog with fields for the company, the loan amount and currency, the months and the interest rate.](docs/screenshots/new-case.png)
@@ -127,7 +131,7 @@ With only Docker installed: `cp .env.example .env`, set `POSTGRES_PASSWORD`, the
 
 ## Run locally
 
-Needs Python 3.13, Node 22 and Docker. First, copy `.env.example` to `.env` and choose a password.
+Needs Python 3.13, Node 22, Docker and Tesseract's English data for scanned pages (`brew install tesseract` on a Mac, `sudo apt-get install tesseract-ocr tesseract-ocr-eng` on Debian or Ubuntu). PyMuPDF has the OCR engine built in; the Tesseract install only gives it the English language file. Without it the app still works, and scanned pages are listed as "not read". First, copy `.env.example` to `.env` and choose a password.
 
 The database image is `pgvector/pgvector:1.0.0-pg17`: PostgreSQL 17 with the pgvector extension for vector search. The migration runs `CREATE EXTENSION vector`, which needs a **superuser**. The `finsight` user that `compose.yaml` creates is one. If you use your own PostgreSQL, run `CREATE EXTENSION vector;` once as a superuser before `alembic upgrade head`. If you already had the `postgres:17` image, `docker compose up -d --wait` replaces the container and keeps the data volume (the PostgreSQL version stays 17).
 
@@ -164,6 +168,10 @@ npm start
 To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The `dubai-star-balance-sheet`, `-profit-and-loss` and `-cash-flow` files hold the same pages one by one. `dubai-star-notes-2025.pdf` holds the notes to the statements (bank facilities, customers, related parties): upload it too to try search. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree. For the loan, try 250000 over 36 months at 8%.
 
 Run the API tests with `python -m pytest` in `backend`. They use a separate `finsight_test` database and Redis database 3. Run the web tests with `npm test` in `frontend`.
+
+## Read a scanned statement (OCR, spec 03a)
+
+Upload `samples/dubai-star-trading-2025-scanned.pdf`: the Dubai Star statements as page pictures, with no text. The worker reads each page that has no text layer and is mostly a picture with OCR (Tesseract inside PyMuPDF, free and local), and the case gets the same ratios as the text file. The document shows "Pages 1, 2, 3 read from a scan (OCR). Check their figures.", because OCR can misread a digit. OCR only reads characters: the figures and ratios are still found by the same Python code. At most 20 pages of a file are read this way, each drawn at up to 4 million pixels, and reading stops after 45 seconds of OCR per file; pages left out show "… look scanned but were not read." `OCR=off` in `.env` switches it off.
 
 ## Search the documents of a case
 
