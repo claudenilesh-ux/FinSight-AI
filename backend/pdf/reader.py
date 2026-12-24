@@ -1,10 +1,12 @@
 # Opens a PDF safely and returns the text of each page.
 
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from threading import Lock
 
 import pymupdf
 
+from pdf import ocr
 from pdf.hidden import CHAR_BOX, CHAR_CODE, scan_page
 
 MAX_PAGES = 200
@@ -101,10 +103,17 @@ MAX_BANDS = 200
 
 # The text of one page as stored, and the kinds of hidden text removed from it
 # (spec 10b, R2). A module-level dataclass, so it can come back from a pool process.
+# The OCR fields (spec 03a, R3) have defaults, so PageRead(text, hidden_kinds) still works:
+#   ocr           "no" (not a scan), "read", "skipped", "unavailable" or "too_large"
+#   ocr_seconds   the time of the OCR call; two reads are equal whatever it took
+#   ocr_error     the name of the library error when OCR failed on this page
 @dataclass
 class PageRead:
     text: str
     hidden_kinds: list[str]
+    ocr: str = "no"
+    ocr_seconds: float = field(default=0.0, compare=False)
+    ocr_error: str = ""
 
 
 # The middle band of a box: its full width, 40% of its height around the centre.
@@ -212,12 +221,67 @@ def kinds_of(spans: list) -> list[str]:
     return kinds
 
 
+# ---------- Scanned pages (spec 03a) ----------
+
+
+# The clock for the file's OCR time limit. time.time() is the same clock in every pool
+# process on one computer. A function of its own, so tests can replace it.
+def now() -> float:
+    return time.time()
+
+
+# The time limit for OCR in one file, set once before any page is read.
+def new_ocr_deadline() -> float:
+    return now() + ocr.OCR_SECONDS_BUDGET
+
+
+# What to do with page `index`: its entry in the plan ("" when it is not a scan),
+# with "read" turned into "skipped" once the file's OCR time is used up.
+def planned_for(plan: dict[int, str], index: int, ocr_deadline: float) -> str:
+    planned = plan.get(index, "")
+    if planned == ocr.READ and now() >= ocr_deadline:
+        return ocr.SKIPPED
+    return planned
+
+
+# Read one scanned page by OCR (R4). A page too large for the pixel cap is not drawn.
+# A library error about the page (missing language data, a broken picture) makes the
+# page "unavailable"; the rest of the file is still read. An error that means the
+# computer failed (out of memory) is raised as it is, so the job tries again.
+def ocr_text(page: pymupdf.Page) -> PageRead:
+    dpi = ocr.ocr_dpi(page)
+    if dpi < ocr.LOWEST_DPI:
+        return PageRead(text="", hidden_kinds=[], ocr=ocr.TOO_LARGE)
+    started = time.monotonic()
+    try:
+        text = ocr.text_by_ocr(page, dpi)
+    except (pymupdf.mupdf.FzErrorBase, RuntimeError) as error:
+        if not is_file_error(error):
+            raise
+        return PageRead(text="", hidden_kinds=[], ocr=ocr.UNAVAILABLE, ocr_error=type(error).__name__)
+    seconds = round(time.monotonic() - started, 1)
+    return PageRead(
+        text=clean_text(text).strip(),
+        hidden_kinds=[],
+        ocr=ocr.READ,
+        ocr_seconds=seconds,
+    )
+
+
 # Read one page without the text a person cannot see. A page with no hidden text
 # is read exactly as page_text reads it; it is never redacted.
 # Three cases give the page no text at all (it is still listed with its kinds):
 # a page too complex to check, a page that would need too many redactions, and a
 # page where a redaction would touch visible text (kind "overlap").
-def read_page(page: pymupdf.Page) -> PageRead:
+#
+# planned is the page's entry in the file's OCR plan (spec 03a, R3): "" for a page
+# that is not a scan (read as above), "read" to read it by OCR, and "skipped" or
+# "unavailable" for a scan page that is not read (it gets no text).
+def read_page(page: pymupdf.Page, planned: str = "") -> PageRead:
+    if planned == ocr.READ:
+        return ocr_text(page)
+    if planned == ocr.SKIPPED or planned == ocr.UNAVAILABLE:
+        return PageRead(text="", hidden_kinds=[], ocr=planned)
     scan = scan_page(page)
     spans = scan.hidden
     if not spans:
@@ -266,17 +330,22 @@ def check_pdf(content: bytes) -> int:
 
 
 # Read every page (one PageRead per page, in order), without hidden text.
+# Scanned pages are read by OCR when ocr_on is true (spec 03a): the plan is made
+# once, before any page is read, and the file's OCR time limit starts then.
 # If the file cannot be used, raise a ValueError with a message for the user.
-def read_document(content: bytes) -> list[PageRead]:
+def read_document(content: bytes, ocr_on: bool = True) -> list[PageRead]:
     require_pdf_start(content)
 
     with pdf_lock:
         try:
             with pymupdf.open(stream=content, filetype="pdf") as pdf:
                 require_usable(pdf)
+                plan = ocr.ocr_plan(pdf, ocr_on)
+                ocr_deadline = new_ocr_deadline()
                 pages = []
-                for page in pdf:
-                    pages.append(read_page(page))
+                for index in range(pdf.page_count):
+                    planned = planned_for(plan, index, ocr_deadline)
+                    pages.append(read_page(pdf[index], planned))
                 return pages
         except Exception as error:
             if is_file_error(error):

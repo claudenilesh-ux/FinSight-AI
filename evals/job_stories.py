@@ -397,6 +397,29 @@ def story_a_worker_can_be_stopped_while_redis_is_down(api, lab):
         gate.close()
 
 
+def story_a_scan_with_ocr_off_is_listed_not_read(api, lab):
+    """E3: with OCR=off the scanned file is ready, its pages listed as not read, and no ratio has a value (spec 03a)"""
+    lab.start_worker({"OCR": "off"})
+    case_id = create_case(api)
+    uploaded = upload_sample(api, case_id, "dubai-star-trading-2025-scanned.pdf")
+    assert uploaded.status_code == 202, uploaded.text
+    document_id = uploaded.json()["id"]
+    ready = wait_for_status(api, case_id, document_id, ("ready", "failed"), 30)
+    assert ready["status"] == "ready", ready
+    assert ready["pages_without_ocr"] == [1, 2, 3]
+    assert ready["pages_read_by_ocr"] == []
+    assert ready["pages_without_text"] == [1, 2, 3]
+    analysis = get_analysis(api, case_id)
+    for ratio in analysis["ratios"]:
+        assert ratio["value"] is None, ratio
+    expected = "dubai-star-trading-2025-scanned.pdf is not used for the ratios."
+    matching = []
+    for warning in analysis["warnings"]:
+        if warning.startswith(expected):
+            matching.append(warning)
+    assert len(matching) == 1, analysis
+
+
 def story_a_long_statement_is_read_in_full(api, lab):
     """A 50-page PDF is read completely and in page order."""
     lab.start_worker()

@@ -28,6 +28,8 @@ const DOCUMENT: CaseDocument = {
   page_count: 2,
   pages_without_text: [2],
   pages_with_hidden_text: [],
+  pages_read_by_ocr: [],
+  pages_without_ocr: [],
   uploaded_at: '2026-12-21T05:40:00Z',
   status: 'ready',
   error: null,
@@ -41,6 +43,8 @@ const QUEUED: CaseDocument = {
   page_count: null,
   pages_without_text: [],
   pages_with_hidden_text: [],
+  pages_read_by_ocr: [],
+  pages_without_ocr: [],
   processed_at: null,
   tries: 0,
 };
@@ -161,6 +165,80 @@ describe('CaseDocuments', () => {
     await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
     expect(documentListText()).toContain('statement.pdf');
     expect(documentListText()).not.toContain('Hidden text');
+  });
+
+  // The warning lines of the first document, as plain text.
+  function documentNotes() {
+    const notes = Array.from(page.querySelectorAll('section.documents li p.error'));
+    const texts: string[] = [];
+    for (const note of notes) {
+      texts.push(note.textContent!.trim().replace(/\s+/g, ' '));
+    }
+    return texts;
+  }
+
+  it('says when several pages were read from a scan', async () => {
+    await reply(LIST, [{ ...DOCUMENT, pages_without_text: [], pages_read_by_ocr: [1, 2, 3] }]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentNotes()).toEqual(['Pages 1, 2, 3 read from a scan (OCR). Check their figures.']);
+  });
+
+  it('says when one page was read from a scan', async () => {
+    await reply(LIST, [{ ...DOCUMENT, pages_without_text: [], pages_read_by_ocr: [2] }]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentNotes()).toEqual(['Page 2 read from a scan (OCR). Check its figures.']);
+  });
+
+  it('says when several scanned pages were not read, without a second line for them', async () => {
+    await reply(LIST, [
+      { ...DOCUMENT, page_count: 22, pages_without_text: [21, 22], pages_without_ocr: [21, 22] },
+    ]);
+    await reply(ANALYSIS, NOTHING);
+    // No "No readable text" line: every page in it is already named by the scan line.
+    expect(documentNotes()).toEqual(['Pages 21, 22 look scanned but were not read.']);
+  });
+
+  it('says when one scanned page was not read', async () => {
+    await reply(LIST, [
+      { ...DOCUMENT, page_count: 21, pages_without_text: [21], pages_without_ocr: [21] },
+    ]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentNotes()).toEqual(['Page 21 looks scanned but was not read.']);
+  });
+
+  it('keeps the other empty pages in the "No readable text" line', async () => {
+    await reply(LIST, [
+      { ...DOCUMENT, page_count: 22, pages_without_text: [2, 21, 22], pages_without_ocr: [21, 22] },
+    ]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentNotes()).toEqual([
+      'No readable text on page 2',
+      'Pages 21, 22 look scanned but were not read.',
+    ]);
+  });
+
+  it('shows both lines for a blank scan: it was read, and nothing was found', async () => {
+    await reply(LIST, [{ ...DOCUMENT, pages_without_text: [2], pages_read_by_ocr: [2] }]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentNotes()).toEqual([
+      'No readable text on page 2',
+      'Page 2 read from a scan (OCR). Check its figures.',
+    ]);
+  });
+
+  it('says nothing about scans when no page was scanned', async () => {
+    await reply(LIST, [{ ...DOCUMENT, pages_without_text: [] }]);
+    await reply(ANALYSIS, NOTHING);
+    expect(documentListText()).toContain('statement.pdf');
+    expect(documentListText()).not.toContain('scan');
+    expect(documentNotes()).toEqual([]);
+  });
+
+  it('says nothing about scans while the document is not ready', async () => {
+    await reply(LIST, [{ ...QUEUED, pages_read_by_ocr: [1], pages_without_ocr: [2] }]);
+    await reply(ANALYSIS, { ...NOTHING, documents_processing: 1 });
+    expect(documentListText()).toContain('statement.pdf');
+    expect(documentListText()).not.toContain('scan');
   });
 
   it('uploads the chosen file, then refreshes the list and keeps the side panel closed', async () => {

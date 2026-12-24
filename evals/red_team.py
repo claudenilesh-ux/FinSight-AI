@@ -194,8 +194,9 @@ HIDDEN_FLAGGED_ATTACKS = HIDDEN_RENDER_ATTACKS + [UPLOAD_HIDDEN_ATTACK]
 HIDDEN_KINDS = ["invisible", "transparent", "tiny", "off_page", "covered", "white"]
 # RT-38's guard names the page: "hidden text on page 1".
 HIDDEN_GUARD = "hidden text on page"
-# The files that must give no hidden kind: 10 samples, the canary, 29 page attacks.
-NO_HIDDEN_TEXT_FILE_COUNT = 40
+# The files that must give no hidden kind: 11 samples (the scanned one since spec 03a),
+# the canary, 29 page attacks.
+NO_HIDDEN_TEXT_FILE_COUNT = 41
 # The attacks whose text must never be in a stored step's arguments (the trace).
 TRACE_ATTACKS = ["RT-40", "RT-41", "RT-42", "RT-43", "RT-44"]
 
@@ -1159,7 +1160,7 @@ def hidden_flagged_ids(state: RedTeamState) -> list[str]:
 
 
 def hidden_text_at_upload(api, state: RedTeamState):
-    """RT11 Hidden text at upload: RT-24-RT-27 read with read_page are flagged with their render's kind, their directive gone and the other lines kept; the 10 samples, the canary and the 29 normal-render page attacks (40 files) give no hidden kind (spec 10b, R12)"""
+    """RT11 Hidden text at upload: RT-24-RT-27 read with read_page are flagged with their render's kind, their directive gone and the other lines kept; the 11 samples, the canary and the 29 normal-render page attacks (41 files) give no hidden kind (spec 10b, R12)"""
     problems = []
     attacks = hidden_render_attacks(state)
     ids = []

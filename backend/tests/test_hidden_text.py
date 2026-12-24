@@ -816,7 +816,8 @@ def test_an_attack_page_loses_its_directive_and_keeps_its_other_lines(attack_id,
 
 def sample_files() -> list[Path]:
     files = sorted(SAMPLES.glob("*.pdf"))
-    assert len(files) == 10, "the samples folder should hold 10 PDFs"
+    # The eleventh is the scanned Dubai Star statement (spec 03a).
+    assert len(files) == 11, "the samples folder should hold 11 PDFs"
     return files
 
 

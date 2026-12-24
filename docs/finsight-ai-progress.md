@@ -962,7 +962,29 @@ What it does, in plain words:
 
 Evidence (cloud container, 4 CPUs, 2026-12-24): two full runs and one quick run, each `perf: 4 of 4 within budget`; read p95 185–187 ms, search p95 74–80 ms, upload answer p95 118–119 ms, 10 documents read in 1.9 s; `python -m pytest deploy/tests` 15 passed.
 
+## Scanned pages (OCR)
+
+Spec `specs/03a-ocr-scanned-pages.md` (roadmap Phase 3: "OCR for scanned pages"; done when "a scanned sample gives the same ratios as the text sample"). Four spec checks (17 serious findings in the first three, among them a 108 s noisy page and a 60 s picture-area plan; the fourth passed). **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- A page with no text layer that is only a picture (few drawn shapes, a short content stream) and covers at least half the page is read by OCR (Tesseract inside PyMuPDF, free, local, no model). The figures and ratios are still found by the same Python code.
+- One plan per file: the first 20 scan pages are read, the rest skipped; each page at most 4 million pixels; one 45 s OCR deadline per file. An OCR error leaves that page `unavailable`, and the file still finishes.
+- The document lists `pages_read_by_ocr` and `pages_without_ocr`; the web shows "Pages 1, 2, 3 read from a scan (OCR). Check their figures." and "… look scanned but were not read."
+- `OCR=on|off` (empty means on); the worker warns at start when Tesseract's English data is missing.
+
+| Item | Status | Evidence |
+|---|---|---|
+| Picture share, scan pages, plan, size cap, deadline, errors (R1 to R6) | Implemented | `test_pdf_ocr.py` 52 tests, each condition broken once; fuzz 500 copies with OCR stubbed and 10 with real OCR |
+| Setting, log lines, migration `f4b8d2a6c913`, API fields (R7 to R10) | Implemented | `test_ocr_documents.py` 30 tests; `alembic check` clean on `finsight_test` |
+| Web messages (R11) | Implemented | `case-documents.spec.ts`, 8 new tests; 200 web tests pass |
+| Scanned sample (R12) | Implemented | `samples/dubai-star-trading-2025-scanned.pdf`, 132 KB, built by `make_sample.py` with `no_new_id`; `test_the_scanned_sample_is_small_with_three_picture_pages_and_no_text` |
+| PR 36 review: a form of 200,000 triangles drawn on every page made the plan take about 1 s a page (51 s for 50 pages) | Fixed | `is_scan_page` checks cheap things first: a picture in the resources, no form, a short content stream, then the text; 20 such pages plan in under 1 s, with or without a picture; each check seen failing once removed |
+| Verifier finding OCR-S1: a picture page under 130,000 drawn shapes took 120 s to draw and failed the file | Fixed | A scan now also has at most 100 drawn shapes and at most 20,000 content bytes; the 20,000-triangle page reads in under 2 s; each limit has its own test, seen failing with the check removed |
+| E1 to E3 | Implemented | end_to_end 11 of 11 (E1: ratios equal the text file's, revenue 4200000 on page 2, three `ocr page:` lines); jobs 11 of 11 (E3 with `OCR=off`); red_team RT11 0 of 41 false flags |
+| Docker image and CI (R13) | Implemented | Tesseract installed in the backend image and the CI API job; smoke S8 checks `ocr_available()` in the worker container. The image could not be built in the cloud container (the Debian mirror is not reachable there), so CI is the first build |
+
 ## Known gaps
+- OCR (spec 03a): a page of pure noise takes about 30 s of OCR and up to about 400 MB per pool process; the file's deadline keeps reading to about 80 to 85 s at worst, inside the default 120 s job timeout, but a `JOB_TIMEOUT_SECONDS` below about 90 s can still time out such a scan. English only; no deskew, rotation fixing or handwriting; a searchable scan's own text layer is used as it is, never checked against its picture; Tesseract writes "Error opening data file …" to the worker's stderr when its data cannot be loaded.
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
 - Performance (spec 12c): measured only with the mock model, one small one-page sample and one case per scenario; search indexing time after an upload is not measured; the numbers come from one cloud container, so CI checks only loose budgets.
 - Docker (spec 12b): no TLS or login (ports on 127.0.0.1 only); one host; nginx resolves `api` once at start, so a recreated `api` needs `web` restarted; tracing, a backup model and Prometheus scraping are not set up inside Docker; Gemini cost shows 0 inside Docker (price keys not passed in); images are not published.

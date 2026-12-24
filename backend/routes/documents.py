@@ -110,6 +110,8 @@ def upload_document(
         page_count=None,
         pages_without_text=[],
         pages_with_hidden_text=[],
+        pages_read_by_ocr=[],
+        pages_without_ocr=[],
         content=content,
         status="queued",
     )

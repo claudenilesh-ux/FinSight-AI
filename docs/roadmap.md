@@ -16,7 +16,7 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 - **Done when:** a user cannot see another user's case (test), every action is in the audit log.
 
 ## Phase 3: Read more kinds of documents
-- OCR for scanned pages (Tesseract or OCRmyPDF).
+- OCR for scanned pages (Tesseract or OCRmyPDF). **Done (spec 03a):** Tesseract inside PyMuPDF; the scanned Dubai Star sample gives the text file's ratios.
 - Table extraction; label synonyms so other wording is understood.
 - Limits configurable per lender or industry, stored in the database.
 - **Concepts:** document AI, multimodal input, data quality.
