@@ -64,3 +64,7 @@ Not an AI feature: the gate is the budget check (4 of 4), run in CI with `--quic
 | 1 | `deploy/perf.py` | 0 | tests pass; a full run against the smoke project prints 4 of 4 |
 | 2 | `.github/workflows/checks.yml` | 1 | CI job green |
 | 3 | `docs/performance.md`, `docs/deployment.md`, `README.md`, `docs/roadmap.md`, tracker | 1 | written, with the measured numbers |
+
+## Verifier and PR review (2026-12-24)
+
+The verifier passed the build with 5 small notes; the PR review found that the guard for the developer's own app looked only at `--project`, while every request goes to `--web`. Changed: without `--mine`, the script refuses (exit 2) any `--web` or `--api` other than the smoke addresses, as well as the project `finsight` (R1); setup first checks `GET API/health` and `GET WEB/api/health` and says "could not reach <address>" when the app is down, so `--api` is used; a case whose upload was refused counts as a failed document in upload processing, and documents per minute counts only ready ones; tests now cover error counting in `timed`, the processing judgement and the address refusal; `docs/performance.md` names the cases each run adds and when they go.

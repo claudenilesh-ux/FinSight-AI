@@ -35,6 +35,8 @@ QUESTIONS = [
     "total equity",
     "inventory",
 ]
+SMOKE_WEB = "http://127.0.0.1:18080"
+SMOKE_API = "http://127.0.0.1:18001"
 REQUEST_TIMEOUT = 30
 READY_SECONDS = 60
 INDEXED_SECONDS = 120
@@ -73,14 +75,20 @@ class Options:
 def read_options(arguments: list[str]) -> Options:
     parser = argparse.ArgumentParser(description="Performance tests for FinSight in Docker.")
     parser.add_argument("--project", default="finsight-smoke")
-    parser.add_argument("--web", default="http://127.0.0.1:18080")
-    parser.add_argument("--api", default="http://127.0.0.1:18001")
+    parser.add_argument("--web", default=SMOKE_WEB)
+    parser.add_argument("--api", default=SMOKE_API)
     parser.add_argument("--quick", action="store_true", help="the smaller run CI uses")
-    parser.add_argument("--mine", action="store_true", help="allow the project 'finsight'")
+    parser.add_argument("--mine", action="store_true", help="allow your own app and its data")
     parsed = parser.parse_args(arguments)
-    if parsed.project == "finsight" and not parsed.mine:
-        print("Refused: the project 'finsight' is the developer's own. Use --mine to allow it.")
-        raise SystemExit(2)
+    # The script adds cases to the app it loads, so without --mine it only loads the
+    # smoke project, by its name and by its addresses (PR review, 2026-12-24).
+    if not parsed.mine:
+        if parsed.project == "finsight":
+            print("Refused: the project 'finsight' is the developer's own. Use --mine to allow it.")
+            raise SystemExit(2)
+        if parsed.web.rstrip("/") != SMOKE_WEB or parsed.api.rstrip("/") != SMOKE_API:
+            print("Refused: only the smoke project's addresses are loaded without --mine.")
+            raise SystemExit(2)
     return Options(parsed.project, parsed.web, parsed.api, Sizes(parsed.quick))
 
 
@@ -208,6 +216,13 @@ def find_ratio(analysis: dict, name: str) -> dict:
 
 
 async def set_up(client, options: Options) -> str:
+    for address in [options.api + "/health", options.web + "/api/health"]:
+        try:
+            response = await client.get(address)
+        except httpx2.HTTPError:
+            raise AssertionError(f"could not reach {address}") from None
+        if response.status_code != 200:
+            raise AssertionError(f"{address} answered {response.status_code}")
     case_id = await create_case(client, options)
     upload = await upload_sample(client, options, case_id)
     if upload.status_code != 202:
@@ -307,6 +322,9 @@ async def wait_until_all_ready(client, options: Options, case_ids: list[str], st
         failed = 0
         for case_id in case_ids:
             documents = (await client.get(f"{options.web}/api/cases/{case_id}/documents")).json()
+            # A case whose upload was refused has no document: it can never be ready.
+            if len(documents) == 0:
+                failed = failed + 1
             for document in documents:
                 if document["status"] == "failed":
                     failed = failed + 1
@@ -350,10 +368,13 @@ async def upload_scenario(client, options: Options) -> UploadResult:
     if seconds is None:
         print(f"upload processing: not all {len(case_ids)} documents ready within {UPLOADS_READY_SECONDS} s")
     else:
-        per_minute = len(case_ids) / seconds * 60
+        ready = len(case_ids) - failed
+        per_minute = 0.0
+        if seconds > 0:
+            per_minute = ready / seconds * 60
         print(
-            f"upload processing: {len(case_ids)} documents ready in {seconds:.1f} s "
-            f"({per_minute:.0f} documents per minute), {failed} failed"
+            f"upload processing: {ready} of {len(case_ids)} documents ready in {seconds:.1f} s "
+            f"({per_minute:.0f} ready per minute), {failed} failed or missing"
         )
     return result
 
