@@ -34,6 +34,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Vector database | ✅ Implemented: pgvector 1.0.0, HNSW index, `chunks` table |
 | RAG pipeline | ✅ Implemented: chunking, indexing, hybrid search, answers with citations and abstention (spec 06); the real model not yet run |
 | Hybrid search and reranking | 🟡 Implemented: hybrid search with RRF and a reranker (spec 06b); the real cross-encoder is measured on the Mac only |
+| Knowledge graph of a case | ✅ Verified: ratio → figures → pages → files and back, built in Python from the analysis, compared with plain search (spec 13b) |
 | LLM integration | 🟡 Partial: gateway with mock and Ollama; ratio explanations and answers to questions, checked by Python |
 | AI tool calling | 🟡 Partial: one agent with five tools and a JSON action through the gateway, bounded by steps, time and tokens (spec 07); a multi-agent review with per-agent tool allow-lists and limits (spec 08a) that resumes from PostgreSQL checkpoints after a crash (spec 08b); the real model not yet run |
 | Credit memo generation | 🟡 Partial: draft memo of cited structured claims, numbers filled by Python, edited, approved or rejected by a person (spec 07); also drafted by a LangGraph team of agents with a critic loop (spec 08a); the real model not yet run |
@@ -995,6 +996,22 @@ What it does, in plain words:
 | Verifier finding OCR-S1: a picture page under 130,000 drawn shapes took 120 s to draw and failed the file | Fixed | A scan now also has at most 100 drawn shapes and at most 20,000 content bytes; the 20,000-triangle page reads in under 2 s; each limit has its own test, seen failing with the check removed |
 | E1 to E3 | Implemented | end_to_end 11 of 11 (E1: ratios equal the text file's, revenue 4200000 on page 2, three `ocr page:` lines); jobs 11 of 11 (E3 with `OCR=off`); red_team RT11 0 of 41 false flags |
 | Docker image and CI (R13) | Implemented | Tesseract installed in the backend image and the CI API job; smoke S8 checks `ocr_available()` in the worker container. The image could not be built in the cloud container (the Debian mirror is not reachable there), so CI is the first build |
+
+## Knowledge graph of a case
+
+Spec `specs/13b-knowledge-graph.md` (Phase 13, optional). Faster process: two spec checks (the first caught a goal question the graph could not answer honestly, an undefined leak test and missing "still being read" counts), evals first, one verifier round. **Verified** in the cloud (no model is involved, so no Mac step).
+
+What it does, in plain words:
+- **Graph.** `backend/graph/build.py` turns the engine's `Analysis` into nodes (case, document, page, figure, ratio) and edges (`has_document`, `has_page`, `found_on`, `uses`, `from_loan_request`), in a fixed order. Ratio → figures reuses `rag.ratio_answers.figures_of`. No page text, no `company_found` and no check problem is copied, so no document text reaches it.
+- **Queries.** `ratio_sources` (ratio → figures → pages → documents, plus figures that are missing or unclear) and `document_ratios` (document → pages → figures → ratios).
+- **API.** Three GET routes; a ratio not in the engine is 404; a file of this case that is not ready is 409; another case's file is 404 (the same as one that does not exist).
+- **Honest limits.** A figure is linked only to the place the analysis took it from, so "which ratios use this file" is not "which ratios would change if I removed it". The Ask panel's ratio route already cites the same pages.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Backend tests | 5,595 passed | full suite, cloud |
+| Eval tests | 423 passed | `python -m pytest evals/tests` |
+| Retrieval eval | 22 of 22 | G1 graph exact 10 of 10; G2 plain hybrid search page recall 4 of 7 against the graph's 7 of 7; G3 amounts equal `/analysis`; G4 0 leaked nodes |
 
 ## Reranker for document search
 

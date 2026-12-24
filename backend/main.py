@@ -13,6 +13,7 @@
 #                  and the review's graph of agents and its critic (spec 08a)
 #   rag/           chunks, the search of a case's documents (spec 05) and answers to
 #                  questions with citations (spec 06)
+#   graph/         the knowledge graph of a case, built from the analysis (spec 13b)
 #   database/      the connection and the tables
 #   migrations/    the history of table changes
 #   tests/         the automated tests
@@ -45,6 +46,7 @@ from routes.cases import router as cases_router
 from routes.common import database_down_answer, validation_error_answer
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
+from routes.graph import router as graph_router
 from routes.memos import router as memos_router
 from routes.metrics import count_requests, read_queue_depth
 from routes.metrics import router as metrics_router
@@ -100,6 +102,8 @@ for database_error in DATABASE_DOWN_ERRORS:
 app.include_router(cases_router)
 # Spec 13a: how each figure moved over the years.
 app.include_router(trends_router)
+# Spec 13b: the knowledge graph of a case.
+app.include_router(graph_router)
 app.include_router(documents_router)
 app.include_router(explanations_router)
 app.include_router(search_router)

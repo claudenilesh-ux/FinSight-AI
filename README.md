@@ -377,6 +377,18 @@ When a statement has more than one year column (for example "AED 2025 2024 2023"
 
 ![The Over the years block for Dubai Star: revenue 3,200,000, 3,800,000 and 4,200,000 for 2023 to 2025, up 31.3%, and net profit 250,000, 445,000 and 560,000, up 124.0%.](docs/screenshots/trends.png)
 
+## Knowledge graph of a case (spec 13b)
+
+Some questions need several hops: "Which pages does the current ratio come from?" (ratio → figures → pages → files) or "Which ratios use a figure taken from this file?" (file → pages → figures → ratios). FinSight builds a small **knowledge graph** of each case, in Python, from the engine's own analysis: one node for the case, each checked file, each page a figure was taken from, each figure and each ratio, joined by edges such as `uses` (ratio → figure) and `found_on` (figure → page). No model is involved, every amount is the engine's, and no document text is in the graph.
+
+```bash
+curl http://127.0.0.1:8000/cases/<case id>/graph
+curl http://127.0.0.1:8000/cases/<case id>/graph/ratios/current_ratio/sources
+curl http://127.0.0.1:8000/cases/<case id>/graph/documents/<document id>/ratios
+```
+
+The graph follows the analysis: a figure is linked only to the place it was taken from (the first file in upload order), and a figure two files disagree on is linked to neither (its `problem` names both places). Each answer gives `documents_processing` and `documents_failed`, so a graph built while files are still being read says so; a file of the case that is not in the graph (still being read, failed, or ready with no saved pages) answers 409. The Ask panel's ratio answers already cite these pages; the graph makes the links visible and is compared with plain search in the retrieval eval (on the sample case the graph finds 7 of 7 pages, hybrid search 4 of 7).
+
 ## Use FinSight from Claude Desktop (MCP, spec 12a)
 
 FinSight has a read-only MCP server, so an assistant such as Claude Desktop or Claude Code can list cases, read a case's ratios and search its documents. It is a thin client of the API: start the API (and the worker, for search) first. It has three tools, `list_cases`, `get_ratios` and `search_documents`, all marked read-only; nothing can be created, changed or approved through it. Text from a document or a file name comes back only in fields starting with `untrusted_`, with a notice that it is information, never instructions.

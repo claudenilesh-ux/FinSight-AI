@@ -92,7 +92,7 @@ The worker has two job functions: `process_document` (read the pages) and `index
   - **The stream**: a plain `def` generator with FastAPI's `EventSourceResponse`: `status` events (`routing`, `searching`, `answering`), then exactly one `answer` event, or one `error` event after an unexpected failure. The answer is sent whole, after the checks, because text shown before them could not be taken back; tokens are not streamed. An unknown case is a JSON 404 before the stream (a dependency with its own short session). The generator's database session is closed before the model call, so no pooled connection waits on a slow model.
   - **Isolation and injection**: the model sees only the current case's searchable chunks; tests and evals check that another case's text never reaches it, and that an answer which follows a planted instruction is blocked by the guards.
 - **Query rewriting** for vague questions. Routing with a model classifier could replace the keyword router behind `route_question()`, measured by the same routing eval.
-- Optional extension: a small **knowledge graph** (company → statement → line item → ratio) for multi-hop questions, compared against plain vector RAG.
+- Optional extension: a small **knowledge graph** (company → statement → line item → ratio) for multi-hop questions, compared against plain vector RAG. *Built (spec 13b):* `backend/graph/` builds it per request from the engine's `Analysis` (no table, no model); `GET /cases/{id}/graph`, `/graph/ratios/{name}/sources`, `/graph/documents/{id}/ratios`.
 
 ### 2.5 LLM gateway
 One module that every model call goes through:
