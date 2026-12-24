@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "ef98dd8d620778efb393f0695bbdfddd1fdb7aed",
+  "git_commit": "6a80a925b34c6eb53bc5cd7d9db3767f2f5bfffb",
   "llm_model": "mock",
   "metrics": [
     {
@@ -694,6 +694,22 @@
       "value": 1.0
     },
     {
+      "detail": "10 of 10",
+      "higher_is_better": true,
+      "metric": "graph_exact",
+      "pass_mark": 1.0,
+      "suite": "retrieval",
+      "value": 1.0
+    },
+    {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "graph_leaked_nodes",
+      "pass_mark": 0,
+      "suite": "retrieval",
+      "value": 0.0
+    },
+    {
       "detail": "0.781",
       "higher_is_better": true,
       "metric": "hybrid_mrr_at_5",
@@ -766,7 +782,15 @@
       "value": 0.9706
     },
     {
-      "detail": "18 of 18",
+      "detail": "4 of 7",
+      "higher_is_better": true,
+      "metric": "rag_page_recall",
+      "pass_mark": null,
+      "suite": "retrieval",
+      "value": 0.5714
+    },
+    {
+      "detail": "22 of 22",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -774,12 +798,12 @@
       "value": 1.0
     },
     {
-      "detail": "18",
+      "detail": "22",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "retrieval",
-      "value": 18.0
+      "value": 22.0
     },
     {
       "detail": "0.835",
