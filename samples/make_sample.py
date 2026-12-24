@@ -249,9 +249,23 @@ def save_notes(path: Path, company: str, pages) -> None:
         pdf.save(path)
 
 
+# Create a scanned copy of a PDF (spec 03a): each page is drawn at 200 dpi in grey and
+# placed as one picture that fills a new page, so the copy has no text layer at all.
+# deflate keeps it small (about 130 KB, not 11 MB); no_new_id keeps its bytes the same
+# on every run, so writing it again gives no change in git.
+def save_scanned(source: Path, path: Path) -> None:
+    with pymupdf.open(source) as original, pymupdf.open() as scanned:
+        for page in original:
+            picture = page.get_pixmap(dpi=200, colorspace=pymupdf.csGRAY)
+            new_page = scanned.new_page(width=page.rect.width, height=page.rect.height)
+            new_page.insert_image(new_page.rect, pixmap=picture)
+        scanned.save(path, deflate=True, garbage=3, no_new_id=True)
+
+
 # Everything below runs when you start this file. It writes the PDFs next to it.
 here = Path(__file__).parent
 save(here / "dubai-star-trading-2025.pdf", "Dubai Star Trading LLC", DUBAI_STAR)
+save_scanned(here / "dubai-star-trading-2025.pdf", here / "dubai-star-trading-2025-scanned.pdf")
 for name, page in zip(("balance-sheet", "profit-and-loss", "cash-flow"), DUBAI_STAR, strict=True):
     save(here / f"dubai-star-{name}-2025.pdf", "Dubai Star Trading LLC", [page])
 names = ("1-balance-sheet", "2-profit-and-loss", "3-cash-flow", "4-draft-summary")
