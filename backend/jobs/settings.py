@@ -30,6 +30,8 @@ class JobSettings:
     # The most one memo agent run may take (30 to 600, spec 07). A default for the
     # same reason as above.
     agent_timeout_seconds: float = 300
+    # Read scanned pages by OCR (spec 03a, R7). A default for the same reason as above.
+    ocr_on: bool = True
 
 
 # What a wrong REDIS_URL says. The value itself is not repeated: it can hold a password.
@@ -108,6 +110,17 @@ def read_worker_metrics_port() -> int | None:
     return port
 
 
+# OCR for scanned pages (spec 03a, R7): exactly "on" or "off". Missing or empty means on.
+# Anything else, also "ON" or " on", is refused, so a typo never switches OCR off quietly.
+def read_ocr_on() -> bool:
+    text = os.environ.get("OCR", "")
+    if text == "" or text == "on":
+        return True
+    if text == "off":
+        return False
+    raise SettingsError(f"OCR must be on or off, not '{text}'.")
+
+
 # Read every job setting and check it. Raises SettingsError with a clear message.
 def read_job_settings() -> JobSettings:
     return JobSettings(
@@ -116,4 +129,5 @@ def read_job_settings() -> JobSettings:
         processing_delay_seconds=read_seconds("PROCESSING_DELAY_SECONDS", "0", 0, 30),
         index_timeout_seconds=read_seconds("INDEX_TIMEOUT_SECONDS", "600", 60, 1800),
         agent_timeout_seconds=read_seconds("AGENT_TIMEOUT_SECONDS", "300", 30, 600),
+        ocr_on=read_ocr_on(),
     )

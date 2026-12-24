@@ -4,7 +4,8 @@
 # The worker (worker.py) runs these functions. ctx is arq's job context, a dict:
 #   "settings"        JobSettings (jobs/settings.py)
 #   "shared_pool"     the page-reading process pool (SharedPool below), if there is one
-#   "reader"          optional: tests put a different page reader here
+#   "reader"          optional: tests put a different page reader here,
+#                     called as reader(content, pool)
 #   "redis"           the queue connection (arq adds it)
 #   "job_try"         arq's count of runs of this job (arq adds it)
 #
@@ -41,6 +42,7 @@ from jobs.queue import (
 )
 from jobs.settings import JobSettings, read_job_settings
 from jobs.time_limits import most_turn_wait_seconds, worker_lock_seconds
+from pdf import ocr
 from pdf.parallel import PoolNotReady, new_pool, read_pages, stop_pool
 from pdf.reader import PageRead
 
@@ -173,6 +175,8 @@ def save_pages(session: Session, document_id: UUID, pages: list[PageRead]) -> No
     document.page_count = len(pages)
     document.pages_without_text = pages_without_text
     document.pages_with_hidden_text = pages_with_hidden_text(pages)
+    document.pages_read_by_ocr = pages_read_by_ocr(pages)
+    document.pages_without_ocr = pages_without_ocr(pages)
     document.processed_at = func.now()
     document.status_changed_at = func.now()
     document.error = None
@@ -209,6 +213,57 @@ def log_hidden_text(document_id: UUID, case_id: UUID | None, pages: list[PageRea
         "document hidden text: document_id=%s case_id=%s pages=%s kinds=%s",
         document_id, case_id, numbers, hidden_kinds_of(pages),
     )
+
+
+# ---------- Scanned pages (spec 03a) ----------
+
+# The page numbers (from 1) that were read by OCR (R9).
+def pages_read_by_ocr(pages: list[PageRead]) -> list[int]:
+    numbers = []
+    for page_number, page in enumerate(pages, start=1):
+        if page.ocr == ocr.READ:
+            numbers.append(page_number)
+    return numbers
+
+
+# The page numbers (from 1) that look scanned but were not read: skipped, unavailable
+# or too large (R9).
+def pages_without_ocr(pages: list[PageRead]) -> list[int]:
+    numbers = []
+    for page_number, page in enumerate(pages, start=1):
+        if page.ocr != ocr.NO and page.ocr != ocr.READ:
+            numbers.append(page_number)
+    return numbers
+
+
+# One log line per scanned page (R8), written here in the job, not in a pool process.
+# Only ids, page numbers, counts and error names: never the page's text.
+def log_ocr_page(document_id: UUID, page_number: int, page: PageRead) -> None:
+    if page.ocr == ocr.READ:
+        logger.info(
+            "ocr page: document_id=%s page=%d characters=%d seconds=%.1f",
+            document_id, page_number, len(page.text), page.ocr_seconds,
+        )
+        return
+    if page.ocr == ocr.UNAVAILABLE:
+        # No error name means OCR was off or not installed: the setting.
+        error = page.ocr_error
+        if error == "":
+            error = "setting"
+        logger.warning(
+            "ocr page: document_id=%s page=%d result=unavailable error=%s",
+            document_id, page_number, error,
+        )
+        return
+    # "skipped" or "too_large"
+    logger.info("ocr page: document_id=%s page=%d result=%s", document_id, page_number, page.ocr)
+
+
+# The OCR log lines of one document: none for a page that is not a scan.
+def log_ocr_pages(document_id: UUID, pages: list[PageRead]) -> None:
+    for page_number, page in enumerate(pages, start=1):
+        if page.ocr != ocr.NO:
+            log_ocr_page(document_id, page_number, page)
 
 
 # Mark the document's search index as "not done yet", for the index job (spec 05, R13).
@@ -342,10 +397,13 @@ def job_settings(ctx: dict) -> JobSettings:
 # Step 4: wait the eval delay (if any) and read the pages, all inside the timeout.
 async def read_with_timeout(ctx: dict, content: bytes, pool) -> list[PageRead]:
     settings = job_settings(ctx)
-    reader = ctx.get("reader", read_pages)
     async with asyncio.timeout(settings.job_timeout_seconds):
         if settings.processing_delay_seconds > 0:
             await asyncio.sleep(settings.processing_delay_seconds)
+        # Tests may put their own reader in ctx; it is called as reader(content, pool).
+        if "reader" not in ctx:
+            return await read_pages(content, pool, ocr_on=settings.ocr_on)
+        reader = ctx["reader"]
         return await reader(content, pool)
 
 
@@ -531,6 +589,7 @@ async def read_and_save(ctx: dict, document_id: UUID, document: DocumentToRead, 
         logger.warning("Database error saving document %s: %s", document_id, type(error).__name__)
         return await retry_without_counting(document_id, DATABASE_RETRY_SECONDS)
     log_hidden_text(document_id, report.case_id, pages)
+    log_ocr_pages(document_id, pages)
     return READY
 
 

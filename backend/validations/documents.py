@@ -19,6 +19,10 @@ class Document(BaseModel):
     pages_without_text: list[int]
     # Pages whose hidden text was removed (spec 10b, R6). Needs review.
     pages_with_hidden_text: list[int]
+    # Scanned pages read by OCR (spec 03a, R10). Needs review: OCR can misread a digit.
+    pages_read_by_ocr: list[int]
+    # Pages that look scanned but were not read (skipped, OCR unavailable, too large).
+    pages_without_ocr: list[int]
     uploaded_at: datetime
     # "queued" and "processing" mean the pages are not read yet.
     status: Literal["queued", "processing", "ready", "failed"]
