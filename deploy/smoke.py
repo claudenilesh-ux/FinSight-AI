@@ -57,17 +57,24 @@ def read_options(arguments: list[str]) -> Options:
 # ---------- Talking to Docker ----------
 
 
-def compose(options: Options, arguments: list[str]) -> str:
+# Runs one docker compose command. A command that fails is an error, so a check can never
+# read "no output" as "nothing found" (mistakes.md: never checked is not nothing found).
+#   allowed_codes  exit codes that still mean the command ran (find gives 1 for folders
+#                  it may not read)
+def compose(options: Options, arguments: list[str], allowed_codes: tuple = (0,)) -> str:
     command = ["docker", "compose", "-f", str(COMPOSE_FILE), "-p", options.project]
     result = subprocess.run(command + arguments, capture_output=True, text=True, timeout=60)
+    if result.returncode not in allowed_codes:
+        raise AssertionError(f"docker compose {arguments[0]} failed with exit code {result.returncode}")
     return result.stdout
 
 
-def exec_in(options: Options, service: str, arguments: list[str], as_root: bool = False) -> str:
+def exec_in(options: Options, service: str, arguments: list[str], as_root: bool = False,
+            allowed_codes: tuple = (0,)) -> str:
     command = ["exec", "-T"]
     if as_root:
         command = command + ["-u", "0"]
-    return compose(options, command + [service] + arguments).strip()
+    return compose(options, command + [service] + arguments, allowed_codes).strip()
 
 
 def container_user(options: Options, service: str) -> str:
@@ -172,7 +179,7 @@ def s6_users_and_no_env_files(client, options: Options):
     for service in ["api", "web"]:
         command = ["find", "/", "-xdev", "-name", ".env*", "-not", "-name", ".env.example"]
         # Judged by the output only: find also reports folders it may not read.
-        found = exec_in(options, service, command, as_root=True)
+        found = exec_in(options, service, command, as_root=True, allowed_codes=(0, 1))
         assert found == "", f"{service} holds: {found}"
     assert container_user(options, "api") == "finsight", container_user(options, "api")
     assert container_user(options, "web") == "101", container_user(options, "web")
@@ -193,7 +200,7 @@ def s7_settings(client, options: Options):
     for name in ["DATABASE_URL", "REDIS_URL", "LLM_PROMPTS_FOLDER"]:
         assert name in settings, f"{name} is missing"
     # Compared only, never printed: the address holds the password.
-    assert "@db:5432/finsight_app" in settings["DATABASE_URL"], "DATABASE_URL is not db:5432/finsight_app"
+    assert settings["DATABASE_URL"].endswith("@db:5432/finsight_app"), "DATABASE_URL is not db:5432/finsight_app"
     assert settings["REDIS_URL"] == "redis://redis:6379/4", "REDIS_URL is not redis://redis:6379/4"
     assert settings["LLM_PROMPTS_FOLDER"] == "", "LLM_PROMPTS_FOLDER is not empty"
 
