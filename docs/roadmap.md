@@ -87,7 +87,7 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 - **Concepts:** Model Context Protocol, containerisation, CI/CD.
 - **Done when:** `docker compose --profile app up` runs the whole app from a clean clone and CI is green (a profile, so the plain `docker compose up` of the local setup stays as it was; spec 12b).
 
-**Status:** spec 12a built the read-only MCP server (`python -m mcp_server`, stdio, three tools: `list_cases`, `get_ratios`, `search_documents`), a thin client of the API, with document text only in `untrusted_` fields. Spec 12b added the Dockerfiles, the `app` profile in `compose.yaml` (its own database `finsight_app`), `docs/deployment.md` and a CI job that starts the whole app and runs `deploy/smoke.py`. **Still open:** performance tests.
+**Status:** spec 12a built the read-only MCP server (`python -m mcp_server`, stdio, three tools: `list_cases`, `get_ratios`, `search_documents`), a thin client of the API, with document text only in `untrusted_` fields. Spec 12b added the Dockerfiles, the `app` profile in `compose.yaml` (its own database `finsight_app`), `docs/deployment.md` and a CI job that starts the whole app and runs `deploy/smoke.py`. Spec 12c added `deploy/perf.py` (read, search and upload under load, with budgets checked in CI) and `docs/performance.md` with the measured numbers. Phase 12 is complete.
 
 ## Phase 13: Optional extensions
 - Knowledge-graph RAG (company → statement → line item → ratio), benchmarked against plain RAG.

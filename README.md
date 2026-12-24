@@ -123,7 +123,7 @@ The finished review in the dark theme and at phone width (375 px):
 
 ## Run everything with Docker
 
-With only Docker installed: `cp .env.example .env`, set `POSTGRES_PASSWORD`, then `docker compose --profile app up -d --build --wait` and open http://localhost:8080. It keeps its own database (`finsight_app`), so it never touches the local setup below. Details, ports, settings and backups: [docs/deployment.md](docs/deployment.md).
+With only Docker installed: `cp .env.example .env`, set `POSTGRES_PASSWORD`, then `docker compose --profile app up -d --build --wait` and open http://localhost:8080. It keeps its own database (`finsight_app`), so it never touches the local setup below. Details, ports, settings and backups: [docs/deployment.md](docs/deployment.md). Measured speed under load and its budgets: [docs/performance.md](docs/performance.md).
 
 ## Run locally
 

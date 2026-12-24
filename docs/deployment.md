@@ -89,7 +89,7 @@ docker compose -p finsight-smoke --profile app down -v
 
 `deploy/smoke.py` refuses the project `finsight` unless `--mine` is given. A person checking their own setup runs `python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001` (it creates two cases).
 
-CI runs the same steps in the job "Docker app" on every pull request.
+CI runs the same steps in the job "Docker app" on every pull request, then a short performance run against its budgets (`python deploy/perf.py --quick`; see [performance.md](performance.md)).
 
 ## Not production-ready
 
