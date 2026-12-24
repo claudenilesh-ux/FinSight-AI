@@ -25,6 +25,12 @@ OCR_SECONDS_BUDGET = 45
 # A page with more picture boxes than this is not a scan (and its share is not worked
 # out): a real scan has one picture per page, and many boxes would be slow to count.
 MAX_PICTURE_BOXES = 100
+# A scan is only pictures. A page that also draws many shapes, or has a long content
+# stream, is not one: drawing it before OCR could take minutes, and a running draw
+# cannot be stopped (verifier, 2026-12-24: 130,000 triangles over a white picture took
+# 120 s and failed the whole file). The scanned sample has 0 drawings and about 60 bytes.
+MAX_SCAN_DRAWINGS = 100
+MAX_SCAN_CONTENT_BYTES = 20_000
 # A page is a scan when pictures cover at least this share of it.
 SCAN_SHARE = 0.5
 # The page is divided into GRID x GRID cells to measure how much the pictures cover.
@@ -115,8 +121,13 @@ def picture_share(page: pymupdf.Page) -> float:
 
 # True when the page has no text layer at all and pictures cover at least half of it.
 # The text is checked first: a page with any text is read as usual, never by OCR.
+# A page with a long content stream or many drawn shapes is not a scan either.
 def is_scan_page(page: pymupdf.Page) -> bool:
     if page.get_text().strip() != "":
+        return False
+    if len(page.read_contents()) > MAX_SCAN_CONTENT_BYTES:
+        return False
+    if len(page.get_cdrawings()) > MAX_SCAN_DRAWINGS:
         return False
     return picture_share(page) >= SCAN_SHARE
 

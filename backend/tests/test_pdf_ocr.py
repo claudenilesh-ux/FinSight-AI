@@ -15,6 +15,8 @@ import pdf.parallel
 import pdf.reader
 from pdf.ocr import (
     MAX_OCR_PAGES,
+    MAX_SCAN_CONTENT_BYTES,
+    MAX_SCAN_DRAWINGS,
     is_scan_page,
     ocr_available,
     ocr_dpi,
@@ -688,3 +690,81 @@ def test_10_damaged_copies_with_real_ocr_give_only_allowed_results():
             read_damaged_copy(flipped_copy(SCANNED_SAMPLE, rng))
     finally:
         pymupdf.TOOLS.mupdf_display_errors(True)
+
+
+# ---------- Pages that are more than pictures (verifier, 2026-12-24) ----------
+
+
+# A page with a white picture over the whole page and `count` filled triangles: drawing
+# it for OCR took 20 s for 20,000 triangles before this check.
+def picture_page_with_shapes(count: int) -> bytes:
+    document = pymupdf.open()
+    page = document.new_page(width=A4[0], height=A4[1])
+    white = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 50, 50), False)
+    white.clear_with(255)
+    page.insert_image(page.rect, pixmap=white)
+    lines = []
+    for number in range(count):
+        x = (number * 7) % 590
+        y = (number * 13) % 840
+        lines.append(f"{x} {y} m {x + 300} {y + 5} l {x + 3} {y + 400} l h f")
+    shapes = document.get_new_xref()
+    document.update_object(shapes, "<<>>")
+    document.update_stream(shapes, "\n".join(lines).encode())
+    kind, value = document.xref_get_key(page.xref, "Contents")
+    if kind == "array":
+        contents = value.rstrip("]") + f" {shapes} 0 R]"
+    else:
+        contents = f"[{value} {shapes} 0 R]"
+    document.xref_set_key(page.xref, "Contents", contents)
+    content = document.tobytes(deflate=True)
+    document.close()
+    return content
+
+
+def test_a_picture_page_with_many_shapes_is_not_a_scan_and_is_quick():
+    content = picture_page_with_shapes(20_000)
+    started = time.perf_counter()
+    pages = read_document(content)
+    assert time.perf_counter() - started < 2
+    assert pages[0].ocr == "no"
+    assert pages[0].text == ""
+
+
+def test_a_picture_page_over_the_drawing_limit_is_not_a_scan():
+    # Short lines, so the content stays under its byte limit and only the count decides.
+    with pymupdf.open(stream=picture_page_with_shapes(MAX_SCAN_DRAWINGS + 1), filetype="pdf") as pdf:
+        page = pdf[0]
+        assert len(page.read_contents()) <= MAX_SCAN_CONTENT_BYTES
+        assert len(page.get_cdrawings()) == MAX_SCAN_DRAWINGS + 1
+        assert is_scan_page(page) is False
+    with pymupdf.open(stream=picture_page_with_shapes(MAX_SCAN_DRAWINGS), filetype="pdf") as pdf:
+        assert is_scan_page(pdf[0]) is True
+
+
+def test_a_picture_page_with_a_long_content_stream_is_not_a_scan():
+    with pymupdf.open(stream=picture_page_with_shapes(10), filetype="pdf") as pdf:
+        page = pdf[0]
+        assert is_scan_page(page) is True
+    # The same picture with a content stream padded past the limit by a comment.
+    document = pymupdf.open(stream=picture_page_with_shapes(10), filetype="pdf")
+    page = document[0]
+    padding = document.get_new_xref()
+    document.update_object(padding, "<<>>")
+    document.update_stream(padding, b"%" + b"x" * MAX_SCAN_CONTENT_BYTES + b"\n")
+    kind, value = document.xref_get_key(page.xref, "Contents")
+    document.xref_set_key(page.xref, "Contents", value.rstrip("]") + f" {padding} 0 R]")
+    assert len(page.read_contents()) > MAX_SCAN_CONTENT_BYTES
+    assert is_scan_page(page) is False
+    document.close()
+
+
+# R12: the committed sample.
+def test_the_scanned_sample_is_small_with_three_picture_pages_and_no_text():
+    assert len(SCANNED_SAMPLE) < 1_000_000
+    with pymupdf.open(stream=SCANNED_SAMPLE, filetype="pdf") as pdf:
+        assert pdf.page_count == 3
+        for page in pdf:
+            assert page.get_text().strip() == ""
+            assert picture_share(page) == 1.0
+            assert len(page.get_cdrawings()) == 0
