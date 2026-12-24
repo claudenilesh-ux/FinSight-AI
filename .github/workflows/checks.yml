@@ -19,7 +19,8 @@ jobs:
     # 30, not 20: spec 09a adds the eval tool tests, the baseline check and the gate's
     # proof (a second explanations run). Measured locally: API tests 437 s, evals 879 s,
     # proof 49 s, about 23 minutes; 30 leaves room for a slower CI machine.
-    timeout-minutes: 30
+    # 45 minutes: the tests take about 11, the eval gate about 18 (OCR stories since spec 03a).
+    timeout-minutes: 45
     services:
       db:
         # PostgreSQL 17 with pgvector 1.0.0, the same version as compose.yaml.
