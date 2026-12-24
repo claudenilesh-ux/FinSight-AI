@@ -121,6 +121,10 @@ The finished review in the dark theme and at phone width (375 px):
 | `samples/`              | Fictional financial statements to try                |
 | `docs/`                 | Progress tracker and screenshots                     |
 
+## Run everything with Docker
+
+With only Docker installed: `cp .env.example .env`, set `POSTGRES_PASSWORD`, then `docker compose --profile app up -d --build --wait` and open http://localhost:8080. It keeps its own database (`finsight_app`), so it never touches the local setup below. Details, ports, settings and backups: [docs/deployment.md](docs/deployment.md).
+
 ## Run locally
 
 Needs Python 3.13, Node 22 and Docker. First, copy `.env.example` to `.env` and choose a password.
@@ -330,6 +334,8 @@ Add this to Claude Desktop's `claude_desktop_config.json` (replace `<repo>` with
 ```json
 {"mcpServers": {"finsight": {"command": "<repo>/.venv/bin/python", "args": ["-m", "mcp_server"], "env": {"PYTHONPATH": "<repo>/backend", "FINSIGHT_API_URL": "http://127.0.0.1:8000"}}}}
 ```
+
+What Claude Desktop reads through these tools (case names, ratios and document passages) is sent to Claude, so it leaves this computer: use only the fictional sample files, never real financial data.
 
 Then ask, for example, "Which FinSight cases are there?" or "What do the documents of the Dubai Star case say about bank facilities?". The server writes one `mcp tool:` line per call on stderr, never a question or a passage. The API's own access log does print each search question in its URL, so start the API with `uvicorn main:app --no-access-log` when you use the MCP server with real questions. `FINSIGHT_API_URL` is read from the environment, then `backend/.env`, then the `.env` next to this README. Its eval: `.venv/bin/python evals/run.py mcp`.
 

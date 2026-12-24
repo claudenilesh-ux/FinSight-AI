@@ -844,7 +844,7 @@ The `tracing` suite was written together with the code, not seen failing before 
 
 ## Read-only MCP server
 
-Spec `specs/12a-mcp-server.md` (roadmap Phase 12: "MCP server exposing read-only case tools"). Full process (untrusted text and case isolation): two spec checks, verifier, judge, one PR review. **Implemented, not Verified** until its verifier, judge and pull request.
+Spec `specs/12a-mcp-server.md` (roadmap Phase 12: "MCP server exposing read-only case tools"). Full process (untrusted text and case isolation): two spec checks, verifier, judge, one PR review. **Verified**: merged as [PR 31](https://github.com/claudenilesh-ux/FinSight-AI/pull/31) on 2026-12-24 (full backend suite 5,095 passed, eval gate PASS, mcp eval 9 of 9; the verifier's 8 small findings, the judge's 2 and the review's 2 fixed).
 
 What it does, in plain words:
 - **A thin client of the API.** `python -m mcp_server` (from `backend`) is a separate process that speaks the Model Context Protocol over stdio, with the official `mcp` SDK (2.4.1). Its three tools call the FinSight API with GET only; it never opens the database, so case isolation and the request checks are the API's own.
@@ -934,8 +934,25 @@ What it does, in plain words:
 - The new loan's payments are calculated from the case, not read from a PDF, so the figures table shows "Calculated" as their source.
 - There are two sample companies: one that passes every limit and one that needs review.
 
+## Whole app in Docker
+
+Spec `specs/12b-docker-app.md` (roadmap Phase 12: Dockerfiles, one compose file, deployment notes). Faster process: two spec checks (the first found 4 serious problems, the second 1), verifier, one PR review. **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- `docker compose --profile app up -d --build --wait` starts the database, Redis, a one-shot `migrate`, the API (port 8001), the worker and the web app (port 8080). The plain `docker compose up` still starts only the database and Redis for the local venv setup.
+- The Docker app keeps its own database `finsight_app` and Redis database 4, and gets only the settings listed in `compose.yaml` (no `env_file`), so it never touches the local `finsight` data and no local `127.0.0.1` setting reaches a container.
+- Both images run as a normal user (backend `finsight` uid 10001, web nginx uid 101) and hold no `.env` file; nginx passes `/api/` to the API without buffering (streamed answers) and lets the API give its own upload-size messages.
+- `deploy/smoke.py` checks it end to end (7 checks), and a new CI job "Docker app" builds, starts and checks it on every pull request in its own project `finsight-smoke`.
+
+Evidence (cloud container, Docker 29.9.3, Compose 5.7.1, 2026-12-24):
+- `docker compose -p finsight-smoke --profile app up -d --wait` (ports 15433/16379/18080/18001): all six services healthy, `migrate` printed "Created the database finsight_app." and exited 0.
+- `python deploy/smoke.py`: 7 of 7 (health through both doors; Al Noor balance sheet gives `current_ratio` "1.10"; page fallback and no-cache; 422 "not a PDF", JSON 413 at 10 MiB + 1, plain 413 at 10.5 MiB; same case list; uids 10001/10001/101, no `.env*` in either image although `backend/.env` exists here; `finsight_app`, Redis 4, empty prompts folder). `--project finsight` is refused without `--mine`.
+- `tests/test_create_app_database.py`: 11 passed (scratch database `finsight_createtest` only).
+- Local note: this container's proxy re-signs TLS, so the images were built here with a throwaway Dockerfile that mounts the proxy's CA as a build secret (never in a layer); CI builds the committed Dockerfiles as they are.
+
 ## Known gaps
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
+- Docker (spec 12b): no TLS or login (ports on 127.0.0.1 only); one host; nginx resolves `api` once at start, so a recreated `api` needs `web` restarted; tracing, a backup model and Prometheus scraping are not set up inside Docker; Gemini cost shows 0 inside Docker (price keys not passed in); images are not published.
 - Gemini (spec 11e, review of PR 27): a content refusal (`SAFETY` and similar) never counts against Gemini's circuit breaker, so one case's document cannot switch Gemini off for other cases; with a backup set, that call still goes to the backup.
 - Gemini (spec 11e): a `SAFETY` or `RECITATION` refusal reports tokens, but the refusal drops them, so cost and budget under-count such calls.
 - Gemini (spec 11e): a `GEMINI_MODEL` that does not support `thinkingLevel` `MINIMAL` (some Pro models) is refused with 400 on every call, not retried.

@@ -1,0 +1,237 @@
+# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7).
+#
+# Start the app in its own project first (never the "finsight" one), for example:
+#   FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 \
+#   FINSIGHT_API_PORT=18001 docker compose -p finsight-smoke --profile app up -d --build --wait
+# then:
+#   python deploy/smoke.py
+# A person checking their own setup on the default ports:
+#   python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001
+#
+# It prints "pass" or "FAIL" for each check and "smoke: N of 7"; it exits 1 on any failure.
+
+import argparse
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx2
+
+REPO = Path(__file__).resolve().parent.parent
+COMPOSE_FILE = REPO / "compose.yaml"
+SAMPLE = REPO / "samples" / "1-balance-sheet.pdf"
+NEW_CASE = {
+    "company_name": "Al Noor Foods LLC",
+    "requested_amount": "250000",
+    "currency": "AED",
+    "loan_months": 36,
+    "interest_rate": "8",
+}
+NOT_A_PDF = "The file is not a PDF."
+TOO_BIG = "The file is larger than 10 MB."
+TEN_MIB = 10 * 1024 * 1024
+WAIT_SECONDS = 60
+
+
+class Options:
+    def __init__(self, project: str, web: str, api: str):
+        self.project = project
+        self.web = web.rstrip("/")
+        self.api = api.rstrip("/")
+
+
+def read_options(arguments: list[str]) -> Options:
+    parser = argparse.ArgumentParser(description="Smoke checks for FinSight in Docker.")
+    parser.add_argument("--project", default="finsight-smoke")
+    parser.add_argument("--web", default="http://127.0.0.1:18080")
+    parser.add_argument("--api", default="http://127.0.0.1:18001")
+    parser.add_argument("--mine", action="store_true", help="allow the project 'finsight'")
+    parsed = parser.parse_args(arguments)
+    if parsed.project == "finsight" and not parsed.mine:
+        print("Refused: the project 'finsight' is the developer's own. Use --mine to allow it.")
+        raise SystemExit(2)
+    return Options(parsed.project, parsed.web, parsed.api)
+
+
+# ---------- Talking to Docker ----------
+
+
+# Runs one docker compose command. A command that fails is an error, so a check can never
+# read "no output" as "nothing found" (mistakes.md: never checked is not nothing found).
+#   allowed_codes  exit codes that still mean the command ran (find gives 1 for folders
+#                  it may not read)
+def compose(options: Options, arguments: list[str], allowed_codes: tuple = (0,)) -> str:
+    command = ["docker", "compose", "-f", str(COMPOSE_FILE), "-p", options.project]
+    result = subprocess.run(command + arguments, capture_output=True, text=True, timeout=60)
+    if result.returncode not in allowed_codes:
+        raise AssertionError(f"docker compose {arguments[0]} failed with exit code {result.returncode}")
+    return result.stdout
+
+
+def exec_in(options: Options, service: str, arguments: list[str], as_root: bool = False,
+            allowed_codes: tuple = (0,)) -> str:
+    command = ["exec", "-T"]
+    if as_root:
+        command = command + ["-u", "0"]
+    return compose(options, command + [service] + arguments, allowed_codes).strip()
+
+
+def container_user(options: Options, service: str) -> str:
+    container_id = compose(options, ["ps", "-q", service]).strip()
+    command = ["docker", "inspect", "-f", "{{.Config.User}}", container_id]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    return result.stdout.strip()
+
+
+# ---------- The checks ----------
+
+
+def s1_health(client, options: Options):
+    for address in [options.api + "/health", options.web + "/api/health"]:
+        response = client.get(address)
+        assert response.status_code == 200, f"{address}: {response.status_code}"
+        body = response.json()
+        assert body["status"] == "ok", body
+        assert body["database"] == "ok", body
+        assert body["queue"] == "ok", body
+
+
+def wait_for_document(client, options: Options, case_id: str) -> dict:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while True:
+        documents = client.get(f"{options.web}/api/cases/{case_id}/documents").json()
+        assert len(documents) == 1, documents
+        if documents[0]["status"] not in ("queued", "processing"):
+            return documents[0]
+        assert time.monotonic() < deadline, f"still {documents[0]['status']} after {WAIT_SECONDS} s"
+        time.sleep(0.5)
+
+
+def find_ratio(analysis: dict, name: str) -> dict:
+    for ratio in analysis["ratios"]:
+        if ratio["name"] == name:
+            return ratio
+    raise AssertionError(f"no ratio named {name}")
+
+
+def s2_upload_and_ratios(client, options: Options):
+    response = client.post(f"{options.web}/api/cases", json=NEW_CASE)
+    assert response.status_code == 201, response.text
+    case_id = response.json()["id"]
+    files = {"file": (SAMPLE.name, SAMPLE.read_bytes(), "application/pdf")}
+    upload = client.post(f"{options.web}/api/cases/{case_id}/documents", files=files)
+    assert upload.status_code == 202, upload.text
+    document = wait_for_document(client, options, case_id)
+    assert document["status"] == "ready", document["status"]
+    analysis = client.get(f"{options.web}/api/cases/{case_id}/analysis").json()
+    value = find_ratio(analysis, "current_ratio")["value"]
+    assert value == "1.10", value
+
+
+def s3_page(client, options: Options):
+    home = client.get(options.web + "/")
+    other = client.get(options.web + "/cases/anything")
+    for response in [home, other]:
+        assert response.status_code == 200, response.status_code
+        assert response.headers["content-type"].startswith("text/html"), response.headers
+    assert home.text == other.text, "the two pages differ"
+    assert "<app-root" in home.text, "no <app-root in the page"
+    assert home.headers.get("cache-control") == "no-cache", home.headers.get("cache-control")
+
+
+def upload_zeros(client, options: Options, case_id: str, name: str, size: int):
+    files = {"file": (name, bytes(size), "application/pdf")}
+    return client.post(f"{options.web}/api/cases/{case_id}/documents", files=files)
+
+
+def s4_upload_limits(client, options: Options):
+    response = client.post(f"{options.web}/api/cases", json=NEW_CASE)
+    case_id = response.json()["id"]
+
+    small = upload_zeros(client, options, case_id, "big.pdf", 2 * 1000 * 1000)
+    assert small.status_code == 422, small.status_code
+    assert small.json()["detail"] == NOT_A_PDF, small.text
+
+    just_over = upload_zeros(client, options, case_id, "huge.pdf", TEN_MIB + 1)
+    assert just_over.status_code == 413, just_over.status_code
+    assert just_over.json()["detail"] == TOO_BIG, just_over.text
+
+    # Past the API's own request limit: its plain answer, not nginx's HTML page.
+    larger = upload_zeros(client, options, case_id, "huger.pdf", TEN_MIB + TEN_MIB // 20)
+    assert larger.status_code == 413, larger.status_code
+    assert larger.headers["content-type"].startswith("text/plain"), larger.headers
+    assert larger.text == "Content Too Large", larger.text
+
+
+def s5_same_answer(client, options: Options):
+    through_web = client.get(options.web + "/api/cases?limit=1")
+    direct = client.get(options.api + "/cases?limit=1")
+    assert through_web.status_code == 200
+    assert through_web.json() == direct.json(), "the web and the API gave different lists"
+
+
+def s6_users_and_no_env_files(client, options: Options):
+    expected = {"api": "10001", "worker": "10001", "web": "101"}
+    for service, uid in expected.items():
+        found = exec_in(options, service, ["id", "-u"])
+        assert found == uid, f"{service} runs as {found!r}, not {uid}"
+    for service in ["api", "web"]:
+        command = ["find", "/", "-xdev", "-name", ".env*", "-not", "-name", ".env.example"]
+        # Judged by the output only: find also reports folders it may not read.
+        found = exec_in(options, service, command, as_root=True, allowed_codes=(0, 1))
+        assert found == "", f"{service} holds: {found}"
+    assert container_user(options, "api") == "finsight", container_user(options, "api")
+    assert container_user(options, "web") == "101", container_user(options, "web")
+
+
+# The container's environment as a dictionary (values are compared, never printed).
+def container_environment(options: Options, service: str) -> dict:
+    found = {}
+    for line in exec_in(options, service, ["env"]).split("\n"):
+        if "=" in line:
+            name, value = line.split("=", 1)
+            found[name] = value
+    return found
+
+
+def s7_settings(client, options: Options):
+    settings = container_environment(options, "api")
+    for name in ["DATABASE_URL", "REDIS_URL", "LLM_PROMPTS_FOLDER"]:
+        assert name in settings, f"{name} is missing"
+    # Compared only, never printed: the address holds the password.
+    assert settings["DATABASE_URL"].endswith("@db:5432/finsight_app"), "DATABASE_URL is not db:5432/finsight_app"
+    assert settings["REDIS_URL"] == "redis://redis:6379/4", "REDIS_URL is not redis://redis:6379/4"
+    assert settings["LLM_PROMPTS_FOLDER"] == "", "LLM_PROMPTS_FOLDER is not empty"
+
+
+CHECKS = [
+    ("S1 health through the API and the web", s1_health),
+    ("S2 upload a statement and read current_ratio 1.10", s2_upload_and_ratios),
+    ("S3 the page, its fallback and no-cache", s3_page),
+    ("S4 upload limits answer with the API's messages", s4_upload_limits),
+    ("S5 the web and the API give the same case list", s5_same_answer),
+    ("S6 normal users and no .env file in the images", s6_users_and_no_env_files),
+    ("S7 the app's own database, queue and settings", s7_settings),
+]
+
+
+def main(arguments: list[str]) -> int:
+    options = read_options(arguments)
+    passed = 0
+    with httpx2.Client(timeout=30, trust_env=False) as client:
+        for title, check in CHECKS:
+            try:
+                check(client, options)
+                print(f"  pass  {title}")
+                passed = passed + 1
+            except Exception as error:
+                print(f"  FAIL  {title}: {type(error).__name__}: {error}")
+    print(f"smoke: {passed} of {len(CHECKS)}")
+    if passed == len(CHECKS):
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

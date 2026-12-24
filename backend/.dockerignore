@@ -1,0 +1,9 @@
+# Never copy a settings file with secrets into the image (spec 12b, R4).
+**/.env*
+!**/.env.example
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/*.log
+Dockerfile
+.dockerignore

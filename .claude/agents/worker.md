@@ -25,6 +25,12 @@ On Linux, use `flock -w 900 /tmp/finsight-tests.lock ...` instead.
 
 Web tests, from `frontend/`: `npm test -- --watch=false`.
 
+Docker (spec 12b): never start, stop or `down -v` the default Compose project `finsight` (it is Nilesh's own data). Use only the smoke project and ports:
+
+    FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 docker compose -p finsight-smoke --profile app up -d --build --wait
+    python deploy/smoke.py
+    docker compose -p finsight-smoke --profile app down -v
+
 A failure in a file you do not own may be another worker's unfinished change. Report it, do not fix it.
 
 The same action a 4th time without an edit in between is blocked. Do not work around the block with a small change to the command: try another approach, or stop and report that you are stuck and why.

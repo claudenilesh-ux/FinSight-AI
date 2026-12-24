@@ -1,5 +1,7 @@
-# This file tells Docker how to run our database.
-# Start it with: docker compose up -d --wait
+# This file tells Docker how to run FinSight.
+# The database and Redis only (for the local venv setup): docker compose up -d --wait
+# The whole app (spec 12b):  docker compose --profile app up -d --build --wait
+# Agents and CI use their own project and ports, never this one; see docs/deployment.md.
 
 name: finsight
 
@@ -14,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set a password}
     ports:
       # 5432 is used by another local project. 127.0.0.1 keeps it off the network.
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:${FINSIGHT_DB_PORT:-5433}:5432"
     volumes:
       # Keep the data in a Docker volume, so it survives when the container is replaced.
       - db-data:/var/lib/postgresql/data
@@ -31,7 +33,7 @@ services:
     # appendonly writes every change to disk, so queued jobs survive a restart.
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${FINSIGHT_REDIS_PORT:-6379}:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -107,6 +109,93 @@ services:
       interval: 2s
       timeout: 3s
       retries: 60
+
+  # ---------- The whole app in Docker (spec 12b), only with --profile app ----------
+  # The app keeps its own database (finsight_app) and Redis database (4), so it never
+  # touches the local setup's finsight database or its queue. It gets only the settings
+  # listed here (no env_file): a local value such as a 127.0.0.1 address never reaches it.
+
+  # Creates finsight_app if it is missing, then brings its tables up to date. Runs once.
+  migrate:
+    build: ./backend
+    profiles: ["app"]
+    command: ["sh", "-c", "python -m database.create_app_database && alembic upgrade head"]
+    environment: &backend-environment
+      DATABASE_URL: postgresql+psycopg://finsight:${POSTGRES_PASSWORD:-}@db:5432/finsight_app
+      REDIS_URL: redis://redis:6379/4
+      LLM_PROVIDER: ${DOCKER_LLM_PROVIDER:-mock}
+      EMBEDDING_PROVIDER: ${DOCKER_EMBEDDING_PROVIDER:-mock}
+      OLLAMA_URL: ${DOCKER_OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      # Empty, not missing, so no .env value can fill it in.
+      LLM_PROMPTS_FOLDER: ""
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # The API. Port 8001 on this computer, so 8000 stays free for the local API.
+  api:
+    build: ./backend
+    profiles: ["app"]
+    environment: *backend-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${FINSIGHT_API_PORT:-8001}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # The background worker: reads the pages, builds the search index, runs the agents.
+  # Its health check reads its own metrics page (port 9101 inside its container).
+  worker:
+    build: ./backend
+    profiles: ["app"]
+    command: ["arq", "worker.WorkerSettings"]
+    environment: *backend-environment
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # The web app at http://localhost:8080. nginx passes /api/ on to the api service.
+  web:
+    build: ./frontend
+    profiles: ["app"]
+    ports:
+      - "127.0.0.1:${FINSIGHT_WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
 
 volumes:
   db-data:
