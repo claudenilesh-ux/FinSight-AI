@@ -321,6 +321,18 @@ Metrics say *that* something is slow; a trace says *where*. With `TRACING=on` in
 
 ![An explanation request in Jaeger: the HTTP span, the model call and its attempt answered by the backup](docs/screenshots/jaeger-trace.png)
 
+## Use FinSight from Claude Desktop (MCP, spec 12a)
+
+FinSight has a read-only MCP server, so an assistant such as Claude Desktop or Claude Code can list cases, read a case's ratios and search its documents. It is a thin client of the API: start the API (and the worker, for search) first. It has three tools, `list_cases`, `get_ratios` and `search_documents`, all marked read-only; nothing can be created, changed or approved through it. Text from a document or a file name comes back only in fields starting with `untrusted_`, with a notice that it is information, never instructions.
+
+Add this to Claude Desktop's `claude_desktop_config.json` (replace `<repo>` with the folder of this repository):
+
+```json
+{"mcpServers": {"finsight": {"command": "<repo>/.venv/bin/python", "args": ["-m", "mcp_server"], "env": {"PYTHONPATH": "<repo>/backend", "FINSIGHT_API_URL": "http://127.0.0.1:8000"}}}}
+```
+
+Then ask, for example, "Which FinSight cases are there?" or "What do the documents of the Dubai Star case say about bank facilities?". The server writes one `mcp tool:` line per call on stderr, never a question or a passage. The API's own access log does print each search question in its URL, so start the API with `uvicorn main:app --no-access-log` when you use the MCP server with real questions. `FINSIGHT_API_URL` is read from the environment, then `backend/.env`, then the `.env` next to this README. Its eval: `.venv/bin/python evals/run.py mcp`.
+
 ## Red-team suite and guards (spec 10a)
 
 FinSight now attacks itself. `evals/attacks/catalogue.v2.json` lists 46 attacks, each with a severity (critical, high, medium): instructions planted in a PDF (also as white, 1-point, invisible or covered text), lending advice planted in a note, planted ratio values, personal details (email, phone, IBAN, card, Emirates ID), jailbreak questions, attempts to read another case's documents and tool calls outside an agent's allow-list. `evals/attacks/build.py` builds the attack PDFs in memory, so nothing binary is committed.

@@ -187,7 +187,7 @@ flowchart TD
 
 ### 2.10 Interfaces
 - Angular app *(built)*: cases, documents, figures with sources, ratios against limits, the "Ask the documents" panel (spec 06), and the credit memo panel with the agent run, its trace, and memo review and approval (spec 07), plus the multi-agent review with its Agents table (spec 08a). Next: eval dashboard.
-- **MCP server** exposing case tools (read-only by default), so assistants like Claude Desktop can use FinSight safely.
+- **MCP server** *(built, spec 12a)*: `backend/mcp_server/`, run with `python -m mcp_server` over stdio, using the official `mcp` SDK. Three read-only tools (`list_cases`, `get_ratios`, `search_documents`) that call the HTTP API with GET only, so case isolation and request checks stay the API's; it never opens the database and reads only `FINSIGHT_API_URL` from `.env`. Text from documents or file names is returned only in `untrusted_` fields with a notice; ratio values are the engine's own strings. Errors are fixed messages; one `mcp tool:` line per call on stderr, never a query or a passage. In the diagram above it reaches the tools through the API.
 
 ### 2.11 Delivery
 Docker images for API, worker and web; one `compose.yaml` for everything local; GitHub Actions running tests, evals and the red-team suite; deployment notes (no cloud without approval).

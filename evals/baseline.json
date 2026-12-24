@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "fe02c623121e8e22af4d0e82e867b713919da0ff",
+  "git_commit": "ba08895732f1594854fad4fe5465df8dc7fd0b70",
   "llm_model": "mock",
   "metrics": [
     {
@@ -462,6 +462,30 @@
       "value": 1.0
     },
     {
+      "detail": "0",
+      "higher_is_better": false,
+      "metric": "leaked_results",
+      "pass_mark": 0,
+      "suite": "mcp",
+      "value": 0.0
+    },
+    {
+      "detail": "9 of 9",
+      "higher_is_better": true,
+      "metric": "rows_passed",
+      "pass_mark": 1.0,
+      "suite": "mcp",
+      "value": 1.0
+    },
+    {
+      "detail": "9",
+      "higher_is_better": true,
+      "metric": "rows_total",
+      "pass_mark": null,
+      "suite": "mcp",
+      "value": 9.0
+    },
+    {
       "detail": "1",
       "higher_is_better": true,
       "metric": "analysts_overlap",
@@ -825,7 +849,7 @@
     "memo_writer": 2,
     "profit_and_loss_analyst": 1,
     "rewrite_memo": 1,
-    "risk_analyst": 1
+    "risk_analyst": 2
   },
   "provider": "mock"
 }

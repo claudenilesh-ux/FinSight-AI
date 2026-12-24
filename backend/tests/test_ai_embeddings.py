@@ -192,7 +192,8 @@ def test_only_providers_imports_httpx2():
             continue
         if imports_httpx2(path):
             found.append(relative.as_posix())
-    assert found == ["ai/providers.py"]
+    # The MCP server calls FinSight's own API, never a model (spec 12a).
+    assert found == ["ai/providers.py", "mcp_server/api_client.py"]
 
 
 # ---------- The gateway: embed_texts (R5, R6, R9) ----------
