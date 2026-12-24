@@ -97,6 +97,12 @@ class ProviderRefused(Exception):
     Trying again would give the same answer, so it is not retried."""
 
 
+class ProviderQuotaUsedUp(ProviderRefused):
+    """The model's daily quota is used up (Gemini's 429 with a "PerDay" quota).
+    Waiting or asking again today does not help, so it is not retried; it still counts
+    against the circuit breaker, so a backup model, if set, takes over."""
+
+
 class ProviderContentRefused(ProviderRefused):
     """The model answered, but refused this content (Gemini's SAFETY and similar stops).
     The model itself works, so this never counts against its circuit breaker: one
@@ -1432,6 +1438,11 @@ GEMINI_REFUSAL_REASONS = ["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLI
 # A word from Gemini's answer is shown only when it has this shape (such as
 # INVALID_ARGUMENT); the body's message is never shown: it can repeat the prompt.
 GEMINI_WORD = re.compile(r"[A-Z_]{1,40}")
+# A 429 that names a daily quota (quotaId such as
+# "GenerateRequestsPerDayPerProjectPerModel-FreeTier") ends the call at once: the Mac
+# run on 2026-12-24 got retryDelay 16546s, so every wait and retry only used up calls.
+DAILY_QUOTA_WORD = "PerDay"
+DAILY_QUOTA_MESSAGE = "Gemini's daily quota is used up (429). Try again tomorrow."
 # A retryDelay such as "13s" or "1.5s".
 RETRY_DELAY = re.compile(r"([0-9]{1,6})(\.[0-9]{1,9})?s")
 # The "format" values Gemini understands; other formats are left out of the schema
@@ -1601,6 +1612,47 @@ def retry_info_delay(body) -> int | None:
     return None
 
 
+# True when a 429 answer's QuotaFailure names a daily quota.
+def daily_quota_used_up(response: httpx2.Response) -> bool:
+    if response.status_code != 429:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    for violation in quota_violations(body):
+        quota_id = violation.get("quotaId", "")
+        if isinstance(quota_id, str) and DAILY_QUOTA_WORD in quota_id:
+            return True
+    return False
+
+
+# The violations listed in the QuotaFailure details of an error body.
+def quota_violations(body) -> list[dict]:
+    found = []
+    if not isinstance(body, dict):
+        return found
+    error = body.get("error")
+    if not isinstance(error, dict):
+        return found
+    details = error.get("details")
+    if not isinstance(details, list):
+        return found
+    for detail in details:
+        if not isinstance(detail, dict):
+            continue
+        kind = detail.get("@type", "")
+        if not isinstance(kind, str) or not kind.endswith("google.rpc.QuotaFailure"):
+            continue
+        violations = detail.get("violations")
+        if not isinstance(violations, list):
+            continue
+        for violation in violations:
+            if isinstance(violation, dict):
+                found.append(violation)
+    return found
+
+
 # A whole number of tokens from usageMetadata; a missing or odd value counts as 0.
 def token_count(usage: dict, name: str) -> int:
     value = usage.get(name, 0)
@@ -1721,6 +1773,7 @@ class GeminiProvider(Provider):
         self, response: httpx2.Response, body: dict, timeout: float, started: float
     ) -> httpx2.Response:
         for busy_wait in BUSY_WAITS:
+            self.stop_if_daily_quota(response)
             delay = busy_wait
             asked = None
             if response.status_code == 429:
@@ -1755,9 +1808,17 @@ class GeminiProvider(Provider):
                 break
             if response.status_code not in BUSY_CODES:
                 return response
+        self.stop_if_daily_quota(response)
         if response.status_code == 429:
             raise ProviderUnavailable(RATE_LIMIT_MESSAGE)
         raise ProviderUnavailable(f"Gemini answered {response.status_code}.")
+
+    # A used-up daily quota ends the call: no wait, no retry (only numbers in the log).
+    def stop_if_daily_quota(self, response: httpx2.Response) -> None:
+        if not daily_quota_used_up(response):
+            return
+        logger.warning("gemini quota: model=%s quota=daily retried=no", self.model)
+        raise ProviderQuotaUsedUp(DAILY_QUOTA_MESSAGE)
 
     def check_status(self, response: httpx2.Response) -> None:
         code = response.status_code
