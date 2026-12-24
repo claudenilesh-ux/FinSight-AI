@@ -31,7 +31,7 @@ SCANNED_NAME = "dubai-star-trading-2025-scanned.pdf"
 
 ALEMBIC_CONFIG = Config(BACKEND / "alembic.ini")
 # The migration of this spec and the one before it.
-PREVIOUS_REVISION = "c9e1f4b7a2d6"
+PREVIOUS_REVISION = "d1e5a8c3f702"
 THIS_REVISION = "f4b8d2a6c913"
 
 

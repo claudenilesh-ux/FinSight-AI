@@ -1,7 +1,7 @@
 """add ocr page lists
 
 Revision ID: f4b8d2a6c913
-Revises: c9e1f4b7a2d6
+Revises: d1e5a8c3f702
 Create Date: 2026-12-24 12:00:00
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'f4b8d2a6c913'
-down_revision: Union[str, Sequence[str], None] = 'c9e1f4b7a2d6'
+down_revision: Union[str, Sequence[str], None] = 'd1e5a8c3f702'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
