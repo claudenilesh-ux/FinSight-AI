@@ -109,4 +109,7 @@ The screen (three bars labelled 2023, 2024, 2025 and "up 31.3% from 2023 to 2025
 
 ## Result
 
-Filled in at the end.
+- Spec checks: three (first S1 to S7 and M1 to M6, second N1 to N9, third P1 plus small notes).
+- Amended during the build (same commit as the code): R4 never returns "-0.0"; R1's existing tests live in `test_analysis.py`; task 2 also answers the trends request in `case-documents.spec.ts`.
+- Verifier: PASS, no serious findings (8 break checks, browser at 1280 and 375 px in both themes).
+- Pull request and review: see the tracker.

@@ -991,6 +991,26 @@ What it does, in plain words:
 | E1 to E3 | Implemented | end_to_end 11 of 11 (E1: ratios equal the text file's, revenue 4200000 on page 2, three `ocr page:` lines); jobs 11 of 11 (E3 with `OCR=off`); red_team RT11 0 of 41 false flags |
 | Docker image and CI (R13) | Implemented | Tesseract installed in the backend image and the CI API job; smoke S8 checks `ocr_available()` in the worker container. The image could not be built in the cloud container (the Debian mirror is not reachable there), so CI is the first build |
 
+## Trends over years
+
+Spec `specs/13a-trends-over-years.md` (an extra after Phase 12). Faster process: three spec checks (the third caught that every balance-sheet trend would have been refused), evals first, one verifier round. **Verified** in the cloud (no model is involved, so no Mac step).
+
+What it does, in plain words:
+- **Every year of a figure.** `read_figure_for_year` in `backend/pdf/figures.py` reads one figure for any year with the same rules as before; `read_figure` is that reader for the latest year, so ratios and figures did not change.
+- **Trends of a case.** `backend/calculations/trends.py` collects, per figure, the found years (at most 5), skips unclear ones with their reason, compares only years with the same currency and full years (or the same day for a balance sheet), and works out the change from the oldest to the latest year in Python (`ROUND_HALF_UP` to one place, a loss compared by its absolute size, never "-0.0").
+- **Endpoint** `GET /cases/{id}/trends`, using the same usable pages as the analysis (`usable_case_pages` in `routes/cases.py`), so other cases and excluded documents never count.
+- **Screen.** An "Over the years" block under "At a glance" with one bar chart per figure, its source page and the change in words; hidden for a one-year case.
+- **Sample.** `samples/dubai-star-profit-and-loss-3-years.pdf` (2025 equals the 2025 profit and loss). The hard-coded sample counts are now 12 samples and 42 files.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Backend tests | 5,446 passed | `test_figures.py`, `test_trends.py`, `test_trends_api.py`, `test_samples.py` new |
+| Web tests | 236 passed, build ok | `figure-trends.spec.ts`, `case-analysis.spec.ts` |
+| Evals | correctness 8 of 8, end_to_end 18 of 18 | new stories T1 to T4 and two correctness rows |
+| Verifier | PASS | 8 break checks each failed a test; browser at 1280 and 375 px, light and dark, no overflow; a 2025-only case shows no block |
+
+Known gaps: ratios are not shown over years; quarters are never points; a balance sheet's comparative column is compared only when both columns end on the same day of the year.
+
 ## Audit log of a case
 
 Spec `specs/02b-audit-log.md` (roadmap Phase 2, without login). Faster process: two spec checks (the first found 3 serious problems), verifier, one PR review. **Implemented**: verifier PASS (5 small notes; 3 fixed: the ask's log line now follows its record, a delete that loses a race answers 404 with no second event, the empty error line is gone; 2 recorded as known gaps).
@@ -1158,7 +1178,7 @@ Evidence (cloud container, 2026-12-24): full backend suite 5,297 passed; `alembi
 - Document types are found from words in the first lines of each page. Statements with other headings are "unknown" and are left out of the ratios.
 - Periods are read from phrases such as "Year ended 31 December 2025", "Quarter ended", "As at" and "Q1 2025". A bare year such as "2025" is not enough. Financial years that do not end in December are only compared by their end date.
 - The screenshots were not retaken for this fix. The results page now has a "Documents checked" table and a "Period" column.
-- The charts show one period. There is no trend, because only the latest period of each figure is used, even when a statement also has last year's column.
+- The charts show one period; trends over years are a separate block since spec 13a (see "Trends over years").
 - No chart shows the limit as a line: it is written next to the ratio. No chart shows debt to equity.
 - Negative current assets or current liabilities are not refused by `sanity.py`: the current ratio is still calculated then. The assets chart does refuse them.
 - The limit chart shows results from 0 to twice the limit. Anything further out sits at the end of the bar.
