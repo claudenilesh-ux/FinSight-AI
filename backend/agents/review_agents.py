@@ -162,6 +162,8 @@ AGENT_TASK_STOP_REASONS = [
     "error",
     # The case used its daily token budget (spec 11b).
     "case_budget",
+    # The model provider's daily quota is used up (Gemini's free tier).
+    "model_quota",
 ]
 
 AGENT_TASK_MESSAGES = {
@@ -174,6 +176,7 @@ AGENT_TASK_MESSAGES = {
     "token_budget": "The agent used its whole token budget.",
     "model_unavailable": "The language model could not be reached.",
     "case_budget": "This case has used its daily model budget. Try again tomorrow.",
+    "model_quota": "The language model's daily quota is used up. Try again tomorrow.",
     "model_output_unusable": "The language model did not give a usable answer.",
     "sent_back": "The critic found problems and sent the draft back to the writer.",
     "critic_rounds": "The critic refused the draft in the last round.",

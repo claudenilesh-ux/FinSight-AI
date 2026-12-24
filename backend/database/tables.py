@@ -277,6 +277,8 @@ AGENT_STOP_REASONS = (
     "critic_rounds",
     # The case used its daily token budget (spec 11b).
     "case_budget",
+    # The model provider's daily quota is used up (Gemini's free tier).
+    "model_quota",
 )
 
 # The kinds of run: spec 07's single memo agent, or spec 08a's team of agents.

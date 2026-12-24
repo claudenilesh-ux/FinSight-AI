@@ -22,6 +22,7 @@ from ai.providers import (
     MockProvider,
     Provider,
     ProviderAnswer,
+    ProviderQuotaUsedUp,
     ProviderTimeout,
     ProviderUnavailable,
     get_embedder,
@@ -557,6 +558,18 @@ def test_a_failed_check_abstains_as_not_supported(indexed_case, use_provider, cl
     assert answer["sources_given"] == 5
 
 
+def test_a_used_up_daily_quota_says_so(indexed_case, use_provider, clock):
+    provider = RecordingProvider(error=ProviderQuotaUsedUp("quota"))
+    use_provider(provider)
+    answer = ask(indexed_case["case_id"], BANK_QUESTION)
+    assert answer["status"] == "unavailable"
+    assert answer["reason"] == "model_quota"
+    assert answer["message"] == MESSAGES["model_quota"]
+    # A refusal is not retried.
+    assert answer["attempts"] == 1
+    assert provider.calls == 1
+
+
 def test_a_model_that_is_down_is_unavailable(indexed_case, use_provider, clock):
     use_provider(RecordingProvider(error=ProviderUnavailable("down")))
     answer = ask(indexed_case["case_id"], BANK_QUESTION)
@@ -581,8 +594,12 @@ def test_every_reason_has_its_fixed_message():
     assert set(MESSAGES) == {
         "no_searchable_documents", "not_in_documents", "not_in_top_passages", "not_supported",
         "credit_decision", "no_ratio_value", "model_unavailable", "model_output_unusable",
-        "case_not_found", "case_budget",
+        "case_not_found", "case_budget", "model_quota",
     }  # fmt: skip
+    assert MESSAGES["model_quota"] == (
+        "Answers are not available right now: the language model's daily quota is used up. "
+        "Try again tomorrow."
+    )
     assert MESSAGES["not_in_documents"] == "The documents of this case do not answer this question."
 
 
