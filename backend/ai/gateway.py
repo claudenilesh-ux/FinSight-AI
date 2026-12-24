@@ -41,6 +41,7 @@ from ai.providers import (
     provider_label,
     Embedder,
     Provider,
+    ProviderQuotaUsedUp,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
@@ -150,6 +151,15 @@ class CaseBudgetExceededError(ModelUnavailableError):
 CASE_BUDGET_MESSAGE = "This case has used its daily model budget."
 
 
+class ModelQuotaUsedUpError(ModelUnavailableError):
+    """The model's provider says its daily quota is used up (Gemini's PerDay 429) and
+    no backup answered. A kind of ModelUnavailableError, so every caller already stops
+    cleanly; callers that catch it first can tell the analyst why."""
+
+
+MODEL_QUOTA_MESSAGE = "The language model's daily quota is used up. Try again tomorrow."
+
+
 # What happened in one attempt.
 @dataclass
 class Attempt:
@@ -162,6 +172,8 @@ class Attempt:
     detail: str = ""
     # True for a 4xx answer: trying again would not help.
     refused: bool = False
+    # True when the refusal was a used-up daily quota.
+    quota_used_up: bool = False
     # The numbers that failed the number check, as the model wrote them.
     bad_numbers: list[str] | None = None
     # The problems the answer check (spec 06) or the guard (spec 10a) found.
@@ -243,6 +255,11 @@ def try_once(
         return Attempt(TIMEOUT, provider.model, detail=f"no answer within {timeout:.1f} s")
     except ProviderUnavailable as error:
         return Attempt(ERROR, provider.model, detail=str(error))
+    except ProviderQuotaUsedUp as error:
+        # Before ProviderRefused, which it is a kind of.
+        attempt = Attempt(ERROR, provider.model, detail=str(error), refused=True)
+        attempt.quota_used_up = True
+        return attempt
     except ProviderRefused as error:
         return Attempt(ERROR, provider.model, detail=str(error), refused=True)
     except Exception as error:
@@ -516,6 +533,8 @@ def model_label(provider: Provider) -> str:
 def error_result_word(error: BaseException) -> str:
     if isinstance(error, CaseBudgetExceededError):
         return "case_budget"
+    if isinstance(error, ModelQuotaUsedUpError):
+        return "model_quota"
     if isinstance(error, ModelOutputError):
         return error.problem
     if isinstance(error, ModelUnavailableError):
@@ -683,6 +702,14 @@ def generate_in_span(
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 attempts=attempts_made,
+            )
+        if attempt.quota_used_up:
+            # The daily quota is used up: the same today, so stop now and say why.
+            raise ModelQuotaUsedUpError(
+                attempt.detail,
+                attempts=attempts_made,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
             )
         if attempt.refused:
             # A 4xx answer would be the same next time, so stop now.

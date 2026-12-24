@@ -74,6 +74,7 @@ from agents.tools import (
 from ai.gateway import (
     ANSWER_CHECK_FAILED,
     CaseBudgetExceededError,
+    ModelQuotaUsedUpError,
     ModelOutputError,
     ModelUnavailableError,
     generate,
@@ -391,6 +392,10 @@ def ask_for_action(ex: Execution, context, provider, needs_review, step_number, 
         # token budget (spec 11b), so the run names that instead of "not reached".
         record_model_error(ex, step_number, "case_budget", error, started)
         return "case_budget"
+    except ModelQuotaUsedUpError as error:
+        # Also before ModelUnavailableError: the provider's daily quota is used up.
+        record_model_error(ex, step_number, "model_quota", error, started)
+        return "model_quota"
     except ModelUnavailableError as error:
         record_model_error(ex, step_number, "model_unavailable", error, started)
         return "model_unavailable"
@@ -586,6 +591,10 @@ def ask_for_draft(ex: Execution, data: dict, context: RunContext, provider, roun
         # token budget (spec 11b), so the run names that instead of "not reached".
         record_model_error(ex, 1, "case_budget", error, started)
         return "case_budget"
+    except ModelQuotaUsedUpError as error:
+        # Also before ModelUnavailableError: the provider's daily quota is used up.
+        record_model_error(ex, 1, "model_quota", error, started)
+        return "model_quota"
     except ModelUnavailableError as error:
         record_model_error(ex, 1, "model_unavailable", error, started)
         return "model_unavailable"

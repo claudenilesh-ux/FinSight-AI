@@ -38,6 +38,7 @@ from agents.tools import (
 from ai.gateway import (
     ANSWER_CHECK_FAILED,
     CaseBudgetExceededError,
+    ModelQuotaUsedUpError,
     ModelOutputError,
     ModelUnavailableError,
     generate,
@@ -66,6 +67,7 @@ STOP_MESSAGES = {
     "token_budget": "The agent used its whole token budget.",
     "model_unavailable": "The language model could not be reached.",
     "case_budget": "This case has used its daily model budget. Try again tomorrow.",
+    "model_quota": "The language model's daily quota is used up. Try again tomorrow.",
     "model_output_unusable": "The language model did not give a usable action.",
     "queue_unavailable": "The job queue could not be reached.",
     "interrupted": "The run was interrupted (the worker stopped). Start a new run.",
@@ -324,6 +326,10 @@ def ask_model(run: Run, provider: Provider, step_number: int, started: float):
         # token budget (spec 11b), so the run names that instead of "not reached".
         record_model_error(run, step_number, "case_budget", error, started)
         return "case_budget"
+    except ModelQuotaUsedUpError as error:
+        # Also before ModelUnavailableError: the provider's daily quota is used up.
+        record_model_error(run, step_number, "model_quota", error, started)
+        return "model_quota"
     except ModelUnavailableError as error:
         record_model_error(run, step_number, "model_unavailable", error, started)
         return "model_unavailable"

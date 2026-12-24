@@ -1151,3 +1151,26 @@ def test_an_agent_of_a_case_over_its_budget_ends_case_budget(clock, case_a, monk
     assert len(provider.prompts_received) == 0
     task = task_of(run_id, "cash_flow_analyst")
     assert task["stop_reason"] == "case_budget"
+
+
+# ---------- A used-up daily model quota (2026-12-24, found by the handbook) ----------
+
+
+class QuotaUsedUpProvider(MockProvider):
+    def complete(self, *args, **kwargs):
+        from ai.providers import ProviderQuotaUsedUp
+
+        self.prompts_received.append("asked")
+        raise ProviderQuotaUsedUp("Gemini's daily quota is used up (429). Try again tomorrow.")
+
+
+def test_an_agent_with_a_used_up_daily_quota_ends_model_quota(clock, case_a):
+    provider = QuotaUsedUpProvider("normal")
+    run_id, end = run_one("cash_flow_analyst", case_a["case_id"], provider)
+    assert end.reason == "model_quota"
+    assert AGENT_TASK_MESSAGES["model_quota"] == (
+        "The language model's daily quota is used up. Try again tomorrow."
+    )
+    assert len(provider.prompts_received) == 1
+    task = task_of(run_id, "cash_flow_analyst")
+    assert task["stop_reason"] == "model_quota"
