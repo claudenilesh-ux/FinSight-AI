@@ -148,6 +148,9 @@ def test_a_plain_address_is_used(monkeypatch, tmp_path, value, expected):
         "http://127.0.0.1:8000/api",
         "http://127.0.0.1:8000?x=1",
         "http://127.0.0.1:8000#top",
+        "http://127.0.0.1:8000?",
+        "http://127.0.0.1:8000/?",
+        "http://127.0.0.1:8000#",
         "http://127.0.0.1:99999",
         "http://127.0.0.1:port",
     ],
@@ -414,13 +417,51 @@ def test_a_bad_url_is_unreachable():
     assert str(caught.value) == api_client.UNREACHABLE
 
 
-def test_a_body_that_is_not_json_is_unreadable():
+def test_a_body_that_is_not_json_is_unreadable(tool_lines, capsys):
     def answer(request):
         return httpx2.Response(200, content=b"<html>secret</html>")
 
     with pytest.raises(ToolError) as caught:
-        server.ratios_answer(client_with(answer), CASE)
+        server.run_tool("get_ratios", CASE, server.ratios_answer, client_with(answer), CASE)
     assert str(caught.value) == api_client.UNREADABLE
+    [line] = tool_lines()
+    assert "status=error" in line
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_broken_connection_writes_an_error_line(tool_lines, capsys):
+    answer = raising(httpx2.RemoteProtocolError("bad http://api.test/x?q=secret"))
+    with pytest.raises(ToolError) as caught:
+        server.run_tool("get_ratios", CASE, server.ratios_answer, client_with(answer), CASE)
+    assert str(caught.value) == api_client.UNREACHABLE
+    [line] = tool_lines()
+    assert "status=error" in line
+    assert "secret" not in line
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("text", [None, 5, ["a"]])
+def test_a_passage_that_is_not_text_is_unreadable(text):
+    result = {"document_id": "d", "page_number": 1, "filename": "f.pdf", "section": None,
+              "text": text, "rrf_score": 0.5}
+    body = {"results": [result], "documents_searched": 1, "documents_not_searchable": 0}
+    with pytest.raises(ToolError) as caught:
+        server.search_answer(client_with(json_answer(body)), CASE, "bank", "hybrid", 5)
+    assert str(caught.value) == api_client.UNREADABLE
+
+
+def test_a_lone_surrogate_from_the_api_is_unreadable(tool_lines, capsys):
+    # A JSON escape for half of a character pair, as a broken server could send it.
+    def answer(request):
+        return httpx2.Response(200, content=b'{"ratios": [], "documents_processing": 0, '
+                               b'"documents_failed": 0, "warnings": ["\\ud800 lone"]}')
+
+    with pytest.raises(ToolError) as caught:
+        server.run_tool("get_ratios", CASE, server.ratios_answer, client_with(answer), CASE)
+    assert str(caught.value) == api_client.UNREADABLE
+    [line] = tool_lines()
+    assert "status=error" in line
+    assert "Traceback" not in capsys.readouterr().err
 
 
 # ---------- R9: one line per call, and the last catch ----------
@@ -471,10 +512,10 @@ def test_a_refused_call_writes_an_error_line_without_the_bad_id(tool_lines):
         {"ratios": [{"name": "x"}]},
     ],
 )
-def test_an_answer_of_the_wrong_shape_is_the_last_catch(tool_lines, body, capsys):
+def test_an_answer_of_the_wrong_shape_is_unreadable(tool_lines, body, capsys):
     with pytest.raises(ToolError) as caught:
         server.run_tool("get_ratios", CASE, server.ratios_answer, client_with(json_answer(body)), CASE)
-    assert str(caught.value) == server.TOOL_FAILED
+    assert str(caught.value) == api_client.UNREADABLE
     [line] = tool_lines()
     assert "status=error" in line
     assert "Traceback" not in capsys.readouterr().err

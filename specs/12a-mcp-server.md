@@ -95,3 +95,7 @@ Metrics: `mcp/rows_passed` (recorded by run.py for every suite, higher is better
 | 1 Server | `backend/mcp_server/*`, `.env.example` | 0 | R1-R10 |
 | 2 Tests | `backend/tests/test_mcp_server.py` | 1 | pass, each fixed message and each edge case once |
 | 3 Docs | `README.md`, `docs/architecture.md`, `docs/roadmap.md`, `docs/finsight-ai-progress.md`, `evals/baseline.json` | 1 | Claude Desktop block; known gaps (timeouts, no write tools) |
+
+## Verifier round (2026-12-24)
+
+The verifier failed the first build with 8 small findings and no serious one. Fixed: a 200 answer of the wrong shape, a passage that is not text, and a lone surrogate in an answer from a broken API all give `The FinSight API gave an answer the tool cannot read.` with a `status=error` line and no traceback; an address ending in `?` or `#` is refused (R3); `evals/tests/test_mcp_eval.py` written; the baseline now holds the three mcp metrics; the two R9 tests also check the log line and stderr. Recorded as a known gap: httpx2's timeouts limit each wait for data, not the whole request, so the 10 s and 40 s limits are per wait. The SDK turning `true` or `"5"` into a number before the tool sees it is the SDK's own type step and is left as it is.

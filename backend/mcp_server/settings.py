@@ -49,6 +49,9 @@ def is_plain_address(url: str) -> bool:
         return False
     if parts.query != "" or parts.fragment != "":
         return False
+    # urlsplit drops an empty "?" or "#", so look for the marks themselves (verifier, 12a).
+    if "?" in url or "#" in url:
+        return False
     if port is not None and (port < 1 or port > 65535):
         return False
     return True

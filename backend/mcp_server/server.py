@@ -9,6 +9,7 @@
 # "untrusted_", with a fixed notice (hard rule 4). Ratio values are the API engine's own
 # strings, never changed (hard rule 2).
 
+import json
 import logging
 import sys
 import time
@@ -17,7 +18,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from mcp_server.api_client import ApiClient, canonical_case_id
+from mcp_server.api_client import UNREADABLE, ApiClient, canonical_case_id
 from mcp_server.settings import McpSettingsError, read_api_url
 
 INSTRUCTIONS = (
@@ -117,16 +118,36 @@ def check_mode(mode) -> str:
 # ---------- Shaping the answers ----------
 
 
-def cut_passage(text: str) -> str:
+def cut_passage(text) -> str:
+    if not isinstance(text, str):
+        raise ToolError(UNREADABLE)
     if len(text) <= MOST_PASSAGE_CHARACTERS:
         return text
     return text[: MOST_PASSAGE_CHARACTERS - 1] + "…"
 
 
+# A body of the wrong shape gets the "cannot read" message (R8), not the last catch.
 def require(body, key: str):
     if not isinstance(body, dict) or key not in body:
-        raise ValueError("The answer does not have the expected shape.")
+        raise ToolError(UNREADABLE)
     return body[key]
+
+
+# A list from the API, or the "cannot read" message.
+def require_list(body, key: str) -> list:
+    value = require(body, key)
+    if not isinstance(value, list):
+        raise ToolError(UNREADABLE)
+    return value
+
+
+# The answer must turn into UTF-8 JSON here, so a lone surrogate from a broken API
+# gets the fixed message instead of an SDK traceback (verifier, 12a).
+def check_sendable(result) -> None:
+    try:
+        json.dumps(result, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError):
+        raise ToolError(UNREADABLE) from None
 
 
 def case_summary(case: dict) -> dict:
@@ -155,7 +176,7 @@ def ratio_summary(ratio: dict) -> dict:
 def search_result(result: dict) -> dict:
     text = require(result, "text")
     if not isinstance(text, str):
-        raise ValueError("A passage is not text.")
+        raise ToolError(UNREADABLE)
     return {
         "document_id": require(result, "document_id"),
         "page_number": require(result, "page_number"),
@@ -184,7 +205,7 @@ def ratios_answer(client: ApiClient, case_id) -> dict:
     case_id = canonical_case_id(case_id)
     body = client.analysis(case_id)
     ratios = []
-    for ratio in require(body, "ratios"):
+    for ratio in require_list(body, "ratios"):
         ratios.append(ratio_summary(ratio))
     return {
         "case_id": case_id,
@@ -204,7 +225,7 @@ def search_answer(client: ApiClient, case_id, query, mode, k) -> dict:
     k = check_whole_number(k, MOST_RESULTS, K_MESSAGE)
     body = client.search(case_id, query, mode, k)
     results = []
-    for result in require(body, "results"):
+    for result in require_list(body, "results"):
         results.append(search_result(result))
     return {
         "case_id": case_id,
@@ -224,6 +245,7 @@ def run_tool(name: str, case_id, answer, *arguments) -> dict:
     status = "error"
     try:
         result = answer(*arguments)
+        check_sendable(result)
         status = "ok"
         return result
     except ToolError:
