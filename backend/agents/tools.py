@@ -46,6 +46,7 @@ from agents.claims import (
     guard_problems,
     is_known_placeholder,
     label_words,
+    support_hints,
     placeholders_in,
     unknown_placeholder_problem,
 )
@@ -678,6 +679,11 @@ def first_ratio_with_value_and_limit(known_ratios: list) -> str | None:
 def refused_draft(section: str, problems: list[str], example: dict | None = None) -> ToolOutcome:
     shown = problems[:MOST_PROBLEMS_RETURNED]
     result = {"accepted": False, "section": section, "problems": shown}
+    # Once per result, not per problem, and only in the next prompt, never in the
+    # history's summary (PR 40 review).
+    hints = support_hints(problems)
+    if len(hints) > 0:
+        result["how_to_fix"] = hints
     if example is not None:
         result["example_that_passes"] = example
     return ToolOutcome(

@@ -13,6 +13,7 @@ from agents.claims import (
     CASE_FIELDS,
     LINE_HINT,
     UNSUPPORTED_HINT,
+    support_hints,
     FIGURE_PLACEHOLDERS,
     MEMO_WORDS,
     MOST_CLAIMS_PER_SECTION,
@@ -184,7 +185,7 @@ def problems_of(template: str, *citations: dict, source: str = "agent") -> list[
 
 # The support problem of a claim with placeholders (R2, changed after the PR 9 review,
 # 2026-12-22). Tests of other rules either avoid it with supported words or list it.
-UNSUPPORTED_1 = "claim 1 says something its sources do not support" + UNSUPPORTED_HINT
+UNSUPPORTED_1 = "claim 1 says something its sources do not support"
 
 GOOD_RATIO = ("Debt service coverage is {ratio:debt_service_coverage}.", ratio_cite("debt_service_coverage"))
 
@@ -633,7 +634,7 @@ def test_an_agent_cites_a_page_it_did_not_read():
     template = "The company met this covenant at the year end."
     assert problems_of(template, page_cite(OTHER_CASE, 1)) == [
         "claim 1 cites a page that was not read in this run",
-        "claim 1 is not supported by its cited pages" + LINE_HINT,
+        "claim 1 is not supported by its cited pages",
     ]
 
 
@@ -660,7 +661,7 @@ def test_a_verbatim_line_is_supported():
 def test_an_unrelated_sentence_is_not_supported():
     template = "Gulf Crescent ships frozen fish to every port of the region."
     assert problems_of(template, page_cite(NOTES, 3)) == [
-        "claim 1 is not supported by its cited pages" + LINE_HINT
+        "claim 1 is not supported by its cited pages"
     ]
 
 
@@ -673,7 +674,7 @@ def test_support_is_skipped_for_a_person():
 def test_a_claim_with_a_placeholder_is_checked_word_by_word():
     template = "Revenue was {figure:revenue} and the fish shipped well."
     assert problems_of(template, page_cite(TRADING, 2)) == [
-        "claim 1 says something its sources do not support" + UNSUPPORTED_HINT
+        "claim 1 says something its sources do not support"
     ]
 
 
@@ -1080,7 +1081,7 @@ def test_a_claim_without_the_term_passes_for_a_case_without_one():
 # on {case:company_name}. Now every content word outside the placeholders must be a
 # ratio or figure label word, one of MEMO_WORDS, or a word of a cited page.
 
-UNSUPPORTED = "claim 1 says something its sources do not support" + UNSUPPORTED_HINT
+UNSUPPORTED = "claim 1 says something its sources do not support"
 
 
 def test_the_reviews_example_is_refused():
@@ -1203,20 +1204,19 @@ def test_one_alone_in_a_claim_is_not_a_number_word():
     assert NUMBER_WORD_PROBLEM not in problems
 
 
-# The hint after a support problem names only fixed words, never a word of the claim
-# (Gemini retest, 2026-12-24).
-def test_a_support_hint_names_the_allowed_words_and_no_word_of_the_claim():
-    template = "Gulf Crescent ships frozen fish to every port of the region."
-    problems = problems_of(template, page_cite(NOTES, 3))
-    assert len(problems) == 1
-    assert "frozen" not in problems[0]
-    assert "half of its words" in problems[0]
-    template = "Revenue was {figure:revenue} and the fish shipped well."
-    problems = problems_of(template, page_cite(TRADING, 2))
-    assert len(problems) == 1
-    assert "fish" not in problems[0]
+# The hints name only fixed words, each once, never a word of the claim (Gemini retest
+# and PR 40 review, 2026-12-24).
+def test_support_hints_are_fixed_and_given_once():
+    problems = problems_of("Gulf Crescent ships frozen fish to every port of the region.", page_cite(NOTES, 3))
+    problems = problems + problems_of("Revenue was {figure:revenue} and the fish shipped well.", page_cite(TRADING, 2))
+    problems = problems + problems_of("Revenue was {figure:revenue} and the fish shipped well.", page_cite(TRADING, 2))
+    assert support_hints(problems) == [UNSUPPORTED_HINT, LINE_HINT]
+    for hint in support_hints(problems):
+        assert "fish" not in hint
+        assert "frozen" not in hint
     for word in MEMO_WORDS:
-        assert f'"{word}"' in problems[0]
+        assert f'"{word}"' in UNSUPPORTED_HINT
+    assert support_hints(["claim 1 has a digit"]) == []
 
 
 # The worked claims that agent_step v3 and memo_writer v3 show the model pass every

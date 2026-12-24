@@ -674,8 +674,14 @@ def test_a_refused_overview_carries_a_worked_claim_that_passes(clock, case_a):  
     assert example["template"] == (
         "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
     )
-    # The stored summary stays as it was: the example is only in the model's next prompt.
+    # One hint for the whole result (PR 40 review); the problems stay short.
+    assert len(refused.result["how_to_fix"]) == 1
+    assert '"asks"' in refused.result["how_to_fix"][0]
+    assert refused.result["problems"] == ["claim 1 says something its sources do not support"]
+    # The stored summary stays as it was: the example and the hint are only in the
+    # model's next prompt, so the history does not grow.
     assert "example_that_passes" not in refused.summary
+    assert "how_to_fix" not in refused.summary
     assert resend(context, "overview", example).outcome == "ok"
 
 
