@@ -33,7 +33,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Embeddings | 🟡 Partial: mock and Ollama (`nomic-embed-text`) through the gateway; the real model not yet run |
 | Vector database | ✅ Implemented: pgvector 1.0.0, HNSW index, `chunks` table |
 | RAG pipeline | ✅ Implemented: chunking, indexing, hybrid search, answers with citations and abstention (spec 06); the real model not yet run |
-| Hybrid search and reranking | 🟡 Partial: hybrid search with RRF; the reranker is a pass-through seam |
+| Hybrid search and reranking | 🟡 Implemented: hybrid search with RRF and a reranker (spec 06b); the real cross-encoder is measured on the Mac only |
 | LLM integration | 🟡 Partial: gateway with mock and Ollama; ratio explanations and answers to questions, checked by Python |
 | AI tool calling | 🟡 Partial: one agent with five tools and a JSON action through the gateway, bounded by steps, time and tokens (spec 07); a multi-agent review with per-agent tool allow-lists and limits (spec 08a) that resumes from PostgreSQL checkpoints after a crash (spec 08b); the real model not yet run |
 | Credit memo generation | 🟡 Partial: draft memo of cited structured claims, numbers filled by Python, edited, approved or rejected by a person (spec 07); also drafted by a LangGraph team of agents with a critic loop (spec 08a); the real model not yet run |
@@ -996,6 +996,24 @@ What it does, in plain words:
 | E1 to E3 | Implemented | end_to_end 11 of 11 (E1: ratios equal the text file's, revenue 4200000 on page 2, three `ocr page:` lines); jobs 11 of 11 (E3 with `OCR=off`); red_team RT11 0 of 41 false flags |
 | Docker image and CI (R13) | Implemented | Tesseract installed in the backend image and the CI API job; smoke S8 checks `ocr_available()` in the worker container. The image could not be built in the cloud container (the Debian mirror is not reachable there), so CI is the first build |
 
+## Reranker for document search
+
+Spec `specs/06b-reranker.md` (an extra after Phase 12). Faster process: two spec checks (the first caught a model download inside a request, no time limit, `.env` values reaching tests, and an Intel Mac build of onnxruntime), evals first, one verifier round. **Implemented**; the real cross-encoder run waits for the Mac.
+
+What it does, in plain words:
+- **Settings.** `RERANKER` = `none` (default), `lexical` or `cross_encoder`, plus model, cache folder, candidates (20) and time limit (10 s). Tests and evals set them all, so a value in `.env` cannot change their results.
+- **Gateway.** `gateway.rerank_scores` runs the reranker in a worker thread with the time limit, checks one finite score per passage, catches every provider error, and writes one `rerank call:` line with no question or passage text.
+- **Rerankers.** `lexical` counts the question's content words in each passage (section and text). `cross_encoder` uses fastembed's `TextCrossEncoder` with `local_files_only=True`, so a request never downloads; `python -m ai.reranker_download` downloads it once. Pins: `fastembed==0.10.0`, `onnxruntime==1.23.2` (the last with an Intel Mac build for Python 3.13).
+- **Search.** The first 20 hybrid results are reordered by score (ties keep the hybrid order), the rest follow, then `k` are kept. A failure keeps the hybrid order with `reranker_failed: true` and one WARNING line. Only the case's own candidates are reranked.
+- **Also in this PR:** the real-model agent evals take a longer per-call deadline from `EVAL_LLM_DEADLINE_SECONDS` on the command line (60 to 600 s; its own name, so a `.env` value of `LLM_DEADLINE_SECONDS` cannot loosen the limits; mock runs keep 60), after the Mac's Gemini run lost a memo to a 90 s timeout inside a 60 s deadline.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Backend tests | 5,555 passed | full suite, cloud |
+| Eval tests | 414 passed | `python -m pytest evals/tests` |
+| Retrieval eval | 18 of 18 | RR1 lexical: Recall@5 0.971, MRR@5 0.811 (none: 0.912, 0.781); RR2: a missing model keeps the hybrid order |
+| Real cross-encoder | waits for the Mac | `python -m ai.reranker_download`, then `evals/run.py retrieval --reranker cross_encoder --no-record` |
+
 ## Trends over years
 
 Spec `specs/13a-trends-over-years.md` (an extra after Phase 12). Faster process: three spec checks (the third caught that every balance-sheet trend would have been refused), evals first, one verifier round. **Verified** in the cloud (no model is involved, so no Mac step).
@@ -1215,7 +1233,7 @@ Evidence (cloud container, 2026-12-24): full backend suite 5,297 passed; `alembi
 - Search: the mock embedding proves that the whole path works, but nothing about meaning. Its "vector search" is word matching too. Only the real model run on the Mac shows whether search finds an answer written in other words.
 - Search: a hanging embedding model holds the search request's thread for up to 15 s. FastAPI runs plain `def` routes in one shared pool of 40 threads, so many searches at once while the model hangs could slow other requests of the same kind.
 - Search: a document whose indexing failed stays failed for that model. To index it again with the same model, delete it and upload it again. There is no button or endpoint to re-index.
-- Search: no reranker model yet; `rerank()` returns the list unchanged.
+- Reranker: the cross-encoder model cannot be downloaded in the build container (Hugging Face is blocked), so only the deterministic `lexical` reranker is measured there; the real model's scores come from the Mac. `cross_encoder` inside Docker reports `reranker_failed` (no model in the image). The MCP `search_documents` tool still reports `rrf_score` as its score while its order may be reranked. A model that loads slowly can time out the first searches until loading ends. No tracing span or metric is written for rerank calls.
 - Search: no search screen of its own; the Ask panel (spec 06) uses it. The web app does not show `search_status` or `chunk_count`.
 - Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.

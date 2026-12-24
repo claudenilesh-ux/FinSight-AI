@@ -232,3 +232,28 @@ def test_a_mock_suite_runs_with_gemini_chosen_and_no_key(monkeypatch):
     results = run.run_failover_suite()
     assert len(results) > 0
     assert all(results), results
+
+
+# A real model gets the deadline set on the command line; a mock run always gets 60.
+def test_a_real_model_gets_the_deadline_from_the_command_line(monkeypatch):
+    # The app's own name (which .env may set) is ignored by the eval.
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "120")
+    monkeypatch.setenv("EVAL_LLM_DEADLINE_SECONDS", "300")
+    assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "300"
+    assert agent.worker_env("mock", "normal")["LLM_DEADLINE_SECONDS"] == "60"
+    assert agent.most_run_seconds("gemini") == 630
+    assert agent.real_run_seconds() == 720
+    # A mock run's check never loosens, whatever the environment says.
+    assert agent.most_run_seconds("mock") == 390
+
+
+def test_a_missing_or_odd_deadline_means_60(monkeypatch):
+    for text in ["", "abc", "30", "601", "３００", "-5"]:
+        monkeypatch.setenv("EVAL_LLM_DEADLINE_SECONDS", text)
+        assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "60"
+    monkeypatch.delenv("EVAL_LLM_DEADLINE_SECONDS")
+    # A .env value of the app's own setting does not reach the eval's limits.
+    monkeypatch.setenv("LLM_DEADLINE_SECONDS", "300")
+    assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "60"
+    assert agent.most_run_seconds("gemini") == 390
+    assert agent.real_run_seconds() == 480

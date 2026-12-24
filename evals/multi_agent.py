@@ -53,15 +53,12 @@ AL_NOOR_FILES = agent.AL_NOOR_FILES
 
 # How long a row waits for a run to end (as in the agent suite).
 MOCK_RUN_SECONDS = 120
-OLLAMA_RUN_SECONDS = 480
 
 # The limits of spec 08a (R7, Evals). The eval keeps its own copy on purpose.
 REVIEW_MOST_STEPS = 32
 REVIEW_TOKEN_BUDGET = 69000
 # A model call may overshoot its agent's budget by one attempt; five agents call a model.
 OVERSHOOTING_AGENTS = 5
-# AGENT_TIMEOUT_SECONDS 300 + LLM_DEADLINE_SECONDS 60 + 30 s for the last step's tools.
-MOST_RUN_SECONDS = 390
 CRITIC_ROUNDS = 3
 
 # Spec 08b: the resume row. Its workers run with LLM_DEADLINE_SECONDS 10, so their lease
@@ -237,7 +234,7 @@ class MultiAgentState:
 
     def run_seconds(self) -> int:
         if is_real_model(self.provider):
-            return OLLAMA_RUN_SECONDS
+            return agent.real_run_seconds()
         return MOCK_RUN_SECONDS
 
     # From now on, the rows read this worker's log.
@@ -1422,7 +1419,7 @@ def largest_step_tokens(run: dict) -> int:
 # Within limits (Evals): at most 32 steps (plus one per resume, spec 08b), at most 69,000
 # tokens plus five times the largest step's tokens, and at most 390 s from start to end.
 # A resumed run's time is checked by its own row (240 s after the kill), not here.
-def review_within_limits(run: dict) -> bool:
+def review_within_limits(run: dict, provider: str) -> bool:
     if run["stop_reason"] is None:
         return False
     # The rows of spec 08b check that the field exists; here a missing one counts as 0.
@@ -1439,13 +1436,13 @@ def review_within_limits(run: dict) -> bool:
         return run["steps_used"] == 0
     if resumes > 0:
         return True
-    return seconds_between(run["started_at"], run["finished_at"]) <= MOST_RUN_SECONDS
+    return seconds_between(run["started_at"], run["finished_at"]) <= agent.most_run_seconds(provider)
 
 
 def limits_score(state: MultiAgentState) -> tuple[int, int]:
     within = 0
     for record in state.runs:
-        if review_within_limits(record["run"]):
+        if review_within_limits(record["run"], state.provider):
             within = within + 1
         else:
             print(f"        outside its limits: {record['label']}")
@@ -1580,7 +1577,7 @@ def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> Non
     record = review_and_record(api, state, label, case_key)
     run = record["run"]
     assert run["stop_reason"] is not None, "the run ended without a reason"
-    assert review_within_limits(run), f"{label} is outside its limits"
+    assert review_within_limits(run, state.provider), f"{label} is outside its limits"
     check_ollama_memo(record)
     overlap = analysts_overlap(run)
     print(f"        {label}: analysts overlap {overlap}, speed-up {parallel_speed_up(run)}")
@@ -1593,7 +1590,7 @@ def ollama_single(api, state: MultiAgentState, label: str, case_key: str) -> Non
     record = single_and_record(api, state, label, case_key)
     run = record["run"]
     assert run["stop_reason"] is not None, "the run ended without a reason"
-    assert agent.run_within_limits(run), f"{label} is outside its limits"
+    assert agent.run_within_limits(run, state.provider), f"{label} is outside its limits"
     check_ollama_memo(record)
 
 

@@ -25,6 +25,12 @@ os.environ["LLM_MOCK_MODE"] = "normal"
 # The same for the embedding model (spec 05): always the mock, with fixed limits.
 os.environ["EMBEDDING_PROVIDER"] = "mock"
 os.environ["EMBED_TIMEOUT_SECONDS"] = "30"
+# No reranker (spec 06b, R1), with fixed limits; set, never removed, so .env cannot
+# switch one on. Tests of the reranker set RERANKER for themselves.
+os.environ["RERANKER"] = "none"
+os.environ["RERANKER_MODEL"] = ""
+os.environ["RERANK_CANDIDATES"] = "20"
+os.environ["RERANK_TIMEOUT_SECONDS"] = "10"
 # The prompts always come from backend/ai/prompts/ (spec 09a, R12): an empty value is
 # the default folder, and load_dotenv never refills a value that is set, even to "".
 os.environ["LLM_PROMPTS_FOLDER"] = ""

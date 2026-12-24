@@ -13,7 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 import agents.tools
-from agents.prompt_data import escaped_length
+from agents.prompt_data import cut_for_prompt, escaped_length
 from agents.tools import (
     AGENT_SEARCH_RESULTS,
     ARGUMENT_MODELS,
@@ -779,3 +779,53 @@ def test_the_figure_page_given_before_get_figures_can_be_cited(clock, case_a):  
     problems = again.result.get("problems", [])
     assert "claim 1 uses figure revenue but does not cite its page" not in problems
     assert "claim 1 cites a page that was not read in this run" not in problems
+
+
+# ---------- Spec 06b, R6: the agents' search uses the reranked order ----------
+
+
+# The search answers the tool got, while the real search still runs.
+def record_search_answers(monkeypatch) -> list:
+    answers = []
+    real_search_case = agents.tools.search_case
+
+    def recording_search_case(session, case_id, question, k, mode, *, trace_id, provider):
+        answer = real_search_case(
+            session, case_id, question, k, mode, trace_id=trace_id, provider=provider
+        )
+        answers.append(answer)
+        return answer
+
+    monkeypatch.setattr(agents.tools, "search_case", recording_search_case)
+    return answers
+
+
+def places_of(outcome) -> list[tuple]:
+    places = []
+    for found in outcome.result["results"]:
+        places.append((found["filename"], found["page"], found["untrusted_text"]))
+    return places
+
+
+def test_search_documents_keeps_the_reranked_order(clock, case_a, monkeypatch):  # noqa: F811
+    query = "What is the lease liability?"
+    hybrid = run(search_documents, context_for(case_a["case_id"]), SearchArguments(query=query))
+    monkeypatch.setenv("RERANKER", "lexical")
+    answers = record_search_answers(monkeypatch)
+    outcome = run(search_documents, context_for(case_a["case_id"]), SearchArguments(query=query))
+    # Setup check: the lexical reranker really changes the order of this query.
+    assert places_of(outcome) != places_of(hybrid)
+
+    answer = answers[0]
+    assert answer.reranker == "lexical"
+    assert answer.reranker_failed is False
+    expected = []
+    for found in answer.results:
+        assert found.rerank_score is not None
+        # The text is cut as before; no score or other words are added to it.
+        text = cut_for_prompt(found.text, MOST_CHUNK_CHARACTERS)
+        expected.append((found.filename, found.page_number, text))
+    assert places_of(outcome) == expected
+    for found in outcome.result["results"]:
+        assert set(found) == {"document_id", "filename", "page", "untrusted_section", "untrusted_text"}
+

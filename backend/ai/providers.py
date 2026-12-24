@@ -21,6 +21,11 @@
 # interface: embed(texts, purpose, timeout). Again a mock (the default, no network)
 # and Ollama.
 #
+# Rerankers (spec 06b) score how well each passage answers a question, behind a third
+# small interface: scores(question, passages). A lexical one (word counts, for tests and
+# CI) and a local cross-encoder (fastembed). This is the only file that imports fastembed,
+# and only inside the cross-encoder functions.
+#
 # This is the only file under backend/ that may import an HTTP client for models.
 
 import asyncio
@@ -30,8 +35,10 @@ import math
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 import httpx2
 
@@ -44,6 +51,7 @@ from ai.prompts import data_as_json
 from ai.settings import read_settings
 from ai.words import (
     INSTRUCTION_PATTERN,
+    WORD_PATTERN,
     answer_decision_words,
     content_words,
     has_instruction,
@@ -2031,6 +2039,128 @@ class OllamaEmbedder(Embedder):
         return EmbeddingAnswer(vectors=vectors, tokens_in=tokens_in, model=self.model)
 
 
+# ---------- Rerankers (spec 06b) ----------
+
+# The model name of the lexical reranker, for the log line.
+LEXICAL_RERANKER_MODEL = "lexical-words-v1"
+
+
+class Reranker:
+    name = "reranker"
+    model = "unknown"
+
+    # One score per passage, in the passages' order; a higher score is a better match.
+    # gateway.py runs this in a worker thread with a time limit and checks the scores.
+    def scores(self, question: str, passages: list[str]) -> list:
+        raise NotImplementedError
+
+
+# The words of a text in one standard form: NFKC, lower case, WORD_PATTERN words.
+def normal_words(text: str) -> list[str]:
+    text = unicodedata.normalize("NFKC", text).lower()
+    return WORD_PATTERN.findall(text)
+
+
+# The share of the question's content words found in the passage (0 to 1).
+# A question without content words scores 0 against every passage.
+def lexical_score(question_words: list[str], passage: str) -> float:
+    if len(question_words) == 0:
+        return 0.0
+    passage_words = normal_words(passage)
+    found = 0
+    for word in question_words:
+        # same_word: "covenant" matches "covenants".
+        if has_same_word(word, passage_words):
+            found = found + 1
+    return found / len(question_words)
+
+
+class LexicalReranker(Reranker):
+    """A deterministic reranker for tests and CI: counts the question's content words."""
+
+    name = "lexical"
+    model = LEXICAL_RERANKER_MODEL
+
+    def scores(self, question: str, passages: list[str]) -> list:
+        question = unicodedata.normalize("NFKC", question).lower()
+        question_words = content_words(question)
+        scores = []
+        for passage in passages:
+            scores.append(lexical_score(question_words, passage))
+        return scores
+
+
+# The cross-encoders made so far in this process, by (model, folder), and the lock that
+# makes sure only one thread creates one. A failed creation is not kept, so the next
+# call tries again.
+CROSS_ENCODERS = {}
+CROSS_ENCODER_LOCK = threading.Lock()
+
+
+# fastembed's cross-encoder class, imported only when it is needed (it is slow to
+# import). Tests replace this function with one that returns a fake class.
+def cross_encoder_class():
+    from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+    return TextCrossEncoder
+
+
+# The one cross-encoder of this process for the model and folder, created on first use.
+# local_files_only=True: a request never downloads anything, and a missing model fails
+# at once. threads=1: one search never takes every core of the computer.
+def load_cross_encoder(model: str, folder: Path):
+    key = (model, str(folder))
+    with CROSS_ENCODER_LOCK:
+        if key in CROSS_ENCODERS:
+            return CROSS_ENCODERS[key]
+        encoder_class = cross_encoder_class()
+        encoder = encoder_class(
+            model_name=model, cache_dir=str(folder), threads=1, local_files_only=True
+        )
+        CROSS_ENCODERS[key] = encoder
+        return encoder
+
+
+class CrossEncoderReranker(Reranker):
+    """A free cross-encoder on this computer (fastembed, ONNX). It reads the question and
+    each passage together. The model must have been downloaded first."""
+
+    name = "cross_encoder"
+
+    def __init__(self, model: str, folder: Path):
+        self.model = model
+        self.folder = folder
+
+    def scores(self, question: str, passages: list[str]) -> list:
+        # Only the error type is named: an error's message could hold the texts.
+        try:
+            encoder = load_cross_encoder(self.model, self.folder)
+        except Exception as error:
+            raise ProviderUnavailable(
+                f"load_failed:{type(error).__name__}"
+            ) from None
+        try:
+            # rerank() gives a generator, so the work (and any error) happens in list().
+            raw_scores = list(encoder.rerank(question, passages))
+            scores = []
+            for score in raw_scores:
+                # fastembed gives numpy numbers; the gateway checks plain numbers.
+                scores.append(float(score))
+        except Exception as error:
+            raise ProviderUnavailable(
+                f"scoring_failed:{type(error).__name__}"
+            ) from None
+        return scores
+
+
+# Downloads the reranker model into the folder, once (`python -m ai.reranker_download`).
+# Never called by a request, a test, CI or the evals: they use local_files_only.
+def download_reranker_model(model: str, folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    encoder_class = cross_encoder_class()
+    encoder_class(model_name=model, cache_dir=str(folder), threads=1)
+
+
 # ---------- Failover (spec 11a) ----------
 
 
@@ -2252,3 +2382,13 @@ def get_embedder() -> Embedder:
     if settings.embedding_provider == "ollama":
         return OllamaEmbedder(settings.ollama_url, settings.ollama_embed_model)
     return MockEmbedder()
+
+
+# The reranker the settings choose (spec 06b), or None when RERANKER is "none".
+def get_reranker() -> Reranker | None:
+    settings = read_settings()
+    if settings.reranker == "lexical":
+        return LexicalReranker()
+    if settings.reranker == "cross_encoder":
+        return CrossEncoderReranker(settings.reranker_model, settings.reranker_cache_folder)
+    return None

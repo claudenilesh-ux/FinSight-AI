@@ -72,6 +72,19 @@ DEFAULT_GEMINI_URL = "https://generativelanguage.googleapis.com"
 MOST_MODEL_NAME_CHARACTERS = 100
 
 
+# The reranker of document search (spec 06b, R1). "none" (the default) keeps the hybrid
+# order; "lexical" is a word-count reranker for tests and CI; "cross_encoder" is a free
+# local model (fastembed), downloaded once with `python -m ai.reranker_download`.
+RERANKERS = ["none", "lexical", "cross_encoder"]
+DEFAULT_RERANKER_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
+# A reranker model name becomes part of a folder path, so only these characters.
+RERANKER_MODEL_PATTERN = re.compile(r"[A-Za-z0-9._/-]{1,100}")
+# The repository folder: backend/ai/settings.py is two folders below it.
+REPO_FOLDER = Path(__file__).resolve().parents[2]
+DEFAULT_RERANKER_CACHE_FOLDER = REPO_FOLDER / ".cache" / "reranker"
+MOST_RERANK_CANDIDATES = 100
+
+
 # The message when LLM_PROMPTS_FOLDER is not usable (spec 09a, R12).
 PROMPTS_FOLDER_MESSAGE = "LLM_PROMPTS_FOLDER must be an absolute path to an existing folder."
 
@@ -110,6 +123,13 @@ class Settings:
     gemini_price_out: Decimal = Decimal("0")  # US dollars per million tokens out
     # Seconds between two Gemini requests of one process (0: no pacing).
     gemini_seconds_between_calls: float = 4.0
+    # Spec 06b: the reranker of document search, its model, the folder that holds the
+    # model, how many search results it reorders, and the most one rerank call may take.
+    reranker: str = "none"
+    reranker_model: str = DEFAULT_RERANKER_MODEL
+    reranker_cache_folder: Path = DEFAULT_RERANKER_CACHE_FOLDER
+    rerank_candidates: int = 20
+    rerank_timeout_seconds: float = 10.0
 
 
 # Read a setting that must be a number above zero.
@@ -281,6 +301,45 @@ def read_price(name: str) -> Decimal:
     return price
 
 
+# ---------- The reranker (spec 06b, R1) ----------
+
+
+# Read RERANKER: none, lexical or cross_encoder.
+def read_reranker() -> str:
+    reranker = os.environ.get("RERANKER", "none")
+    if reranker not in RERANKERS:
+        raise SettingsError(
+            f"RERANKER must be one of {', '.join(RERANKERS)}, not '{reranker}'."
+        )
+    return reranker
+
+
+# Read RERANKER_MODEL: empty means the default; 1 to 100 letters, digits, ".", "_",
+# "/" or "-".
+def read_reranker_model() -> str:
+    model = os.environ.get("RERANKER_MODEL", "")
+    if model == "":
+        return DEFAULT_RERANKER_MODEL
+    if RERANKER_MODEL_PATTERN.fullmatch(model) is None:
+        raise SettingsError(
+            "RERANKER_MODEL must be 1 to 100 letters, digits, '.', '_', '/' or '-', "
+            f"not '{model}'."
+        )
+    return model
+
+
+# Read RERANKER_CACHE_FOLDER: empty means <repo>/.cache/reranker; a relative path is
+# taken from the repository folder, so it never depends on where a program started.
+def read_reranker_cache_folder() -> Path:
+    text = os.environ.get("RERANKER_CACHE_FOLDER", "")
+    if text == "":
+        return DEFAULT_RERANKER_CACHE_FOLDER
+    folder = Path(text)
+    if folder.is_absolute():
+        return folder
+    return REPO_FOLDER / folder
+
+
 # Spec 11a, R2: the backup must be another model than the main one.
 def check_fallback_differs(
     provider: str, fallback: str, url: str, model: str, fallback_url: str, fallback_model: str
@@ -416,4 +475,11 @@ def read_settings() -> Settings:
         gemini_price_in=read_price("GEMINI_PRICE_IN_PER_MILLION"),
         gemini_price_out=read_price("GEMINI_PRICE_OUT_PER_MILLION"),
         gemini_seconds_between_calls=gemini_pace,
+        reranker=read_reranker(),
+        reranker_model=read_reranker_model(),
+        reranker_cache_folder=read_reranker_cache_folder(),
+        rerank_candidates=read_whole_number(
+            "RERANK_CANDIDATES", "20", MOST_RERANK_CANDIDATES, empty_means_none=False
+        ),
+        rerank_timeout_seconds=read_seconds("RERANK_TIMEOUT_SECONDS", "10"),
     )

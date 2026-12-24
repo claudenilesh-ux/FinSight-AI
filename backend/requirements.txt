@@ -38,5 +38,12 @@ opentelemetry-exporter-otlp-proto-http==1.46.2
 # Only mcp_server/ and evals/mcp_eval.py import it.
 mcp==2.4.1
 
+# The local reranker of document search (spec 06b): a cross-encoder run with ONNX on this
+# computer. Apache-2.0. Only backend/ai/providers.py imports it, and only when RERANKER is
+# cross_encoder. The model is downloaded once with `python -m ai.reranker_download`.
+fastembed==0.10.0
+# Runs the reranker model; 1.23.2 is the last release with a Python 3.13 build for Intel Macs.
+onnxruntime==1.23.2
+
 # Tests
 pytest==9.2.0
