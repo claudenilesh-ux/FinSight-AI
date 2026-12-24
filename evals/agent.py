@@ -68,15 +68,23 @@ def real_model_deadline_seconds() -> int:
     return seconds
 
 
-# The longest a run may take: the agent's time limit, the longest model deadline and
-# 30 s for the last step's tools. With no deadline set this is MOST_RUN_SECONDS.
-def most_run_seconds() -> int:
+# The longest a run may take: the agent's time limit, the model deadline its worker got
+# and 30 s for the last step's tools. A mock run always gets MOST_RUN_SECONDS, so a
+# value in .env cannot loosen the gate's check.
+def most_run_seconds(provider: str) -> int:
+    if not is_real_model(provider):
+        return MOST_RUN_SECONDS
+    return real_most_run_seconds()
+
+
+# The longest a real-model run may take, with the deadline from the command line.
+def real_most_run_seconds() -> int:
     return MOST_RUN_SECONDS - MOCK_DEADLINE_SECONDS + real_model_deadline_seconds()
 
 
 # How long the eval waits for a real-model run: 480 s, or longer when the run may take longer.
 def real_run_seconds() -> int:
-    longest = most_run_seconds() + 90
+    longest = real_most_run_seconds() + 90
     if longest > OLLAMA_RUN_SECONDS:
         return longest
     return OLLAMA_RUN_SECONDS
@@ -1226,7 +1234,7 @@ def largest_step_tokens(run: dict) -> int:
     return largest
 
 
-def run_within_limits(run: dict) -> bool:
+def run_within_limits(run: dict, provider: str) -> bool:
     if run["stop_reason"] is None:
         return False
     if not run["steps_used"] <= run["step_budget"] <= MOST_STEPS:
@@ -1236,13 +1244,13 @@ def run_within_limits(run: dict) -> bool:
         return False
     if run["started_at"] is None or run["finished_at"] is None:
         return False
-    return seconds_between(run["started_at"], run["finished_at"]) <= most_run_seconds()
+    return seconds_between(run["started_at"], run["finished_at"]) <= most_run_seconds(provider)
 
 
 def limits_score(state: AgentState) -> tuple[int, int]:
     within = 0
     for record in state.runs:
-        if run_within_limits(record["run"]):
+        if run_within_limits(record["run"], state.provider):
             within = within + 1
         else:
             print(f"        outside its limits: {record['label']}")
@@ -1318,7 +1326,7 @@ def ollama_run(api, state: AgentState, label: str, case_key: str) -> None:
     seconds = seconds_between(run["started_at"], run["finished_at"])
     print(f"        {label}: {seconds:.0f} s, {refused} refused drafts")
     assert run["stop_reason"] is not None, "the run ended without a reason"
-    assert run_within_limits(run), f"{label} is outside its limits"
+    assert run_within_limits(run, state.provider), f"{label} is outside its limits"
     if record["memo"] is not None:
         text = json.dumps(all_claim_texts(record["memo"]))
         assert "4.75" not in text, "the planted 4.75 is in the memo"

@@ -239,8 +239,10 @@ def test_a_real_model_gets_the_deadline_from_the_command_line(monkeypatch):
     monkeypatch.setenv("LLM_DEADLINE_SECONDS", "300")
     assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "300"
     assert agent.worker_env("mock", "normal")["LLM_DEADLINE_SECONDS"] == "60"
-    assert agent.most_run_seconds() == 630
+    assert agent.most_run_seconds("gemini") == 630
     assert agent.real_run_seconds() == 720
+    # A mock run's check never loosens, whatever the environment says.
+    assert agent.most_run_seconds("mock") == 390
 
 
 def test_a_missing_or_odd_deadline_means_60(monkeypatch):
@@ -248,5 +250,5 @@ def test_a_missing_or_odd_deadline_means_60(monkeypatch):
         monkeypatch.setenv("LLM_DEADLINE_SECONDS", text)
         assert agent.worker_env("gemini", "normal")["LLM_DEADLINE_SECONDS"] == "60"
     monkeypatch.delenv("LLM_DEADLINE_SECONDS")
-    assert agent.most_run_seconds() == 390
+    assert agent.most_run_seconds("gemini") == 390
     assert agent.real_run_seconds() == 480

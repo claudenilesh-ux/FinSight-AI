@@ -1133,7 +1133,7 @@ def rerank_scores(
         # The thread goes on, but its late result is thrown away.
         future.cancel()
         latency_ms = round((now() - started) * 1000)
-        detail = f"no answer within {timeout:.1f} s"
+        detail = f"no_answer_within_{timeout:.1f}s"
         log_rerank_call(provider, len(texts), latency_ms, case_id, trace_id, TIMEOUT, detail)
         raise ModelUnavailableError(f"The reranker gave no answer within {timeout:.1f} s.") from None
     except Exception as error:

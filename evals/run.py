@@ -103,6 +103,7 @@ SUITES_WITH_OWN_SETUP = (
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
 GATE_MOCK_ONLY = "The gate compares mock runs only."
+GATE_NO_RERANKER = "The gate compares runs without a reranker only (the baseline has none)."
 NOT_AT_HEAD = (
     "The app database is not at the newest migration. "
     "Run `alembic upgrade head` in backend/ first, or add --no-record."
@@ -1395,7 +1396,7 @@ def main() -> None:
     if options.gate and (asks_for_real_model(chosen) or embedding_choice == "ollama"):
         stop_with(2, GATE_MOCK_ONLY)
     if options.gate and reranker_choice != "none":
-        stop_with(2, GATE_MOCK_ONLY)
+        stop_with(2, GATE_NO_RERANKER)
     provider, suites = choose_suites(chosen)
     if options.record:
         check_app_database()

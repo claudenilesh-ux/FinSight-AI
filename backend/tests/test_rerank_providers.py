@@ -147,7 +147,7 @@ def test_a_failed_creation_is_tried_again(fake_fastembed, tmp_path):
     with pytest.raises(ProviderUnavailable) as caught:
         reranker.scores("q", ["p"])
     # Only the error type is named, never the library's message.
-    assert str(caught.value) == "the reranker model could not be loaded: ValueError"
+    assert str(caught.value) == "load_failed:ValueError"
     fake_fastembed.fail_creation = False
     assert reranker.scores("q", ["pp"]) == [1.0]
     assert len(fake_fastembed.created) == 2
@@ -160,7 +160,7 @@ def test_an_error_inside_the_generator_is_caught_by_the_provider(fake_fastembed,
     fake_fastembed.fail_rerank = True
     with pytest.raises(ProviderUnavailable) as caught:
         CrossEncoderReranker("org/model", tmp_path).scores("q", ["p"])
-    assert str(caught.value) == "the reranker model failed: RuntimeError"
+    assert str(caught.value) == "scoring_failed:RuntimeError"
     assert "secret" not in str(caught.value)
 
 
@@ -202,7 +202,7 @@ def test_the_real_library_fails_at_once_when_the_model_is_missing(monkeypatch, t
     with pytest.raises(ProviderUnavailable) as caught:
         reranker.scores("q", ["p"])
     assert time.monotonic() - started < 10
-    assert str(caught.value).startswith("the reranker model could not be loaded:")
+    assert str(caught.value).startswith("load_failed:")
     assert ai.providers.CROSS_ENCODERS == {}
 
 

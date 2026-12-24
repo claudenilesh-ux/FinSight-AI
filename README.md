@@ -228,7 +228,7 @@ Hybrid search finds candidates quickly. A **reranker** then reads the question a
 | `RERANK_CANDIDATES` | How many candidates are reranked, 1 to 100, default 20 |
 | `RERANK_TIMEOUT_SECONDS` | The most one reranking may take, default 10 |
 
-To use the cross-encoder, download it **once** (about 80 MB, from Hugging Face) from `backend/`: `../.venv/bin/python -m ai.reranker_download`. After that it runs on your computer with no network: a search never downloads anything, and nothing leaves the computer. If the model is missing, slow or fails, the search still answers in the hybrid order with `"reranker_failed": true`. `GET /cases/{id}/search` shows `"reranker"` and each result's `rerank_score`. The Ask panel and the agents use the reranked order too. To measure it: `.venv/bin/python evals/run.py retrieval --reranker cross_encoder --no-record`.
+To use the cross-encoder, download it **once** (about 80 MB, from Hugging Face; this needs Nilesh's yes, like every model download) from `backend/`: `../.venv/bin/python -m ai.reranker_download`. After that it runs on your computer with no network: a search never downloads anything, and nothing leaves the computer. If the model is missing, slow or fails, the search still answers in the hybrid order with `"reranker_failed": true`. `GET /cases/{id}/search` shows `"reranker"` and each result's `rerank_score`. The Ask panel and the agents use the reranked order too. To measure it: `.venv/bin/python evals/run.py retrieval --reranker cross_encoder --no-record`.
 
 ## Ask a question with citations
 

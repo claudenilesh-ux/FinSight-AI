@@ -66,7 +66,7 @@ def test_the_gate_refuses_a_run_with_a_reranker(monkeypatch, capsys):
     with pytest.raises(SystemExit) as stopped:
         run.main()
     assert stopped.value.code == 2
-    assert run.GATE_MOCK_ONLY in capsys.readouterr().out
+    assert run.GATE_NO_RERANKER in capsys.readouterr().out
 
 
 # ---------- set_server_env ----------

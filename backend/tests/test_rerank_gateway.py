@@ -173,7 +173,7 @@ def test_a_slow_reranker_times_out_within_the_limit(monkeypatch, caplog):
     assert took < 0.5 + 1, f"the call took {took:.2f} s"
     lines = rerank_lines(caplog)
     assert len(lines) == 1
-    assert "result=timeout detail=no answer within 0.5 s" in lines[0]
+    assert "result=timeout detail=no_answer_within_0.5s" in lines[0]
 
 
 def test_the_pool_has_two_threads_and_is_shared():

@@ -2137,7 +2137,7 @@ class CrossEncoderReranker(Reranker):
             encoder = load_cross_encoder(self.model, self.folder)
         except Exception as error:
             raise ProviderUnavailable(
-                f"the reranker model could not be loaded: {type(error).__name__}"
+                f"load_failed:{type(error).__name__}"
             ) from None
         try:
             # rerank() gives a generator, so the work (and any error) happens in list().
@@ -2148,7 +2148,7 @@ class CrossEncoderReranker(Reranker):
                 scores.append(float(score))
         except Exception as error:
             raise ProviderUnavailable(
-                f"the reranker model failed: {type(error).__name__}"
+                f"scoring_failed:{type(error).__name__}"
             ) from None
         return scores
 

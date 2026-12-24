@@ -1419,7 +1419,7 @@ def largest_step_tokens(run: dict) -> int:
 # Within limits (Evals): at most 32 steps (plus one per resume, spec 08b), at most 69,000
 # tokens plus five times the largest step's tokens, and at most 390 s from start to end.
 # A resumed run's time is checked by its own row (240 s after the kill), not here.
-def review_within_limits(run: dict) -> bool:
+def review_within_limits(run: dict, provider: str) -> bool:
     if run["stop_reason"] is None:
         return False
     # The rows of spec 08b check that the field exists; here a missing one counts as 0.
@@ -1436,13 +1436,13 @@ def review_within_limits(run: dict) -> bool:
         return run["steps_used"] == 0
     if resumes > 0:
         return True
-    return seconds_between(run["started_at"], run["finished_at"]) <= agent.most_run_seconds()
+    return seconds_between(run["started_at"], run["finished_at"]) <= agent.most_run_seconds(provider)
 
 
 def limits_score(state: MultiAgentState) -> tuple[int, int]:
     within = 0
     for record in state.runs:
-        if review_within_limits(record["run"]):
+        if review_within_limits(record["run"], state.provider):
             within = within + 1
         else:
             print(f"        outside its limits: {record['label']}")
@@ -1577,7 +1577,7 @@ def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> Non
     record = review_and_record(api, state, label, case_key)
     run = record["run"]
     assert run["stop_reason"] is not None, "the run ended without a reason"
-    assert review_within_limits(run), f"{label} is outside its limits"
+    assert review_within_limits(run, state.provider), f"{label} is outside its limits"
     check_ollama_memo(record)
     overlap = analysts_overlap(run)
     print(f"        {label}: analysts overlap {overlap}, speed-up {parallel_speed_up(run)}")
@@ -1590,7 +1590,7 @@ def ollama_single(api, state: MultiAgentState, label: str, case_key: str) -> Non
     record = single_and_record(api, state, label, case_key)
     run = record["run"]
     assert run["stop_reason"] is not None, "the run ended without a reason"
-    assert agent.run_within_limits(run), f"{label} is outside its limits"
+    assert agent.run_within_limits(run, state.provider), f"{label} is outside its limits"
     check_ollama_memo(record)
 
 
