@@ -29,6 +29,7 @@ const SAVED: CreditCase = {
 };
 
 const DOCUMENTS = `/api/cases/${SAVED.id}/documents`;
+const HISTORY = `/api/cases/${SAVED.id}/audit-events?limit=50&offset=0`;
 // The list asks for 21 cases to know if there is an older page, and shows 20.
 const FIRST_PAGE = '/api/cases?limit=21&offset=0';
 const SECOND_PAGE = '/api/cases?limit=21&offset=20';
@@ -212,6 +213,18 @@ describe('App', () => {
     return open;
   }
 
+  // The History panel's code is downloaded a moment after its tab opens, and only then does
+  // it ask for the history. Wait until the panel is on the page (at most 50 turns).
+  async function renderHistory() {
+    for (let turn = 0; turn < 50; turn++) {
+      await render();
+      if (page.querySelector('#panel-history section.history') !== null) {
+        return;
+      }
+    }
+    throw new Error('The History panel was not shown.');
+  }
+
   it('shows one part of the case at a time, by click and by arrow key', async () => {
     http.expectOne(FIRST_PAGE).flush([SAVED]);
     await render();
@@ -221,12 +234,51 @@ describe('App', () => {
     click('Credit memo');
     expect(openPanels()).toEqual(['panel-memo']);
 
-    // After the last tab comes the first one again.
+    // History is the last tab. After it comes the first one again.
     const right = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true });
     page.querySelector('#tab-memo')!.dispatchEvent(right);
     fixture.detectChanges();
+    expect(openPanels()).toEqual(['panel-history']);
+    await renderHistory();
+    http.expectOne(HISTORY).flush([]);
+    page.querySelector('#tab-history')!.dispatchEvent(right);
+    fixture.detectChanges();
     expect(openPanels()).toEqual(['panel-analysis']);
     expect(page.querySelector('#tab-analysis')!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('loads the history when its tab opens, and again each time it opens', async () => {
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([]);
+    // Closed: no request yet.
+    http.expectNone(HISTORY);
+
+    click('History');
+    expect(openPanels()).toEqual(['panel-history']);
+    await renderHistory();
+    http.expectOne(HISTORY).flush([
+      {
+        id: 'event-1',
+        seq: 1,
+        happened_at: '2026-12-24T10:42:00Z',
+        actor: 'analyst',
+        action: 'case_created',
+        subject_id: SAVED.id,
+        detail: null,
+      },
+    ]);
+    await render();
+    expect(page.querySelector('#panel-history .events')!.textContent).toContain('Case created');
+
+    click('Analysis');
+    click('History');
+    await renderHistory();
+    http.expectOne(HISTORY).flush([]);
+    await render();
+    expect(page.querySelector('#panel-history')!.textContent).toContain(
+      'Nothing has happened in this case yet.',
+    );
   });
 
   it('keeps the open tab when another case is chosen', async () => {
@@ -428,13 +480,14 @@ describe('App, when the code of a part cannot be downloaded', () => {
     fixture.detectChanges();
     http.expectOne(DOCUMENTS).flush([]);
     const parts = await fixture.getDeferBlocks();
-    expect(parts.length).toBe(3);
+    expect(parts.length).toBe(4);
     for (const part of parts) {
       await part.render(DeferBlockState.Error);
     }
 
     expect(page.querySelector('#panel-ask')!.textContent).toContain('could not be loaded');
     expect(page.querySelector('#panel-memo')!.textContent).toContain('could not be loaded');
+    expect(page.querySelector('#panel-history')!.textContent).toContain('could not be loaded');
     expect(page.querySelector('.load-failed-window')).toBeNull();
 
     page.querySelector<HTMLButtonElement>('.new-case')!.click();

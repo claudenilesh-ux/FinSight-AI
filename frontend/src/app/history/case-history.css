@@ -1,0 +1,70 @@
+/* Styles for the "History" panel only (case-history.html). */
+.history {
+  max-width: 60rem;
+}
+
+h2 + .note {
+  margin-bottom: 1rem;
+}
+
+.events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One line: what happened on the left, when on the right. On a phone they wrap. */
+.events li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.events li:first-child {
+  border-top: 0;
+}
+
+/* A long file name breaks instead of making the page wider. */
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+time {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  color: var(--muted);
+}
+
+.older-error {
+  margin-top: 0.75rem;
+}
+
+.show-older {
+  margin-top: 0.75rem;
+}
+
+.history-loading {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.history-loading div {
+  height: 1.25rem;
+}
+
+.history-loading div:last-child {
+  width: 60%;
+}
+
+p.error + button {
+  margin-top: 0.75rem;
+}

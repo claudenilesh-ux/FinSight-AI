@@ -7,6 +7,7 @@ import { Subscription } from 'rxjs';
 import { CaseAsk } from './ask/case-ask';
 import { NewCase } from './cases/new-case';
 import { CaseDocuments } from './documents/case-documents';
+import { CaseHistory } from './history/case-history';
 import { CaseMemo } from './memo/case-memo';
 import { CasesApi, CreditCase } from './api/cases-api';
 import { failedMessage } from './api/try-again';
@@ -15,13 +16,14 @@ import { ThemeSwitch } from './theme/theme-switch';
 // How many cases the list shows at a time.
 const PAGE_SIZE = 20;
 
-// The three parts of an open case. Only one is on the screen at a time.
-type TabId = 'analysis' | 'ask' | 'memo';
+// The four parts of an open case. Only one is on the screen at a time.
+type TabId = 'analysis' | 'ask' | 'memo' | 'history';
 
 @Component({
   imports: [
     CaseAsk,
     CaseDocuments,
+    CaseHistory,
     CaseMemo,
     DatePipe,
     DecimalPipe,
@@ -61,6 +63,7 @@ export class App {
     { id: 'analysis', name: 'Analysis' },
     { id: 'ask', name: 'Ask the documents' },
     { id: 'memo', name: 'Credit memo' },
+    { id: 'history', name: 'History' },
   ];
   protected readonly tab = signal<TabId>('analysis');
   // The row of tabs, to move the focus with the arrow keys.

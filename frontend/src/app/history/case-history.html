@@ -1,0 +1,47 @@
+<!-- The history of the open case (spec 02b): one line per recorded action, newest first. -->
+<section class="history panel" aria-labelledby="history-title">
+  <h2 id="history-title">History</h2>
+  <p class="note">What was done in this case and when, newest first. Lines cannot be changed.</p>
+
+  @if (state() === 'failed') {
+    <p role="alert" class="error">{{ error() }}</p>
+    <button type="button" (click)="reload()">Try again</button>
+  } @else if (state() === 'loading') {
+    <p class="unseen">Loading the history…</p>
+    <div class="history-loading" aria-hidden="true">
+      <div class="skeleton"></div>
+      <div class="skeleton"></div>
+      <div class="skeleton"></div>
+    </div>
+  } @else if (state() === 'ready') {
+    @if (rows().length === 0) {
+      <p class="empty">{{ emptyText }}</p>
+    } @else {
+      <ol class="events">
+        @for (row of rows(); track row.id) {
+          <li>
+            <span class="label">{{ row.label }}</span>
+            <!-- Keeps the label and the time apart when the line is read out. -->
+            <span class="unseen"> · </span>
+            <time [attr.datetime]="row.happenedAt">{{
+              row.happenedAt | date: 'd MMM y, HH:mm'
+            }}</time>
+          </li>
+        }
+      </ol>
+    }
+
+    <p role="alert" class="error older-error">{{ olderError() }}</p>
+    @if (hasOlder()) {
+      <button
+        type="button"
+        class="show-older"
+        [class.busy]="loadingOlder()"
+        [disabled]="loadingOlder()"
+        (click)="showOlder()"
+      >
+        Show older
+      </button>
+    }
+  }
+</section>
