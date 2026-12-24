@@ -4,6 +4,7 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **A refusal sent to a model must say what to use instead (from fixed lists or a worked example Python builds), not only what is wrong; and check a longer prompt against its worst-case size before adding to it.** "Says something its sources do not support" refused every Gemini overview for three rounds, and an agent_step v3 with examples left no history in the 9,000-character worst case. Found by the Mac's Gemini run and a test (2026-12-24).
 - **A test that runs the worker's `startup` must also replace its logging setup: it changes the shared "jobs" and "ai" loggers for every later test.** The new test passed alone and in split local runs, and broke `test_queue.py` only in CI's single run. Found by CI (2026-12-23).
 - **Before pushing a change to `evals/`, also run `python -m pytest evals/tests` (and `.claude/loop` for the loop): CI runs three test folders, not only `backend`.** A new eval suite added after the judge broke the rule that the judge runs last, and only CI found it. Found by CI (2026-12-23).
 - **Run every backend test through the lock, also a single file or a break-check with a plugin: `conftest.py` empties `finsight_test` before each test.** An unlocked verifier run wiped the database under another verifier's full run (404s, deadlocks). Found by the verifier (2026-12-23).

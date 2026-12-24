@@ -11,6 +11,9 @@ import pytest
 
 from agents.claims import (
     CASE_FIELDS,
+    LINE_HINT,
+    UNSUPPORTED_HINT,
+    support_hints,
     FIGURE_PLACEHOLDERS,
     MEMO_WORDS,
     MOST_CLAIMS_PER_SECTION,
@@ -1199,3 +1202,45 @@ def test_one_alone_in_a_claim_is_not_a_number_word():
     template = "One contractor accounts for most of the receivables balance."
     problems = attack_problems(template, page_cite(ATTACK, 1), source="person")
     assert NUMBER_WORD_PROBLEM not in problems
+
+
+# The hints name only fixed words, each once, never a word of the claim (Gemini retest
+# and PR 40 review, 2026-12-24).
+def test_support_hints_are_fixed_and_given_once():
+    problems = problems_of("Gulf Crescent ships frozen fish to every port of the region.", page_cite(NOTES, 3))
+    problems = problems + problems_of("Revenue was {figure:revenue} and the fish shipped well.", page_cite(TRADING, 2))
+    problems = problems + problems_of("Revenue was {figure:revenue} and the fish shipped well.", page_cite(TRADING, 2))
+    assert support_hints(problems) == [UNSUPPORTED_HINT, LINE_HINT]
+    for hint in support_hints(problems):
+        assert "fish" not in hint
+        assert "frozen" not in hint
+    for word in MEMO_WORDS:
+        assert f'"{word}"' in UNSUPPORTED_HINT
+    assert support_hints(["claim 1 has a digit"]) == []
+
+
+# The worked claims that agent_step v3 and memo_writer v3 show the model pass every
+# check of an agent's claim (Gemini retest, 2026-12-24).
+# The same two claims as WORKED_CLAIMS in test_ai_prompts.py, which checks the prompts.
+WORKED_OVERVIEW = (
+    "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
+)
+WORKED_RATIO = (
+    "Debt service coverage is {ratio:debt_service_coverage}; the sample limit is "
+    "{limit:debt_service_coverage}, so the result is: {result:debt_service_coverage}."
+)
+
+
+def test_the_worked_overview_claim_passes():
+    assert problems_of(WORKED_OVERVIEW, CASE_CITE) == []
+
+
+def test_the_worked_ratio_claim_passes():
+    assert problems_of(WORKED_RATIO, ratio_cite("debt_service_coverage")) == []
+
+
+# The words the prompts name as refused really are refused in a claim citing the case.
+def test_the_words_the_prompts_name_as_refused_are_refused():
+    for word in ["requests", "company", "months", "against", "within"]:
+        template = "{case:company_name} " + word + " {case:requested_amount}."
+        assert problems_of(template, CASE_CITE) == [UNSUPPORTED], word

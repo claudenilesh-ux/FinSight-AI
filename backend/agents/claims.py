@@ -755,6 +755,36 @@ def every_word_is_supported(claim: ClaimIn, facts: Facts) -> bool:
     return True
 
 
+# What a refused claim may use instead, named from fixed lists only (never a word the
+# model wrote), so the next try knows what to change (Gemini retest, 2026-12-24). The
+# draft tool adds it once to a refused result (support_hints), never to each problem,
+# so the history in the prompt does not grow (PR 40 review).
+def memo_words_in_quotes() -> str:
+    quoted = []
+    for word in MEMO_WORDS:
+        quoted.append(f'"{word}"')
+    return ", ".join(quoted)
+
+
+UNSUPPORTED_HINT = (
+    "Outside placeholders, use only words on a page the claim cites, words of ratio "
+    "and figure names, and " + memo_words_in_quotes() + "."
+)
+LINE_HINT = "A line from a page: copy at least half of its words from the page it cites."
+
+
+# The hints for a list of problems, each at most once, in a fixed order.
+def support_hints(problems: list[str]) -> list[str]:
+    hints = []
+    for problem in problems:
+        if "its sources do not support" in problem and UNSUPPORTED_HINT not in hints:
+            hints.append(UNSUPPORTED_HINT)
+    for problem in problems:
+        if "not supported by its cited pages" in problem and LINE_HINT not in hints:
+            hints.append(LINE_HINT)
+    return hints
+
+
 def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
     if source != "agent":
         return []

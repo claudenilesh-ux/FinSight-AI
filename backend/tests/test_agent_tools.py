@@ -649,3 +649,71 @@ def test_a_draft_with_the_term_of_a_case_without_one_is_refused(clock, case_a): 
     assert outcome.outcome == "refused"
     assert outcome.result["problems"] == ["claim 1 uses case loan_months, which has no value"]
 
+
+
+# ---------- A worked claim after a refused draft (Gemini retest, 2026-12-24) ----------
+
+WORDY_OVERVIEW = [
+    {
+        "template": "{case:company_name} requests {case:requested_amount} for the company.",
+        "citations": [{"case": "loan_request"}],
+    }
+]
+
+
+def resend(context, section: str, example: dict):
+    arguments = DraftArguments(section=section, claims=[example])
+    return run(draft_memo_section, context, arguments)
+
+
+def test_a_refused_overview_carries_a_worked_claim_that_passes(clock, case_a):  # noqa: F811
+    context = context_for(case_a["case_id"])
+    refused = run(draft_memo_section, context, DraftArguments(section="overview", claims=WORDY_OVERVIEW))
+    assert refused.outcome == "refused"
+    example = refused.result["example_that_passes"]
+    assert example["template"] == (
+        "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
+    )
+    # One hint for the whole result (PR 40 review); the problems stay short.
+    assert len(refused.result["how_to_fix"]) == 1
+    assert '"asks"' in refused.result["how_to_fix"][0]
+    assert refused.result["problems"] == ["claim 1 says something its sources do not support"]
+    # The stored summary stays as it was: the example and the hint are only in the
+    # model's next prompt, so the history does not grow.
+    assert "example_that_passes" not in refused.summary
+    assert "how_to_fix" not in refused.summary
+    assert resend(context, "overview", example).outcome == "ok"
+
+
+def test_the_worked_overview_leaves_out_a_missing_term(clock, case_a):  # noqa: F811
+    remove_loan_months(case_a["case_id"])
+    context = context_for(case_a["case_id"])
+    refused = run(draft_memo_section, context, DraftArguments(section="overview", claims=WORDY_OVERVIEW))
+    example = refused.result["example_that_passes"]
+    assert "loan_months" not in example["template"]
+    assert resend(context, "overview", example).outcome == "ok"
+
+
+def test_a_refused_ratios_section_carries_a_worked_claim_after_get_ratios(clock, case_a):  # noqa: F811
+    context = context_for(case_a["case_id"])
+    claims = [{"template": "Debt service coverage is {ratio:debt_service_coverage} against the limit.", "citations": [{"ratio": "debt_service_coverage"}]}]
+    before = run(draft_memo_section, context, DraftArguments(section="ratios", claims=claims))
+    # Before get_ratios, Python does not know which ratio has a value and a limit.
+    assert "example_that_passes" not in before.result
+
+    run(get_ratios, context, NoArguments())
+    refused = run(draft_memo_section, context, DraftArguments(section="ratios", claims=claims))
+    assert refused.outcome == "refused"
+    example = refused.result["example_that_passes"]
+    assert "{limit:" in example["template"]
+    assert resend(context, "ratios", example).outcome == "ok"
+
+
+def test_a_refused_document_section_carries_no_worked_claim(clock, case_a):  # noqa: F811
+    context = context_for(case_a["case_id"])
+    run(get_page, context, PageArguments(document_id=case_a["notes"], page=3))
+    own_page = {"document_id": str(case_a["notes"]), "page": 3}
+    claims = [{"template": "Gulf Crescent ships frozen fish to every port.", "citations": [own_page]}]
+    refused = run(draft_memo_section, context, DraftArguments(section="document_findings", claims=claims))
+    assert refused.outcome == "refused"
+    assert "example_that_passes" not in refused.result

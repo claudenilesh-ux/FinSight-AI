@@ -152,6 +152,9 @@ def agent_prompt_text() -> str:
     return load_prompt("agent_step").text.lower()
 
 
+# agent_step stays v2 after the Gemini retest (2026-12-24): its worst-case prompt has
+# no room left in 9,000 characters, so a refused draft's result carries a worked claim
+# instead (agents/tools.py, worked_example).
 def test_agent_step_v2_is_loaded():
     prompt = load_prompt("agent_step")
     assert prompt.label == "agent_step v2"
@@ -233,13 +236,14 @@ def review_prompt_text(name: str) -> str:
 
 # The writer's prompt is v2 since the PR 10 review (2026-12-22): it names previous_draft.
 # The risk analyst's is v2 since the second Gemini run (2026-12-23): it asks for at least
-# one quote when a page it read has one.
+# one quote when a page it read has one. Both are v3 since the third Gemini run
+# (2026-12-24): the writer gets worked claims, the risk analyst prefers sentences.
 REVIEW_PROMPT_VERSIONS = {
     "balance_sheet_analyst": 1,
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
-    "risk_analyst": 2,
-    "memo_writer": 2,
+    "risk_analyst": 3,
+    "memo_writer": 3,
 }
 
 
@@ -260,6 +264,31 @@ def test_risk_analyst_v2_still_allows_an_empty_list_and_asks_for_a_quote():
 
 def test_memo_writer_v1_is_still_readable():
     assert load_prompt("memo_writer", 1).label == "memo_writer v1"
+    assert load_prompt("memo_writer", 2).label == "memo_writer v2"
+    assert load_prompt("risk_analyst", 2).label == "risk_analyst v2"
+
+
+# The worked claims of memo_writer v3 (Gemini retest, 2026-12-24).
+# test_claims.py proves that each one passes the claim checks.
+WORKED_CLAIMS = [
+    "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}.",
+    "Debt service coverage is {ratio:debt_service_coverage}; the sample limit is "
+    "{limit:debt_service_coverage}, so the result is: {result:debt_service_coverage}.",
+]
+
+
+@pytest.mark.parametrize("template", WORKED_CLAIMS)
+def test_the_writer_prompt_shows_each_worked_claim(template):
+    assert template in load_prompt("memo_writer").text
+
+
+def test_the_writer_prompt_lists_the_memo_words_and_names_refused_words():
+    from agents.claims import MEMO_WORDS
+
+    text = load_prompt("memo_writer").text.lower()
+    for word in MEMO_WORDS:
+        assert f'"{word}"' in text
+    assert '"requests"' in text
 
 
 # Rules every review prompt states.
@@ -479,7 +508,8 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 2
+    assert versions["memo_writer"] == 3
+    assert versions["risk_analyst"] == 3
     for name, version in versions.items():
         assert load_prompt(name).version == version
 

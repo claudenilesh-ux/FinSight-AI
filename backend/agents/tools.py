@@ -45,6 +45,8 @@ from agents.claims import (
     cites_case,
     guard_problems,
     is_known_placeholder,
+    label_words,
+    support_hints,
     placeholders_in,
     unknown_placeholder_problem,
 )
@@ -640,10 +642,52 @@ def facts_for_run(session: Session, context: RunContext) -> Facts:
     )
 
 
-def refused_draft(section: str, problems: list[str]) -> ToolOutcome:
+# A claim that passes the checks, for the model to copy the shape of after a refused
+# draft (Gemini retest, 2026-12-24). Built only from Python's own names, never from the
+# model's text. None for document_findings: its words must come from a page.
+def worked_example(section: str, context: RunContext) -> dict | None:
+    if section == "overview":
+        template = "{case:company_name} asks for a loan of {case:requested_amount}."
+        if context.has_loan_months:
+            template = (
+                "{case:company_name} asks for a loan of {case:requested_amount} "
+                "over {case:loan_months}."
+            )
+        return {"template": template, "citations": [{"case": "loan_request"}]}
+    if section == "ratios":
+        name = first_ratio_with_value_and_limit(context.known_ratios)
+        if name is None:
+            return None
+        label = " ".join(label_words(name))
+        label = label[0].upper() + label[1:]
+        template = (
+            f"{label} is {{ratio:{name}}}; the sample limit is {{limit:{name}}}, "
+            f"so the result is: {{result:{name}}}."
+        )
+        return {"template": template, "citations": [{"ratio": name}]}
+    return None
+
+
+# The first ratio of get_ratios' list that has both a value and a limit, or None.
+def first_ratio_with_value_and_limit(known_ratios: list) -> str | None:
+    for entry in known_ratios:
+        if entry["has_value"] and entry["has_limit"]:
+            return entry["name"]
+    return None
+
+
+def refused_draft(section: str, problems: list[str], example: dict | None = None) -> ToolOutcome:
     shown = problems[:MOST_PROBLEMS_RETURNED]
+    result = {"accepted": False, "section": section, "problems": shown}
+    # Once per result, not per problem, and only in the next prompt, never in the
+    # history's summary (PR 40 review).
+    hints = support_hints(problems)
+    if len(hints) > 0:
+        result["how_to_fix"] = hints
+    if example is not None:
+        result["example_that_passes"] = example
     return ToolOutcome(
-        result={"accepted": False, "section": section, "problems": shown},
+        result=result,
         summary={"section": section, "accepted": False, "problems": shown},
         outcome="refused",
         progress_keys=[],
@@ -660,7 +704,7 @@ def draft_memo_section(
     facts = facts_for_run(session, context)
     problems = check_section(section, arguments.claims, facts, "agent")
     if len(problems) > 0:
-        return refused_draft(section, problems)
+        return refused_draft(section, problems, worked_example(section, context))
 
     claims = []
     for claim in arguments.claims:
