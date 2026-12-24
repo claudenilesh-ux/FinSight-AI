@@ -3,6 +3,7 @@
 # Add a story by writing a function whose name starts with "story_".
 # Its first line describes it. A failed assert means the story failed.
 
+import json
 import time
 from pathlib import Path
 
@@ -230,3 +231,85 @@ def story_case_list_pages(api):
     assert api.get("/cases?offset=100000").json() == []
     assert api.get("/cases?offset=-1").status_code == 422
     assert api.get("/cases?offset=100001").status_code == 422
+
+
+# ---------- Audit log (spec 02b) ----------
+
+
+def audit_events(api, case_id: str) -> list[dict]:
+    response = api.get(f"/cases/{case_id}/audit-events")
+    assert response.status_code == 200, f"audit events answered {response.status_code}: {response.text[:300]}"
+    return response.json()
+
+
+def actions_of(events: list[dict]) -> list[str]:
+    actions = []
+    for event in events:
+        actions.append(event["action"])
+    return actions
+
+
+# Ask a question and read the stream to its last event; return the final answer's status.
+def ask_and_read_status(api, case_id: str, question: str) -> str:
+    response = api.post(f"/cases/{case_id}/ask", json={"question": question})
+    assert response.status_code == 200, response.text[:300]
+    last_answer = None
+    for block in response.text.replace("\r\n", "\n").split("\n\n"):
+        lines = block.split("\n")
+        if "event: answer" in lines or "event:answer" in lines:
+            for line in lines:
+                if line.startswith("data:"):
+                    last_answer = json.loads(line[len("data:"):].strip())
+    assert last_answer is not None, f"the stream has no answer event: {response.text[:300]}"
+    return last_answer["status"]
+
+
+def story_the_case_history_records_each_action(api):
+    """A1: create, two uploads, a delete, a question and an explanation each leave one event, newest first."""
+    case_id = create_case(api)
+    upload_sample(api, case_id, "dubai-star-trading-2025.pdf")
+    notes = upload_sample(api, case_id, "dubai-star-notes-2025.pdf").json()["id"]
+    wait_for_documents(api, case_id)
+    assert delete_document(api, case_id, notes).status_code == 204
+    status = ask_and_read_status(api, case_id, "Which bank provides the working capital facility?")
+    explained = api.post(f"/cases/{case_id}/ratios/current_ratio/explanation")
+    assert explained.status_code == 200, explained.text[:300]
+    explanation_status = explained.json()["status"]
+
+    events = audit_events(api, case_id)
+    expected = [
+        "explanation_asked",
+        "question_asked",
+        "document_deleted",
+        "document_uploaded",
+        "document_uploaded",
+        "case_created",
+    ]
+    assert actions_of(events) == expected, actions_of(events)
+    assert events[0]["detail"] == f"current_ratio: {explanation_status}"
+    assert events[1]["detail"] == status
+    assert events[2]["detail"] == "dubai-star-notes-2025.pdf"
+    assert events[2]["subject_id"] == notes
+    for event in events:
+        assert event["actor"] == "analyst"
+    for index in range(1, len(events)):
+        assert events[index - 1]["seq"] > events[index]["seq"], "seq is not strictly decreasing"
+
+
+def story_a_case_history_shows_only_its_own_events(api):
+    """A2: a second case's history has only its own case_created."""
+    create_case(api)
+    other = create_case(api)
+    events = audit_events(api, other)
+    assert actions_of(events) == ["case_created"], actions_of(events)
+    assert events[0]["subject_id"] == other
+
+
+def story_a_refused_duplicate_upload_leaves_no_event(api):
+    """A3: the same file uploaded twice is refused (409) and recorded once."""
+    case_id = create_case(api)
+    assert upload_sample(api, case_id, "dubai-star-trading-2025.pdf").status_code == 202
+    again = upload_sample(api, case_id, "dubai-star-trading-2025.pdf")
+    assert again.status_code == 409, again.text[:300]
+    events = audit_events(api, case_id)
+    assert actions_of(events) == ["document_uploaded", "case_created"], actions_of(events)
