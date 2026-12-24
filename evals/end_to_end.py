@@ -386,3 +386,172 @@ def story_a_refused_duplicate_upload_leaves_no_event(api):
     assert again.status_code == 409, again.text[:300]
     events = audit_events(api, case_id)
     assert actions_of(events) == ["document_uploaded", "case_created"], actions_of(events)
+
+
+# ---------- Trends over years (spec 13a) ----------
+
+THREE_YEAR_FILE = "dubai-star-profit-and-loss-3-years.pdf"
+DUBAI_STAR_2025_FILES = [
+    "dubai-star-balance-sheet-2025.pdf",
+    "dubai-star-profit-and-loss-2025.pdf",
+    "dubai-star-cash-flow-2025.pdf",
+]
+AL_NOOR_FILES = [
+    "1-balance-sheet.pdf",
+    "2-profit-and-loss.pdf",
+    "3-cash-flow.pdf",
+    "4-draft-summary.pdf",
+]
+# The expected points of each figure, oldest year first, and the change from the oldest
+# to the latest year (the Evals table of spec 13a).
+EXPECTED_TRENDS = [
+    {
+        "name": "revenue",
+        "amounts": {2023: "3200000", 2024: "3800000", 2025: "4200000"},
+        "percent": "31.3",
+    },
+    {
+        "name": "net_profit",
+        "amounts": {2023: "250000", 2024: "445000", 2025: "560000"},
+        "percent": "124.0",
+    },
+]
+
+
+# Create a case and upload its files; return the case id and the id of each file.
+def case_with_files(api, filenames: list[str], company_name: str = "Dubai Star Trading LLC"):
+    case_id = create_case(api, company_name)
+    document_ids = {}
+    for filename in filenames:
+        uploaded = upload_sample(api, case_id, filename)
+        assert uploaded.status_code == 202, f"upload of {filename}: {uploaded.text[:300]}"
+        document_ids[filename] = uploaded.json()["id"]
+    return case_id, document_ids
+
+
+def get_trends(api, case_id: str) -> dict:
+    documents = wait_for_documents(api, case_id)
+    for document in documents:
+        assert document["status"] == "ready", f"not ready: {document}"
+    response = api.get(f"/cases/{case_id}/trends")
+    assert response.status_code == 200, f"trends answered {response.status_code}: {response.text[:300]}"
+    return response.json()
+
+
+def assert_no_trends(trends: dict, label: str) -> None:
+    assert trends["figures"] == [], f"{label}: figures {trends['figures']}"
+    assert trends["skipped_figures"] == [], f"{label}: skipped {trends['skipped_figures']}"
+
+
+# Each figure as the values that must be the same in two cases (not where it was read).
+def comparable_figures(analysis: dict) -> dict:
+    found = {}
+    for figure in analysis["figures"]:
+        found[figure["name"]] = {
+            "status": figure["status"],
+            "amount": figure["amount"],
+            "currency": figure["currency"],
+            "year": figure["year"],
+            "period": figure["period"],
+        }
+    return found
+
+
+def ratio_values_only(analysis: dict) -> dict:
+    found = {}
+    for ratio in analysis["ratios"]:
+        found[ratio["name"]] = ratio["value"]
+    return found
+
+
+def assert_same_results(api, first_case: str, second_case: str, label: str) -> None:
+    first = get_analysis(api, first_case)
+    second = get_analysis(api, second_case)
+    first_figures = comparable_figures(first)
+    second_figures = comparable_figures(second)
+    assert sorted(first_figures) == sorted(second_figures), f"{label}: figure names differ"
+    for name in first_figures:
+        message = f"{label}: {name} is {first_figures[name]}, not {second_figures[name]}"
+        assert first_figures[name] == second_figures[name], message
+    assert ratio_values_only(first) == ratio_values_only(second), label
+
+
+def story_a_three_year_statement_shows_its_trends(api):
+    """T1: a statement with three year columns gives revenue and net profit for 2023-2025, with the change and the page of every amount"""
+    case_id, document_ids = case_with_files(api, [THREE_YEAR_FILE])
+    document_id = document_ids[THREE_YEAR_FILE]
+    trends = get_trends(api, case_id)
+
+    names = []
+    for figure in trends["figures"]:
+        names.append(figure["name"])
+    assert names == ["revenue", "net_profit"], names
+    assert trends["skipped_figures"] == [], trends["skipped_figures"]
+    assert trends["documents_processing"] == 0
+    assert trends["documents_failed"] == 0
+
+    for index in range(len(EXPECTED_TRENDS)):
+        expected = EXPECTED_TRENDS[index]
+        figure = trends["figures"][index]
+        label = expected["name"]
+        assert figure["currency"] == "AED", f"{label}: {figure['currency']}"
+        assert figure["skipped"] == [], f"{label}: {figure['skipped']}"
+
+        years = []
+        for point in figure["points"]:
+            years.append(point["year"])
+            assert point["amount"] == expected["amounts"][point["year"]], f"{label}: {point}"
+            # Every amount cites page 1 of the file it was read from.
+            assert point["document_id"] == document_id, f"{label}: {point}"
+            assert point["filename"] == THREE_YEAR_FILE, f"{label}: {point}"
+            assert point["page_number"] == 1, f"{label}: {point}"
+        assert years == [2023, 2024, 2025], f"{label}: years {years}"
+
+        expected_change = {
+            "from_year": 2023,
+            "to_year": 2025,
+            "percent": expected["percent"],
+            "direction": "up",
+        }
+        assert figure["change"] == expected_change, f"{label}: {figure['change']}"
+
+    # The page that a point names must really contain its amount.
+    pages = api.get(f"/cases/{case_id}/documents/{document_id}/pages").json()
+    assert "3,200,000" in pages[0]["text"]
+    assert "250,000" in pages[0]["text"]
+
+    missing = api.get("/cases/00000000-0000-0000-0000-000000000000/trends")
+    assert missing.status_code == 404, missing.text[:300]
+
+
+def story_older_years_change_no_latest_figure(api):
+    """T2: the 3-year statement gives the same latest figures and ratios as the 2025 statements"""
+    # The 3-year file alone against the 2025 profit and loss alone.
+    three_years, _ = case_with_files(api, [THREE_YEAR_FILE])
+    one_year, _ = case_with_files(api, ["dubai-star-profit-and-loss-2025.pdf"])
+    assert_same_results(api, three_years, one_year, "3-year file against the 2025 file")
+
+    # The 3-year file added to the three 2025 statements changes nothing.
+    with_three_years, _ = case_with_files(api, [THREE_YEAR_FILE] + DUBAI_STAR_2025_FILES)
+    only_2025, _ = case_with_files(api, DUBAI_STAR_2025_FILES)
+    assert_same_results(api, with_three_years, only_2025, "with the 3-year file against without")
+
+
+def story_one_year_statements_give_no_trends(api):
+    """T3: the 2025 statements and the four Al Noor files show one year only, so no trend and nothing skipped"""
+    dubai_star, _ = case_with_files(api, DUBAI_STAR_2025_FILES)
+    assert_no_trends(get_trends(api, dubai_star), "Dubai Star 2025")
+
+    al_noor, _ = case_with_files(api, AL_NOOR_FILES, "Al Noor Foods LLC")
+    assert_no_trends(get_trends(api, al_noor), "Al Noor")
+
+
+def story_trends_stay_in_their_case(api):
+    """T4: the trends of one case never use another case's documents"""
+    case_a, _ = case_with_files(api, [THREE_YEAR_FILE])
+    trends_a = get_trends(api, case_a)
+    assert len(trends_a["figures"]) == 2, trends_a
+
+    case_b, _ = case_with_files(api, DUBAI_STAR_2025_FILES)
+    assert_no_trends(get_trends(api, case_b), "case B")
+    assert get_trends(api, case_a) == trends_a
