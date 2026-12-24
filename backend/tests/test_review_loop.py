@@ -325,7 +325,7 @@ def test_the_risk_analyst_runs_its_normal_script(clock, case_a):
     for claim in end.claims:
         citation = claim["citations"][0]
         assert [citation["document_id"], citation["page"]] in end.pages_read
-    assert task_of(run_id, "risk_analyst")["prompt_version"] == "risk_analyst v1"
+    assert task_of(run_id, "risk_analyst")["prompt_version"] == "risk_analyst v2"
 
 
 # ---------- No connection while a model works (R5, M10) ----------
@@ -769,6 +769,21 @@ def test_the_critic_allows_only_pages_of_documents_still_in_this_case(clock, cas
         session.commit()
     with Session(engine) as session:
         assert allowed_pages_for(session, case_a["case_id"], state) == {}
+
+
+def test_the_critic_step_line_shows_its_problem_codes(clock, case_a, caplog):
+    caplog.set_level(logging.INFO)
+    run_id = new_review_run(case_a["case_id"])
+    state = {"draft": [{"section": "overview", "claims": []}], "rounds": 1, "pages_read": {}}
+    run_critic(state, run_id, case_a["case_id"], trace_of(run_id), lease=None)
+    lines = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("agent step:") and "agent=critic" in message:
+            lines.append(message)
+    assert len(lines) == 1
+    assert "outcome=refused" in lines[0]
+    assert lines[0].endswith(" problems=sections:1")
 
 
 def test_the_critic_saves_one_step_and_sends_a_bad_draft_back(clock, case_a):

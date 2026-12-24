@@ -512,6 +512,20 @@ def test_finish_after_a_repeated_finish_is_never_a_repeat(clock, case_a):
     assert run["steps_used"] == 1
 
 
+def test_a_refused_draft_line_shows_only_its_problem_code(clock, case_a, caplog):
+    caplog.set_level(logging.INFO)
+    start(case_a["case_id"], MockProvider("uncited_claim"))
+    refused = []
+    for record in caplog.records:
+        message = record.getMessage()
+        if message.startswith("agent step:") and "outcome=refused" in message:
+            refused.append(message)
+    assert len(refused) >= 1
+    for line in refused:
+        assert line.endswith(" problems=no_citation:1,uncited_loan_request:1"), line
+        assert "has no citation" not in line
+
+
 @pytest.mark.parametrize(
     "mode, section, problem",
     [

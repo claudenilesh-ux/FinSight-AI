@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from agents.claims import SECTIONS, Facts
 from agents.critic import check_memo
+from agents.problem_codes import problem_codes, summary_problems
 from agents.review_agents import (
     AGENT_LIMITS,
     AGENT_PROMPTS,
@@ -270,10 +271,11 @@ def record_step(
             "summary": step.summary,
         }
     )
-    # Never the arguments, claims, problems, page text or a search query (R19).
+    # Never the arguments, claims, problems, page text or a search query (R19); a
+    # refused step's problems only as fixed codes (problem_codes.py).
     logger.info(
         "agent step: run_id=%s trace_id=%s agent=%s execution=%d step=%d tool=%s "
-        "outcome=%s progress=%s tokens_in=%d tokens_out=%d latency_ms=%d",
+        "outcome=%s progress=%s tokens_in=%d tokens_out=%d latency_ms=%d problems=%s",
         ex.run_id,
         ex.trace_id,
         ex.agent,
@@ -285,6 +287,7 @@ def record_step(
         step.tokens_in,
         step.tokens_out,
         step.latency_ms,
+        problem_codes(summary_problems(step.summary)),
     )
 
 

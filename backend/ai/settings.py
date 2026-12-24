@@ -108,6 +108,8 @@ class Settings:
     gemini_url: str = DEFAULT_GEMINI_URL
     gemini_price_in: Decimal = Decimal("0")  # US dollars per million tokens in
     gemini_price_out: Decimal = Decimal("0")  # US dollars per million tokens out
+    # Seconds between two Gemini requests of one process (0: no pacing).
+    gemini_seconds_between_calls: float = 4.0
 
 
 # Read a setting that must be a number above zero.
@@ -122,6 +124,28 @@ def read_seconds(name: str, default: str) -> float:
         raise SettingsError(f"{name} must be a finite number of seconds, not '{text}'.")
     if seconds <= 0:
         raise SettingsError(f"{name} must be above zero, not '{text}'.")
+    return seconds
+
+
+# Seconds between two Gemini requests: 0 (no pacing) to 60. The default 4 s keeps one
+# process at 15 requests a minute, under a free key's per-minute limit.
+MOST_PACE_SECONDS = 60
+
+
+def read_pace_seconds() -> float:
+    name = "GEMINI_SECONDS_BETWEEN_CALLS"
+    text = os.environ.get(name, "")
+    if text == "":
+        return 4.0
+    message = f"{name} must be a number of seconds from 0 to {MOST_PACE_SECONDS}, not '{text}'."
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise SettingsError(message) from None
+    if not math.isfinite(seconds):
+        raise SettingsError(message)
+    if seconds < 0 or seconds > MOST_PACE_SECONDS:
+        raise SettingsError(message)
     return seconds
 
 
@@ -344,6 +368,7 @@ def read_settings() -> Settings:
     gemini_model = "gemini-3.5-flash-lite"
     gemini_fallback_model = "gemini-3.1-flash-lite"
     gemini_url = DEFAULT_GEMINI_URL
+    gemini_pace = 4.0
     uses_gemini = False
     if provider == "gemini" or fallback_provider == "gemini":
         uses_gemini = True
@@ -352,6 +377,7 @@ def read_settings() -> Settings:
         gemini_model = read_gemini_model("GEMINI_MODEL", gemini_model)
         gemini_fallback_model = read_gemini_model("GEMINI_FALLBACK_MODEL", gemini_fallback_model)
         gemini_url = read_gemini_url()
+        gemini_pace = read_pace_seconds()
 
     if provider == "gemini":
         check_fallback_differs(
@@ -389,4 +415,5 @@ def read_settings() -> Settings:
         gemini_url=gemini_url,
         gemini_price_in=read_price("GEMINI_PRICE_IN_PER_MILLION"),
         gemini_price_out=read_price("GEMINI_PRICE_OUT_PER_MILLION"),
+        gemini_seconds_between_calls=gemini_pace,
     )
