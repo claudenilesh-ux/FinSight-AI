@@ -1,0 +1,137 @@
+{
+  "about": "Gold answers of the knowledge-graph eval (spec 13b, Evals). Worked out from the samples by running the engine. Case A: the Dubai Star statements, then the Dubai Star notes. Case B: the four Al Noor files, then the Dubai Star notes. A figure's page is its first place in upload order; the loan figure has no page.",
+  "cases": {
+    "A": ["dubai-star-trading-2025.pdf", "dubai-star-notes-2025.pdf"],
+    "B": [
+      "1-balance-sheet.pdf",
+      "2-profit-and-loss.pdf",
+      "3-cash-flow.pdf",
+      "4-draft-summary.pdf",
+      "dubai-star-notes-2025.pdf"
+    ]
+  },
+  "questions": [
+    {
+      "id": "S1",
+      "kind": "ratio_sources",
+      "case": "A",
+      "target": "debt_service_coverage",
+      "question": "Which pages does the debt service coverage come from?",
+      "expected": {
+        "pages": [{"filename": "dubai-star-trading-2025.pdf", "page": 3}],
+        "figures_without_page": [],
+        "missing": []
+      }
+    },
+    {
+      "id": "S2",
+      "kind": "ratio_sources",
+      "case": "A",
+      "target": "debt_service_coverage_with_new_loan",
+      "question": "Which pages does the debt service coverage with the new loan come from?",
+      "expected": {
+        "pages": [{"filename": "dubai-star-trading-2025.pdf", "page": 3}],
+        "figures_without_page": ["new_loan_payments"],
+        "missing": []
+      }
+    },
+    {
+      "id": "S3",
+      "kind": "ratio_sources",
+      "case": "A",
+      "target": "current_ratio",
+      "question": "Which pages does the current ratio come from?",
+      "expected": {
+        "pages": [{"filename": "dubai-star-trading-2025.pdf", "page": 1}],
+        "figures_without_page": [],
+        "missing": []
+      }
+    },
+    {
+      "id": "S4",
+      "kind": "ratio_sources",
+      "case": "A",
+      "target": "overdue_share",
+      "question": "Which pages does the share of overdue receivables come from?",
+      "expected": {
+        "pages": [
+          {"filename": "dubai-star-trading-2025.pdf", "page": 1},
+          {"filename": "dubai-star-trading-2025.pdf", "page": 3}
+        ],
+        "figures_without_page": [],
+        "missing": []
+      }
+    },
+    {
+      "id": "S5",
+      "kind": "ratio_sources",
+      "case": "A",
+      "target": "debt_to_equity",
+      "question": "Which pages does the debt to equity ratio come from?",
+      "expected": {
+        "pages": [{"filename": "dubai-star-trading-2025.pdf", "page": 1}],
+        "figures_without_page": [],
+        "missing": []
+      }
+    },
+    {
+      "id": "S6",
+      "kind": "ratio_sources",
+      "case": "A",
+      "target": "net_profit_margin",
+      "question": "Which pages does the net profit margin come from?",
+      "expected": {
+        "pages": [{"filename": "dubai-star-trading-2025.pdf", "page": 2}],
+        "figures_without_page": [],
+        "missing": []
+      }
+    },
+    {
+      "id": "D1",
+      "kind": "document_ratios",
+      "case": "A",
+      "target": "dubai-star-trading-2025.pdf",
+      "expected": {
+        "has_figures": true,
+        "ratios": [
+          "debt_service_coverage",
+          "debt_service_coverage_with_new_loan",
+          "current_ratio",
+          "overdue_share",
+          "debt_to_equity",
+          "net_profit_margin"
+        ]
+      }
+    },
+    {
+      "id": "D2",
+      "kind": "document_ratios",
+      "case": "A",
+      "target": "dubai-star-notes-2025.pdf",
+      "expected": {
+        "has_figures": false,
+        "ratios": []
+      }
+    },
+    {
+      "id": "D3",
+      "kind": "document_ratios",
+      "case": "B",
+      "target": "1-balance-sheet.pdf",
+      "expected": {
+        "has_figures": true,
+        "ratios": ["current_ratio", "overdue_share", "debt_to_equity"]
+      }
+    },
+    {
+      "id": "D4",
+      "kind": "document_ratios",
+      "case": "B",
+      "target": "4-draft-summary.pdf",
+      "expected": {
+        "has_figures": false,
+        "ratios": []
+      }
+    }
+  ]
+}
