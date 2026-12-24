@@ -87,6 +87,8 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 - **Concepts:** Model Context Protocol, containerisation, CI/CD.
 - **Done when:** `docker compose up` runs the whole app from a clean clone and CI is green.
 
+**Status:** spec 12a built the read-only MCP server (`python -m mcp_server`, stdio, three tools: `list_cases`, `get_ratios`, `search_documents`), a thin client of the API, with document text only in `untrusted_` fields. **Still open:** Dockerfiles, one compose file for all, deployment notes and performance tests.
+
 ## Phase 13: Optional extensions
 - Knowledge-graph RAG (company → statement → line item → ratio), benchmarked against plain RAG.
 - Comparison with a paid model (only with approval): quality vs cost vs speed.

@@ -826,6 +826,23 @@ The `tracing` suite was written together with the code, not seen failing before 
 
 **Mac-only step** (does not block the merge): `docker compose --profile observability up -d --wait`, set `TRACING=on` in `.env`, restart the API and the worker, use the app, open http://localhost:16686.
 
+## Read-only MCP server
+
+Spec `specs/12a-mcp-server.md` (roadmap Phase 12: "MCP server exposing read-only case tools"). Full process (untrusted text and case isolation): two spec checks, verifier, judge, one PR review. **Implemented, not Verified** until its verifier, judge and pull request.
+
+What it does, in plain words:
+- **A thin client of the API.** `python -m mcp_server` (from `backend`) is a separate process that speaks the Model Context Protocol over stdio, with the official `mcp` SDK (2.4.1). Its three tools call the FinSight API with GET only; it never opens the database, so case isolation and the request checks are the API's own.
+- **Read-only.** `list_cases`, `get_ratios`, `search_documents`, each marked read-only, not destructive, idempotent and closed-world. No prompts, no resources.
+- **Untrusted text stays labelled.** A passage, its section, a file name and the analysis warnings (which can repeat a company name read from a PDF) come back only in fields starting with `untrusted_`, with a fixed notice. Ratio values are the engine's strings, unchanged.
+- **Fixed errors and quiet logs.** Every failure is a fixed message (unreachable, too slow, case not found, refused fields, search down, unreadable answer, tool failed); a last catch keeps the SDK from logging a traceback. httpx2's request lines (which hold the search question) are switched off; the server writes one `mcp tool:` line per call with only the tool, status, time and case id.
+
+| Item | Status | Evidence (2026-12-24) |
+|---|---|---|
+| R1 to R10: settings, canonical ids, GET only, timeouts, answers, every fixed message, the last catch, log lines | Implemented | `test_mcp_server.py` (73 tests) |
+| `mcp` eval suite M1 to M8 through a real stdio client | Implemented | `evals/run.py mcp`: 9 of 9 rows, 0 leaked results; M8 seen failing with httpx2's INFO lines on, M7 seen failing with `warnings` not marked untrusted |
+
+**Mac-only step** (does not block the merge): `pip install -r backend/requirements.txt`, then add the README's block to Claude Desktop and ask about a case.
+
 ## Files
 
 - `backend/main.py`: starts the API and adds the routes
@@ -1089,6 +1106,7 @@ The `tracing` suite was written together with the code, not seen failing before 
 - Search: there is no score cut-off, so vector and hybrid search always return `k` results, even for a question the documents cannot answer. On the mock, the top scores of no-answer questions (0.098, 0.124) are close to those of answerable ones (from 0.148). Spec 06 abstains after the model instead, with the answer checks.
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
+- MCP server: read-only on purpose (no case creation, upload, review or approval); stdio only (no HTTP transport or its authentication); search waits at most 40 s, so a slow real embedding model can time out first; arguments of the wrong type (`k="abc"`) get the SDK's own message and write no `mcp tool:` line.
 - Ask isolation with Gemini: its setup needs only 2 answered questions in case B (B's questions are about another company), so the leak check covers few citations; questions about B's own documents would make it stronger.
 - Traces: a job's trace is separate from the request that queued it (found by the same document or run id); a streamed `/ask` answer's model spans end after their HTTP span; no sampling, so every request is traced while `TRACING=on`; spans are lost when Jaeger is restarted (memory storage).
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

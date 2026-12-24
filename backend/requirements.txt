@@ -34,5 +34,9 @@ opentelemetry-api==1.46.2
 opentelemetry-sdk==1.46.2
 opentelemetry-exporter-otlp-proto-http==1.46.2
 
+# The read-only MCP server (spec 12a): the Model Context Protocol's own Python SDK.
+# Only mcp_server/ and evals/mcp_eval.py import it.
+mcp==2.4.1
+
 # Tests
 pytest==9.2.0

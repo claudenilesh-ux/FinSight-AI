@@ -1,7 +1,7 @@
 """Run the evals against the real API: .venv/bin/python evals/run.py
 
-Fifteen suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
-multi_agent, red_team, judge, failover, cache_budget, observability and tracing.
+Sixteen suites: correctness, edge_cases, end_to_end, jobs, explanations, retrieval, ask, agent,
+multi_agent, red_team, judge, failover, cache_budget, observability, tracing and mcp.
 For a real model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
@@ -54,6 +54,7 @@ import cache_budget
 import failover
 import observability_eval
 import tracing_eval
+import mcp_eval
 import gate
 import job_stories
 import judge
@@ -81,15 +82,15 @@ DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
     "correctness", "edge_cases", "end_to_end", "jobs", "explanations", "retrieval", "ask",
-    "agent", "multi_agent", "failover", "cache_budget", "observability", "tracing", "red_team",
-    "judge",
+    "agent", "multi_agent", "failover", "cache_budget", "observability", "tracing", "mcp",
+    "red_team", "judge",
 ]  # fmt: skip
 # The suites that start their own APIs and workers (the rest share one API), and the
 # judge, which runs in this process with no API, worker, database or Redis (spec 09b).
 # red_team runs part of its rows in this process and starts its own APIs (spec 10a).
 SUITES_WITH_OWN_SETUP = (
     "explanations", "jobs", "retrieval", "ask", "agent", "multi_agent", "red_team", "judge",
-    "failover", "cache_budget", "observability", "tracing",
+    "failover", "cache_budget", "observability", "tracing", "mcp",
 )  # fmt: skip
 DEFAULT_RESULTS = LOG_FOLDER / "eval-results.json"
 RESULTS_FORMAT = 1
@@ -800,6 +801,20 @@ def run_tracing_suite() -> list[bool]:
     return results
 
 
+# The mcp suite (spec 12a): one API and one worker (the documents must be read and
+# indexed), and the MCP server started by the SDK's own stdio client for each row. Its
+# rows are in mcp_eval.py. It is mock only: the MCP server calls no model itself.
+def run_mcp_suite() -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    stderr_path = LOG_FOLDER / "mcp-server-stderr.log"
+    stderr_path.write_text("")
+    with running_api(timeout=60, api_log_path=LOG_FOLDER / "mcp-api.log") as api:
+        state = mcp_eval.McpState(str(api.base_url).rstrip("/"), stderr_path)
+        results = run_rows(mcp_eval.ROWS, api, state)
+    mcp_eval.finish_suite(state, results)
+    return results
+
+
 # The judge suite (spec 09b). It runs in this process: no API, no worker, no database.
 # Its rows are in judge.py; judge.finish_suite prints the summary and self-preference.
 def run_judge_suite(provider: str = "mock") -> list[bool]:
@@ -945,6 +960,8 @@ def run_suites(names: list[str]) -> RunOutcome:
         ("observability", run_observability_suite),
         # Spec 11d: the spans of each model call, in this process with the mock model.
         ("tracing", run_tracing_suite),
+        # Spec 12a: the read-only MCP server, through a real stdio client.
+        ("mcp", run_mcp_suite),
         ("red_team", run_red_team),
     ]
     for suite, function in later_suites:
