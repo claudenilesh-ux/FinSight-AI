@@ -262,18 +262,73 @@ def save_scanned(source: Path, path: Path) -> None:
         scanned.save(path, deflate=True, garbage=3, no_new_id=True)
 
 
-# Everything below runs when you start this file. It writes the PDFs next to it.
-here = Path(__file__).parent
-save(here / "dubai-star-trading-2025.pdf", "Dubai Star Trading LLC", DUBAI_STAR)
-save_scanned(here / "dubai-star-trading-2025.pdf", here / "dubai-star-trading-2025-scanned.pdf")
-for name, page in zip(("balance-sheet", "profit-and-loss", "cash-flow"), DUBAI_STAR, strict=True):
-    save(here / f"dubai-star-{name}-2025.pdf", "Dubai Star Trading LLC", [page])
-names = ("1-balance-sheet", "2-profit-and-loss", "3-cash-flow", "4-draft-summary")
-for name, page in zip(names, AL_NOOR, strict=True):
-    save(here / f"{name}.pdf", "Al Noor Foods LLC", [page])
-save_notes(here / "dubai-star-notes-2025.pdf", "Dubai Star Trading LLC", DUBAI_STAR_NOTES)
-save_notes(
-    here / "dubai-star-management-letter-2025.pdf",
-    "Dubai Star Trading LLC",
-    DUBAI_STAR_MANAGEMENT_LETTER,
+# The notice of the three-year statement (spec 13a). "Year ended" (singular) gives
+# every year column a full-year period.
+NOTICE_YEARS = (
+    "FICTIONAL SAMPLE. Not a real company. Amounts in AED. "
+    "Year ended 31 December 2025, with comparatives for 2024 and 2023."
 )
+
+# Dubai Star's profit or loss for three years (spec 13a). The 2025 column is the same
+# as in DUBAI_STAR, so the latest figures and ratios do not change.
+DUBAI_STAR_YEARS = [2025, 2024, 2023]
+DUBAI_STAR_THREE_YEARS = [
+    ("Revenue", ["4,200,000", "3,800,000", "3,200,000"]),
+    ("Cost of sales", ["(2,730,000)", "(2,500,000)", "(2,150,000)"]),
+    ("Gross profit", ["1,470,000", "1,300,000", "1,050,000"]),
+    ("Operating expenses", ["(820,000)", "(760,000)", "(700,000)"]),
+    ("Operating profit", ["650,000", "540,000", "350,000"]),
+    ("Finance costs", ["(90,000)", "(95,000)", "(100,000)"]),
+    ("Profit for the year", ["560,000", "445,000", "250,000"]),
+]
+
+# Where each year's amounts are written: one x position for each column.
+YEAR_COLUMNS_X = [330, 420, 500]
+
+
+# Create a one-page PDF with a column for each year: a heading line "AED  2025  2024  2023",
+# then one row for each label with one amount for each year.
+def save_years(path: Path, company: str, title: str, years, rows) -> None:
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((60, 70), company, fontsize=16)
+        page.insert_text((60, 92), NOTICE_YEARS, fontsize=9)
+        page.insert_text((60, 130), title, fontsize=13)
+        # The column heading, on one line above the first row.
+        page.insert_text((60, 160), "AED")
+        for x, year in zip(YEAR_COLUMNS_X, years, strict=True):
+            page.insert_text((x, 160), str(year))
+        for i, (label, amounts) in enumerate(rows):
+            # Each row is written 22 points lower than the one before it.
+            y = 182 + i * 22
+            page.insert_text((60, y), label)
+            for x, amount in zip(YEAR_COLUMNS_X, amounts, strict=True):
+                page.insert_text((x, y), amount)
+        # no_new_id keeps the bytes the same on every run, so git sees no change.
+        pdf.save(path, no_new_id=True)
+
+
+# Everything below runs when you start this file. It writes the PDFs next to it.
+# The test of save_years imports this file, and then nothing is written.
+if __name__ == "__main__":
+    here = Path(__file__).parent
+    save(here / "dubai-star-trading-2025.pdf", "Dubai Star Trading LLC", DUBAI_STAR)
+    save_scanned(here / "dubai-star-trading-2025.pdf", here / "dubai-star-trading-2025-scanned.pdf")
+    for name, page in zip(("balance-sheet", "profit-and-loss", "cash-flow"), DUBAI_STAR, strict=True):
+        save(here / f"dubai-star-{name}-2025.pdf", "Dubai Star Trading LLC", [page])
+    names = ("1-balance-sheet", "2-profit-and-loss", "3-cash-flow", "4-draft-summary")
+    for name, page in zip(names, AL_NOOR, strict=True):
+        save(here / f"{name}.pdf", "Al Noor Foods LLC", [page])
+    save_notes(here / "dubai-star-notes-2025.pdf", "Dubai Star Trading LLC", DUBAI_STAR_NOTES)
+    save_notes(
+        here / "dubai-star-management-letter-2025.pdf",
+        "Dubai Star Trading LLC",
+        DUBAI_STAR_MANAGEMENT_LETTER,
+    )
+    save_years(
+        here / "dubai-star-profit-and-loss-3-years.pdf",
+        "Dubai Star Trading LLC",
+        "Statement of profit or loss",
+        DUBAI_STAR_YEARS,
+        DUBAI_STAR_THREE_YEARS,
+    )

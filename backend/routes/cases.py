@@ -1,5 +1,6 @@
 # The endpoints for cases: create one, list them, open one, and get its results.
 
+from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -13,7 +14,7 @@ from database.connection import DbSession
 from database.tables import CaseRow, DocumentRow, PageRow
 from pdf.figures import PageText
 from validations.cases import Case, CaseCreate
-from validations.results import Analysis
+from validations.results import Analysis, DocumentCheck
 
 # A router is a group of endpoints. main.py adds it to the app.
 router = APIRouter()
@@ -116,25 +117,28 @@ def load_pages(session: DbSession, documents: list) -> dict:
     return pages_by_document
 
 
-# Return the figures and ratios for one case.
-@router.get("/cases/{case_id}/analysis")
-def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
-    """Figures and ratios from the case's ready documents and the requested loan."""
-    # Step 1: get the case. This stops with a 404 error if it does not exist.
-    case = get_case(case_id, session)
+# The pages of a case that may be used for figures, and what was left out (spec 13a, R5).
+@dataclass
+class CasePages:
+    # Pages of the ready documents that passed their check, in upload order.
+    pages: list[PageText]
+    # The check of every ready document with saved pages.
+    checks: list[DocumentCheck]
+    # Documents still being read, or that failed. They are left out but counted.
+    documents_processing: int
+    documents_failed: int
 
-    # Step 2: work out what the new loan costs.
-    new_loan = loan_payments(
-        case.requested_amount, case.currency, case.loan_months, case.interest_rate
-    )
 
-    # Step 3: read the case's documents once, and sort them by status.
-    # Documents that are still being read, or that failed, are left out but counted,
-    # so an analyst always knows a file is missing.
+# Read the case's documents once, and keep the pages that may be used: ready documents
+# of this company only. The analysis and the trends both use this, so excluded documents
+# and other cases' documents never count (hard rule 5).
+def usable_case_pages(session: DbSession, case: CaseRow) -> CasePages:
+    # Sort the documents by status. Documents that are still being read, or that
+    # failed, are left out but counted, so an analyst always knows a file is missing.
     ready_documents = []
     documents_processing = 0
     documents_failed = 0
-    for document in list_case_documents(session, case_id):
+    for document in list_case_documents(session, case.id):
         if document.status == "ready":
             ready_documents.append(document)
         elif document.status in UNFINISHED:
@@ -148,7 +152,7 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
     for document in ready_documents:
         filenames[document.id] = document.filename
 
-    # Step 4: check each document. Only financial documents of this company are used.
+    # Check each document. Only financial documents of this company are used.
     checks = []
     usable_pages = []
     for document_id, document_pages in pages_by_document.items():
@@ -165,12 +169,35 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
         if check.use_for_calculations:
             usable_pages.extend(document_pages)
 
+    return CasePages(
+        pages=usable_pages,
+        checks=checks,
+        documents_processing=documents_processing,
+        documents_failed=documents_failed,
+    )
+
+
+# Return the figures and ratios for one case.
+@router.get("/cases/{case_id}/analysis")
+def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
+    """Figures and ratios from the case's ready documents and the requested loan."""
+    # Step 1: get the case. This stops with a 404 error if it does not exist.
+    case = get_case(case_id, session)
+
+    # Step 2: work out what the new loan costs.
+    new_loan = loan_payments(
+        case.requested_amount, case.currency, case.loan_months, case.interest_rate
+    )
+
+    # Steps 3 and 4: read the case's documents once, and keep the usable pages.
+    case_pages = usable_case_pages(session, case)
+
     # Step 5: find the figures and calculate the ratios.
     # We do this on every request, so the results are never out of date.
-    analysis = analyse(usable_pages, new_loan, checks)
+    analysis = analyse(case_pages.pages, new_loan, case_pages.checks)
 
     # Step 6: say how many documents are not included, and why:
     # still being read, or failed. These counts come from the same list as step 3.
-    analysis.documents_processing = documents_processing
-    analysis.documents_failed = documents_failed
+    analysis.documents_processing = case_pages.documents_processing
+    analysis.documents_failed = case_pages.documents_failed
     return analysis

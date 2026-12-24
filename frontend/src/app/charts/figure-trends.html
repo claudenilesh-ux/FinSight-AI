@@ -1,0 +1,74 @@
+@if (hasContent()) {
+  <section class="panel" aria-labelledby="trends">
+    <h2 id="trends">Over the years</h2>
+
+    <div class="trends">
+      @for (view of views(); track view.figure.name) {
+        <article class="trend">
+          <h3>{{ title(view.figure.name) }}</h3>
+          @if (view.figure.currency !== null) {
+            <p class="about">In {{ view.figure.currency }}. From {{ view.sources }}</p>
+          } @else {
+            <p class="about">From {{ view.sources }}</p>
+          }
+
+          <!-- One column per year: the amount, the bar, then the year. The bar above the
+               zero line is for an amount of zero or more, the one below it for a loss. -->
+          <ol class="columns" [style.--count]="view.figure.points.length">
+            @for (point of view.figure.points; track point.year; let index = $index) {
+              <li class="column" [title]="point.filename + ', page ' + point.page_number">
+                <span class="amount">{{ point.amount | number: '1.0-2' }}</span>
+                <div class="above" [style.height.px]="view.heights.above" aria-hidden="true">
+                  @if (!view.heights.bars[index].below) {
+                    <span
+                      class="bar"
+                      [class.zero]="view.heights.bars[index].zero"
+                      [style.height.px]="view.heights.bars[index].height"
+                    ></span>
+                  }
+                </div>
+                <div class="below" [style.height.px]="view.heights.below" aria-hidden="true">
+                  @if (view.heights.bars[index].below) {
+                    <span
+                      class="bar negative"
+                      [style.height.px]="view.heights.bars[index].height"
+                    ></span>
+                  }
+                </div>
+                <span class="year">{{ point.year }}</span>
+              </li>
+            }
+          </ol>
+
+          <p class="change">{{ view.change }}</p>
+          @if (view.figure.skipped.length > 0) {
+            <ul class="skipped">
+              @for (item of view.figure.skipped; track item.year) {
+                <li>{{ skipped(item) }}</li>
+              }
+            </ul>
+          }
+        </article>
+      }
+    </div>
+
+    <!-- Figures with years in the documents, but fewer than two that could be drawn. -->
+    @for (figure of trends().skipped_figures; track figure.name) {
+      <div class="skipped-figure">
+        <h3>{{ title(figure.name) }}</h3>
+        <ul class="skipped">
+          @for (item of figure.skipped; track item.year) {
+            <li>{{ skipped(item) }}</li>
+          }
+        </ul>
+      </div>
+    }
+
+    @if (processingNote(); as note) {
+      <p role="status" class="note processing">{{ note }}</p>
+    }
+    @if (failedNote(); as note) {
+      <p role="status" class="note failed">{{ note }}</p>
+    }
+  </section>
+}

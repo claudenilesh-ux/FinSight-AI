@@ -50,6 +50,7 @@ from routes.metrics import count_requests, read_queue_depth
 from routes.metrics import router as metrics_router
 from routes.review_runs import router as review_runs_router
 from routes.search import router as search_router
+from routes.trends import router as trends_router
 
 # Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
 # stops the API at start with a clear message, instead of failing later in a request.
@@ -97,6 +98,8 @@ for database_error in DATABASE_DOWN_ERRORS:
     app.add_exception_handler(database_error, database_down_answer)
 # Add the endpoints from the routes folder.
 app.include_router(cases_router)
+# Spec 13a: how each figure moved over the years.
+app.include_router(trends_router)
 app.include_router(documents_router)
 app.include_router(explanations_router)
 app.include_router(search_router)

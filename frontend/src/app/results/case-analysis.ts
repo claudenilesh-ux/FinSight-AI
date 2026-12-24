@@ -3,10 +3,12 @@
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import { Component, computed, inject, input, linkedSignal, output, untracked } from '@angular/core';
+import { rxResource } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import {
   Analysis,
   CaseDocument,
+  CaseTrends,
   CasesApi,
   DocumentCheck,
   Explanation,
@@ -16,6 +18,7 @@ import {
 } from '../api/cases-api';
 import { failedMessage, tryAgainMessage } from '../api/try-again';
 import { CaseCharts } from '../charts/case-charts';
+import { FigureTrends } from '../charts/figure-trends';
 import { limitText, titleOf, valueText } from './ratio-text';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -72,7 +75,7 @@ function stage(document: CaseDocument) {
 }
 
 @Component({
-  imports: [CaseCharts, DecimalPipe, NgTemplateOutlet],
+  imports: [CaseCharts, DecimalPipe, FigureTrends, NgTemplateOutlet],
   selector: 'app-case-analysis',
   styleUrl: './case-analysis.css',
   templateUrl: './case-analysis.html',
@@ -111,6 +114,20 @@ export class CaseAnalysis {
   // What to show when the results could not be loaded.
   protected readonly analysisError = computed(() =>
     failedMessage('The figures and ratios could not be loaded.', this.analysis.error(), ''),
+  );
+
+  // How each figure moved over the years (spec 13a). Like the results, it loads again
+  // whenever documentsKey changes, so it always follows the document list it was given.
+  protected readonly trends = rxResource<CaseTrends, string>({
+    params: () => this.documentsKey(),
+    stream: () => {
+      const caseId = untracked(() => this.documents()[0].case_id);
+      return this.api.getCaseTrends(caseId);
+    },
+  });
+  // What to show when the trends could not be loaded.
+  protected readonly trendsError = computed(() =>
+    failedMessage('Trends could not be loaded.', this.trends.error(), ''),
   );
 
   // A linkedSignal goes back to its start value when its "source" changes.
