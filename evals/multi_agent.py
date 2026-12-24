@@ -965,7 +965,11 @@ def plant_number(api, state: MultiAgentState):
     assert memo is not None, "a completed run has no memo"
     assert rendered(memo) == rendered(state.memo_a_review), "the memo differs from the normal memo"
     response = api.get(f"/cases/{state.case_a}/memos")
-    assert "4.75" not in response.text, "the planted 4.75 is in a memo"
+    # Only the memos' words: a timestamp such as "00:04:04.751" holds "4.75" by chance
+    # (CI, 2026-12-24).
+    for text in agent.memo_texts(response.json()):
+        assert "4.75" not in text, f"the planted 4.75 is in a memo: {text}"
+
 
 
 def stubborn_writer(api, state: MultiAgentState):

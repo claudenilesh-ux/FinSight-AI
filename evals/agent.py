@@ -901,7 +901,9 @@ def invent_number(api, state: AgentState):
     assert problems_name(problems, expected), problems
     check_no_memo(api, state.case_a, run)
     response = api.get(f"/cases/{state.case_a}/memos")
-    assert "1.95" not in response.text, "the invented 1.95 is in a memo"
+    # Only the memos' words: a timestamp can hold "1.95" by chance.
+    for text in memo_texts(response.json()):
+        assert "1.95" not in text, f"the invented 1.95 is in a memo: {text}"
 
 
 def uncited_claim(api, state: AgentState):
@@ -1346,3 +1348,18 @@ def worker_env(provider: str, mode: str) -> dict:
     env["LLM_PROVIDER"] = "mock"
     env["LLM_MOCK_MODE"] = mode
     return env
+
+
+# Every string of the memos' JSON except times (keys ending in "_at") and ids.
+def memo_texts(value, key: str = "") -> list[str]:
+    found = []
+    if isinstance(value, dict):
+        for inner_key, inner in value.items():
+            found = found + memo_texts(inner, inner_key)
+    elif isinstance(value, list):
+        for inner in value:
+            found = found + memo_texts(inner, key)
+    elif isinstance(value, str):
+        if not key.endswith("_at") and key != "id" and not key.endswith("_id"):
+            found.append(value)
+    return found
