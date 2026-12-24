@@ -13,6 +13,9 @@ QUESTION_TOO_LONG = f"The question can have at most {MOST_QUESTION_CHARACTERS} c
 # The three ways to search: both halves merged, or one half alone (for comparison).
 SearchMode = Literal["hybrid", "vector", "keyword"]
 
+# The reranker setting that ordered the results (spec 06b, R6).
+RerankerName = Literal["none", "lexical", "cross_encoder"]
+
 # Why a document of the case was not searched. The search checks them in this order.
 NotSearchableReason = Literal[
     "not_read", "index_failed", "not_indexed_yet", "other_company", "needs_checking"
@@ -76,6 +79,9 @@ class SearchResult(BaseModel):
     keyword_score: float | None
     vector_rank: int | None
     vector_score: float | None
+    # The reranker's score (spec 06b), rounded to 6 decimals; empty when the result was
+    # not reranked (no reranker, a failed reranker, or past RERANK_CANDIDATES).
+    rerank_score: float | None = None
 
 
 # The whole answer of a search.
@@ -84,7 +90,9 @@ class SearchAnswer(BaseModel):
     mode: SearchMode
     k: int
     embedding_model: str
-    reranker: Literal["none"] = "none"
+    reranker: RerankerName = "none"
+    # True when the reranker failed and the results keep the hybrid search's order.
+    reranker_failed: bool = False
     documents_searched: int
     documents_not_searchable: int
     not_searchable: list[NotSearchable]

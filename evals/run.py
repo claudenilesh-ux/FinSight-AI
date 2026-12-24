@@ -10,6 +10,8 @@ evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this pro
 and evals/run.py red_team --provider ollama (the attack suite, spec 10a; never gated).
 Each also with --provider gemini (spec 11e: Google's Gemini, key in .env, sample data only).
 For the retrieval suite with the real embedding model: evals/run.py retrieval --embedding ollama
+and with a reranker (spec 06b): evals/run.py retrieval --reranker cross_encoder --no-record
+(--reranker none, lexical or cross_encoder; none by default).
 To run one suite, add its name. To start the API for browser checks, add "serve".
 
 Every run writes a results file and is recorded in the app database (spec 09a).
@@ -78,6 +80,12 @@ EVAL_REDIS_DB = 1
 SERVE_REDIS_DB = 2
 LOG_FOLDER = Path(os.environ.get("TMPDIR", "/tmp")) / "finsight-eval-workers"
 MOCK_EMBEDDING_MODEL = "mock-hash-v1"
+# Spec 06b: the reranker settings of every API and worker the evals start.
+RERANKERS = ("none", "lexical", "cross_encoder")
+RERANK_CANDIDATES = "20"
+RERANK_TIMEOUT_SECONDS = "10"
+# The default model folder (spec 06b, R1), where the download command puts the model.
+RERANKER_CACHE_FOLDER = Path(__file__).resolve().parent.parent / ".cache" / "reranker"
 DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"
 
 ALL_SUITES = [
@@ -103,6 +111,10 @@ NOT_AT_HEAD = (
 # The embedding model of every API and worker the evals start: "mock" unless
 # main() finds "--embedding ollama" (spec 05). It works like LLM_PROVIDER below.
 embedding_choice = "mock"
+
+# The reranker of every API and worker the evals start: "none" unless main() finds
+# "--reranker lexical" or "--reranker cross_encoder" (spec 06b).
+reranker_choice = "none"
 
 # The prompts folder of every API and worker the evals start (spec 09a, R12): "" means
 # the default folder; main() sets an absolute path when it finds "--prompts-folder".
@@ -180,11 +192,23 @@ def set_embedding_env(env: dict) -> None:
         env.pop("OLLAMA_EMBED_MODEL", None)
 
 
+# Set the reranker in a server's or worker's environment, whatever .env says (spec 06b).
+# Every key is set, never removed, so load_dotenv cannot bring a .env value back.
+# An empty RERANKER_MODEL means the default model.
+def set_reranker_env(env: dict) -> None:
+    env["RERANKER"] = reranker_choice
+    env["RERANKER_MODEL"] = ""
+    env["RERANK_CANDIDATES"] = RERANK_CANDIDATES
+    env["RERANK_TIMEOUT_SECONDS"] = RERANK_TIMEOUT_SECONDS
+    env["RERANKER_CACHE_FOLDER"] = str(RERANKER_CACHE_FOLDER)
+
+
 # Set everything the evals choose in a server's or worker's environment (spec 09a, R12).
 # LLM_PROMPTS_FOLDER is set, never removed: the backend's load_dotenv() would refill a
 # missing variable from .env, but it never changes one that is set, even to "".
 def set_server_env(env: dict) -> None:
     set_embedding_env(env)
+    set_reranker_env(env)
     env["LLM_PROMPTS_FOLDER"] = prompts_folder_choice
     # No backup model (spec 11a, R15): an eval measures the model it names. Empty, not
     # removed, so load_dotenv cannot bring a .env backup back.
@@ -520,14 +544,20 @@ def run_rows(rows: list, api, state) -> list[bool]:
 # a working model can take their jobs.
 def run_retrieval() -> list[bool]:
     LOG_FOLDER.mkdir(exist_ok=True)
-    state = retrieval.RetrievalState(expected_embedding_model(), expected_document_prefix())
+    state = retrieval.RetrievalState(
+        expected_embedding_model(), expected_document_prefix(), reranker_choice
+    )
 
     # 1. One API and one worker, with the mock model (or Ollama with --embedding ollama).
+    # RR1 and RR2 (spec 06b) start their own extra API on the same data, with JobLab.
     main_log = LOG_FOLDER / "retrieval-api.log"
     with running_api(timeout=60, api_log_path=main_log) as api:
         state.read_api_log = main_log.read_text
         state.read_worker_log = api.lab.workers[0].log
         database_url = api.lab.database_url
+        state.database_url = database_url
+        state.job_lab_class = JobLab
+        state.log_folder = LOG_FOLDER
         results = run_rows(retrieval.MAIN_ROWS, api, state)
 
     if embedding_choice == "ollama":
@@ -1059,6 +1089,19 @@ def read_embedding_choice(arguments: list[str]) -> list[str]:
     return arguments[:position] + arguments[position + 2:]
 
 
+# Take "--reranker none|lexical|cross_encoder" out of the arguments and remember it (spec 06b).
+def read_reranker_choice(arguments: list[str]) -> list[str]:
+    global reranker_choice
+    reranker_choice = "none"
+    if "--reranker" not in arguments:
+        return arguments
+    position = arguments.index("--reranker")
+    if position + 1 >= len(arguments) or arguments[position + 1] not in RERANKERS:
+        raise SystemExit("Use --reranker none, --reranker lexical or --reranker cross_encoder.")
+    reranker_choice = arguments[position + 1]
+    return arguments[:position] + arguments[position + 2:]
+
+
 # ---------- The options of spec 09a ----------
 # --gate, --baseline, --results, --no-record and --prompts-folder.
 
@@ -1339,6 +1382,7 @@ def now_text() -> str:
 def main() -> None:
     global prompts_folder_choice
     chosen = read_embedding_choice(sys.argv[1:])
+    chosen = read_reranker_choice(chosen)
     options, chosen = read_run_options(chosen)
     prompts_folder_choice = ""
     if options.prompts_folder is not None:
@@ -1347,7 +1391,10 @@ def main() -> None:
     if chosen == ["serve"]:
         serve()
         return
+    # The baseline holds the scores without a reranker, so a run with one is not gated.
     if options.gate and (asks_for_real_model(chosen) or embedding_choice == "ollama"):
+        stop_with(2, GATE_MOCK_ONLY)
+    if options.gate and reranker_choice != "none":
         stop_with(2, GATE_MOCK_ONLY)
     provider, suites = choose_suites(chosen)
     if options.record:

@@ -24,7 +24,12 @@
 # Embeddings (spec 05) go through here too: embed_texts() turns up to 16 texts into
 # vectors, with the same kind of budget (3 attempts within a deadline), a check of
 # every vector, and one log line per attempt.
+#
+# Reranking (spec 06b) goes through here too: rerank_scores() asks a reranker how well
+# each passage answers a question, once, within RERANK_TIMEOUT_SECONDS, checks the
+# scores and writes one log line.
 
+import concurrent.futures
 import logging
 import math
 import time
@@ -42,11 +47,13 @@ from ai.providers import (
     Embedder,
     Provider,
     ProviderQuotaUsedUp,
+    Reranker,
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
     get_embedder,
     get_provider,
+    get_reranker,
 )
 from ai.settings import read_settings
 from observability import metrics, tracing
@@ -997,3 +1004,152 @@ def embed_in_span(
     if last_result == INVALID_OUTPUT:
         raise ModelOutputError(INVALID_OUTPUT)
     raise ModelUnavailableError(f"The last attempt ended with: {last_result}")
+
+
+# ---------- Reranking (spec 06b, R2) ----------
+
+# The result word of a rerank call that raised an error.
+FAILED = "failed"
+# Each passage is cut to this many characters before it is scored. The model also cuts
+# each question and passage pair at its own 512 tokens.
+MOST_RERANK_PASSAGE_CHARACTERS = 2000
+
+# One pool of worker threads for every rerank call of this process. Never used as a
+# `with` block: that would wait for a slow thread and undo the time limit.
+RERANK_POOL = concurrent.futures.ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="rerank"
+)
+
+
+@dataclass
+class RerankResult:
+    scores: list[float]  # one score per passage, in the passages' order
+    model: str
+    latency_ms: int
+
+
+# A usable score: an int or a float (not a bool, which is a kind of int), and finite.
+def usable_score(score) -> bool:
+    if isinstance(score, bool):
+        return False
+    if not isinstance(score, (int, float)):
+        return False
+    try:
+        return math.isfinite(score)
+    except OverflowError:
+        # A whole number too big even for a Python float (like 10**400).
+        return False
+
+
+# The reason the scores cannot be used, or "" when they can: one usable score per passage.
+def scores_problem(scores, passage_count: int) -> str:
+    if not isinstance(scores, list):
+        return "the scores are not a list"
+    if len(scores) != passage_count:
+        return f"{len(scores)} scores for {passage_count} passages"
+    for score in scores:
+        if not usable_score(score):
+            return "a score is not a finite number"
+    return ""
+
+
+# The passages as the reranker gets them: each cut to MOST_RERANK_PASSAGE_CHARACTERS.
+def cut_passages(passages: list[str]) -> list[str]:
+    cut = []
+    for passage in passages:
+        cut.append(passage[:MOST_RERANK_PASSAGE_CHARACTERS])
+    return cut
+
+
+# One log line per rerank call. Never the question, a passage or an error's message.
+def log_rerank_call(
+    provider: Reranker,
+    passage_count: int,
+    latency_ms: int,
+    case_id: str,
+    trace_id: str,
+    result: str,
+    detail: str,
+) -> None:
+    logger.info(
+        "rerank call: provider=%s model=%s inputs=%d tokens_in=0 latency_ms=%d cost=0 "
+        "case_id=%s trace_id=%s result=%s detail=%s",
+        provider.name,
+        provider.model,
+        passage_count,
+        latency_ms,
+        case_id,
+        trace_id,
+        result,
+        detail,
+    )
+
+
+# The detail for the log when the provider raised: a ProviderUnavailable message is
+# written by providers.py and names only an error type; anything else is named by its
+# type alone, because its message could hold the texts.
+def error_detail(error: Exception) -> str:
+    if isinstance(error, ProviderUnavailable):
+        return str(error)
+    return type(error).__name__
+
+
+# Scores how well each passage answers the question (spec 06b, R2).
+#   passages  at most RERANK_CANDIDATES texts; each is cut to 2,000 characters
+#   case_id   for the log line
+#   trace_id  the request's trace id
+#   provider  only given by tests; else the reranker the settings choose
+# One attempt, no retry: the same input gives the same scores. Raises
+# ModelUnavailableError (an error or no answer within RERANK_TIMEOUT_SECONDS) or
+# ModelOutputError (the scores cannot be used).
+def rerank_scores(
+    question: str,
+    passages: list[str],
+    *,
+    case_id: str,
+    trace_id: str,
+    provider: Reranker | None = None,
+) -> RerankResult:
+    settings = read_settings()
+    if len(passages) > settings.rerank_candidates:
+        raise ValueError(
+            f"At most {settings.rerank_candidates} passages per call, not {len(passages)}."
+        )
+    if provider is None:
+        provider = get_reranker()
+    if provider is None:
+        raise ValueError("No reranker is chosen (RERANKER is none).")
+    # Nothing to score: no need to ask the reranker.
+    if len(passages) == 0:
+        return RerankResult(scores=[], model=provider.model, latency_ms=0)
+
+    texts = cut_passages(passages)
+    timeout = settings.rerank_timeout_seconds
+    started = now()
+    future = RERANK_POOL.submit(provider.scores, question, texts)
+    try:
+        scores = future.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        # The thread goes on, but its late result is thrown away.
+        future.cancel()
+        latency_ms = round((now() - started) * 1000)
+        detail = f"no answer within {timeout:.1f} s"
+        log_rerank_call(provider, len(texts), latency_ms, case_id, trace_id, TIMEOUT, detail)
+        raise ModelUnavailableError(f"The reranker gave no answer within {timeout:.1f} s.") from None
+    except Exception as error:
+        # The last catch: any error of the provider, a bug included.
+        latency_ms = round((now() - started) * 1000)
+        detail = error_detail(error)
+        log_rerank_call(provider, len(texts), latency_ms, case_id, trace_id, FAILED, detail)
+        raise ModelUnavailableError(f"The reranker failed: {detail}") from None
+    latency_ms = round((now() - started) * 1000)
+
+    problem = scores_problem(scores, len(texts))
+    if problem != "":
+        log_rerank_call(
+            provider, len(texts), latency_ms, case_id, trace_id, INVALID_OUTPUT, problem
+        )
+        raise ModelOutputError(INVALID_OUTPUT, detail=problem)
+
+    log_rerank_call(provider, len(texts), latency_ms, case_id, trace_id, OK, "")
+    return RerankResult(scores=scores, model=provider.model, latency_ms=latency_ms)

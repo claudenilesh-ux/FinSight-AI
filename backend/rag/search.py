@@ -12,6 +12,9 @@
 # embedding model, and of the documents that may be searched (searchable_documents).
 # No model is asked to calculate anything: every score here is worked out in Python or
 # in the database, and the search never calls a chat model.
+#
+# A reranker (spec 06b) can then reorder the first RERANK_CANDIDATES merged results: it
+# reads the question and each passage together. It only ever sees this case's results.
 
 import logging
 import time
@@ -22,9 +25,10 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.orm import Session
 
-from ai.gateway import embed_texts
+from ai.gateway import ModelOutputError, ModelUnavailableError, embed_texts, rerank_scores
 from ai.mock_embedding import DIMENSIONS
 from ai.providers import Embedder, get_embedder
+from ai.settings import read_settings
 from checks.document_checks import check_document
 from database.tables import CaseRow, ChunkRow, DocumentRow, PageRow
 from validations.search import NotSearchable, SearchAnswer, SearchResult
@@ -303,10 +307,76 @@ def merge_order(entry: Merged) -> tuple:
     return (-entry.rrf_score, best_rank(entry.keyword_rank, entry.vector_rank))
 
 
-# The reranker seam (R20): returns the list unchanged. A model reranker can be added
-# here later without changing anything else.
-def rerank(question: str, results: list[SearchResult]) -> list[SearchResult]:
-    return results
+# ---------- Rerank (spec 06b, R5) ----------
+
+
+# The results after reranking, and whether the reranker failed (then the order is the
+# merge's order and every rerank_score is empty).
+@dataclass
+class RerankOutcome:
+    results: list[SearchResult]
+    failed: bool
+
+
+# The text a reranker reads for one result: the section, a new line, then the text.
+def passage_of(result: SearchResult) -> str:
+    if result.section is None:
+        return result.text
+    return result.section + "\n" + result.text
+
+
+# Highest score first; equal scores keep the merge's order (the position).
+# entry is (exact score, position in the merge's order, SearchResult).
+def rerank_order(entry: tuple) -> tuple:
+    score, position, result = entry
+    return (-score, position)
+
+
+# Reorders the first RERANK_CANDIDATES results by the reranker's score; the rest follow
+# unchanged with an empty rerank_score. With no reranker, or fewer than two results,
+# no reranker is asked. When the reranker fails, the merge's order is kept and one
+# WARNING line names the error type only (never the question or a passage).
+def rerank(
+    question: str, results: list[SearchResult], case_id: UUID, trace_id: str
+) -> RerankOutcome:
+    settings = read_settings()
+    if settings.reranker == "none":
+        return RerankOutcome(results, False)
+    if len(results) < 2:
+        return RerankOutcome(results, False)
+
+    head = results[: settings.rerank_candidates]
+    tail = results[settings.rerank_candidates :]
+    passages = []
+    for result in head:
+        passages.append(passage_of(result))
+
+    try:
+        scored = rerank_scores(question, passages, case_id=str(case_id), trace_id=trace_id)
+    except (ModelUnavailableError, ModelOutputError) as error:
+        logger.warning(
+            "rerank failed: case_id=%s trace_id=%s error=%s; the search order is kept",
+            case_id,
+            trace_id,
+            type(error).__name__,
+        )
+        return RerankOutcome(results, True)
+
+    entries = []
+    position = 0
+    for result, score in zip(head, scored.scores):
+        # The exact score decides the order; the answer shows it rounded.
+        with_score = result.model_copy(update={"rerank_score": rounded(float(score))})
+        entries.append((score, position, with_score))
+        position = position + 1
+    entries.sort(key=rerank_order)
+
+    reordered = []
+    for entry in entries:
+        reordered.append(entry[2])
+    for result in tail:
+        reordered.append(result)
+    return RerankOutcome(reordered, False)
 
 
 # ---------- The whole search ----------
@@ -476,6 +546,7 @@ def search_case(
         mode=mode,
         k=k,
         embedding_model=model,
+        reranker=read_settings().reranker,
         documents_searched=len(document_ids),
         documents_not_searchable=len(not_searchable),
         not_searchable=not_searchable,
@@ -504,11 +575,12 @@ def search_case(
             raise
         vector_list = vector_candidates(session, case_id, model, document_ids, vector)
 
-    # Step 4: merge, rerank (pass-through), then keep the first k.
+    # Step 4: merge, rerank (spec 06b), then keep the first k.
     merged = rrf_merge(chunk_ids_of(keyword_list), chunk_ids_of(vector_list))
     results = build_results(session, merged, keyword_list, vector_list)
-    results = rerank(question, results)
-    answer.results = results[:k]
+    reranked = rerank(question, results, case_id, trace_id)
+    answer.results = reranked.results[:k]
+    answer.reranker_failed = reranked.failed
 
     log_search(
         case_id, mode, k, len(answer.results), len(document_ids), len(not_searchable),

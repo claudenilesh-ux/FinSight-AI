@@ -5,3 +5,5 @@ __pycache__/
 .DS_Store
 .claude/loop/runs/
 interview/
+# Downloaded models, such as the reranker (spec 06b).
+.cache/

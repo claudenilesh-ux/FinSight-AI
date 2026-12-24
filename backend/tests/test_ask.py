@@ -868,3 +868,38 @@ def test_one_ask_line_without_question_or_text(indexed_case, caplog):
         assert "Gulf Crescent" not in message
     # ask, search, one query embedding and one model call
     assert traced >= 4
+
+
+# ---------- Spec 06b, R6: the reranked order reaches the model ----------
+
+
+# The (file, page, text) of each result of a search through the API.
+def searched_sources(case_id, question: str) -> list[tuple]:
+    parameters = {"q": question, "k": ASK_SOURCES, "mode": "hybrid"}
+    response = client.get(f"/cases/{case_id}/search", params=parameters)
+    assert response.status_code == 200, response.text
+    sources = []
+    for result in response.json()["results"]:
+        sources.append((result["filename"], result["page_number"], result["text"]))
+    return sources
+
+
+def test_ask_sends_the_sources_in_the_reranked_order(indexed_case, use_provider, monkeypatch):
+    case_id = indexed_case["case_id"]
+    question = "What is the lease liability?"
+    hybrid_order = searched_sources(case_id, question)
+    monkeypatch.setenv("RERANKER", "lexical")
+    reranked_order = searched_sources(case_id, question)
+    # Setup check: the lexical reranker really changes the order of this question.
+    assert reranked_order != hybrid_order
+
+    provider = use_provider(RecordingProvider())
+    ask(case_id, question)
+    data = data_sent(provider.prompts[0])
+    sent = []
+    for source in data["sources"]:
+        sent.append((source["file"], source["page"], source["text"]))
+    # The reranked order, and each passage's text exactly as stored (no score, no change).
+    assert sent == reranked_order
+    for source in data["sources"]:
+        assert set(source) == {"number", "file", "page", "section", "text"}
