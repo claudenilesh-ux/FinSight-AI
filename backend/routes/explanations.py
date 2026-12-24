@@ -25,6 +25,7 @@ from ai.gateway import (
 )
 from ai.prompts import load_prompt
 from ai.providers import Provider, get_provider
+from audit import record_event
 from database.connection import DbSession
 from routes.cases import analyse_case, get_case
 # reject_body lives in routes/common.py (spec 07); search.py still imports it from here.
@@ -76,6 +77,15 @@ def find_sources(figures: list[Figure]) -> list[Source]:
     return sources
 
 
+# Saves the audit event of this answer and returns the answer (spec 02b, R2). Every
+# 200 answer is recorded, also "unavailable" and "withheld": the analyst asked.
+def recorded(session: DbSession, case_id: UUID, answer: Explanation) -> Explanation:
+    detail = f"{answer.ratio}: {answer.status}"
+    record_event(session, case_id, "explanation_asked", detail=detail)
+    session.commit()
+    return answer
+
+
 @router.post(
     "/cases/{case_id}/ratios/{ratio_name}/explanation",
     response_model=Explanation,
@@ -117,14 +127,14 @@ def explain(
     except CaseBudgetExceededError:
         # Before ModelUnavailableError, which it is a kind of (spec 11b).
         answer.reason = CASE_BUDGET_REACHED
-        return answer
+        return recorded(session, case_id, answer)
     except ModelQuotaUsedUpError:
         # Before ModelUnavailableError, which it is a kind of.
         answer.reason = MODEL_QUOTA_MESSAGE
-        return answer
+        return recorded(session, case_id, answer)
     except ModelUnavailableError:
         answer.reason = NOT_REACHABLE
-        return answer
+        return recorded(session, case_id, answer)
     except ModelOutputError as error:
         if error.problem == NUMBER_CHECK_FAILED:
             answer.status = "withheld"
@@ -134,10 +144,10 @@ def explain(
             answer.reason = GUARD_WITHHELD
         else:
             answer.reason = NOT_USABLE
-        return answer
+        return recorded(session, case_id, answer)
 
     answer.status = "ok"
     answer.explanation = result.output.explanation
     answer.model = result.model
     answer.prompt_version = result.prompt_version
-    return answer
+    return recorded(session, case_id, answer)

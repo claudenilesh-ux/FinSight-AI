@@ -356,12 +356,14 @@ def document_columns() -> dict:
         return columns
 
 
-# Steps back to the revision before this one, and always leaves the database at head.
+# A case made through the API at head, then a step back. The case is made first,
+# because creating a case also writes to tables of later migrations (spec 02b).
 @pytest.fixture
-def at_previous_revision():
+def a_case_at_previous_revision():
+    case_id = new_case()
     command.downgrade(ALEMBIC_CONFIG, PREVIOUS_REVISION)
     try:
-        yield
+        yield case_id
     finally:
         command.upgrade(ALEMBIC_CONFIG, "head")
 
@@ -374,13 +376,15 @@ def test_both_columns_exist_at_head_with_an_empty_default():
         assert "{}" in str(columns[name]["default"])
 
 
-def test_downgrade_removes_both_columns_and_upgrade_gives_old_documents_empty_lists(at_previous_revision):
+def test_downgrade_removes_both_columns_and_upgrade_gives_old_documents_empty_lists(
+    a_case_at_previous_revision,
+):
     columns = document_columns()
     assert "pages_read_by_ocr" not in columns
     assert "pages_without_ocr" not in columns
 
     # A document saved before the migration, the way that schema stored it.
-    case_id = new_case()
+    case_id = a_case_at_previous_revision
     document_id = uuid4()
     with engine.begin() as connection:
         connection.execute(

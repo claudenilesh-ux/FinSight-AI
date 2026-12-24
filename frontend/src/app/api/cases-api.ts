@@ -459,6 +459,37 @@ export interface Memo {
   history: MemoAction[];
 }
 
+// ---------- The audit log of a case (spec 02b) ----------
+
+// The fixed words of the things that are recorded in a case's history.
+export type AuditAction =
+  | 'case_created'
+  | 'document_uploaded'
+  | 'document_deleted'
+  | 'explanation_asked'
+  | 'question_asked'
+  | 'memo_run_started'
+  | 'review_run_started'
+  | 'memo_edited'
+  | 'memo_approved'
+  | 'memo_rejected';
+
+// One line of a case's history. The API never changes or deletes a line.
+export interface AuditEvent {
+  id: string;
+  /** The order the events happened in: a higher number is newer. */
+  seq: number;
+  happened_at: string;
+  /** Always 'analyst': the app has no login. */
+  actor: 'analyst';
+  /** One of AuditAction. A string, so a word added later by the API does not break the screen. */
+  action: string;
+  /** The id of the document, run or memo the event is about, or null. */
+  subject_id: string | null;
+  /** A file name, '<ratio name>: <status>', an answer status or a reviewer name, or null. */
+  detail: string | null;
+}
+
 // A service: one shared object that any component can ask for.
 @Injectable({ providedIn: 'root' })
 export class CasesApi {
@@ -578,6 +609,15 @@ export class CasesApi {
   // Reject the memo. The decision needs a comment.
   rejectMemo(caseId: string, memoId: string, decision: MemoDecision): Observable<Memo> {
     return this.http.post<Memo>(`/api/cases/${caseId}/memos/${memoId}/reject`, decision);
+  }
+  // ---------- The audit log of a case (spec 02b) ----------
+
+  // One page of a case's history, newest first. "offset" is how many events to skip,
+  // "limit" is how many to send at most.
+  listAuditEvents(caseId: string, limit: number, offset: number): Observable<AuditEvent[]> {
+    return this.http.get<AuditEvent[]>(
+      `/api/cases/${caseId}/audit-events?limit=${limit}&offset=${offset}`,
+    );
   }
 }
 

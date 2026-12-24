@@ -44,7 +44,7 @@ def start_review_run(case_id: UUID, session: DbSession, queue: JobQueue) -> Agen
     get_case(case_id, session)
 
     # Step 2: the queued review (409 when a run of either kind is queued or running).
-    run = insert_run(session, case_id, "review")
+    run = insert_run(session, case_id, "review", "review_run_started")
 
     # Step 3: the job, with the job id "review-run:<run id>".
     if not queue.enqueue_review_run(run.id):

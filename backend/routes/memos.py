@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import func, select
 
 from agents.claims import SECTION_TITLES, SECTIONS, Facts, check_section, render_memo
+from audit import record_event
 from database.connection import DbSession
 from database.tables import CaseRow, MemoApprovalRow, MemoRow, PageRow
 from rag.ratio_answers import failed_sentence, processing_sentence, warnings_sentence
@@ -339,6 +340,7 @@ def edit_memo(case_id: UUID, memo_id: UUID, edit: MemoEdit, session: DbSession) 
     memo.sections = saved
     memo.version = memo.version + 1
     add_action(session, memo, "edited", edit.reviewer, edit.comment, before=before)
+    record_event(session, case_id, "memo_edited", subject_id=memo.id)
     session.commit()
     return memo_out(memo, facts, with_history=True)
 
@@ -369,6 +371,8 @@ def approve_memo(case_id: UUID, memo_id: UUID, decision: MemoDecision, session: 
     memo.status = "approved"
     memo.decided_at = func.now()
     add_action(session, memo, "approved", decision.reviewer, decision.comment)
+    # The reviewer's name as saved in memo_approvals; record_event cuts it to 255.
+    record_event(session, case_id, "memo_approved", subject_id=memo.id, detail=decision.reviewer)
     session.commit()
     return memo_out(memo, facts, with_history=True)
 
@@ -386,5 +390,6 @@ def reject_memo(case_id: UUID, memo_id: UUID, decision: MemoDecision, session: D
     memo.status = "rejected"
     memo.decided_at = func.now()
     add_action(session, memo, "rejected", decision.reviewer, decision.comment)
+    record_event(session, case_id, "memo_rejected", subject_id=memo.id, detail=decision.reviewer)
     session.commit()
     return memo_out(memo, facts_for_person(session, case), with_history=True)

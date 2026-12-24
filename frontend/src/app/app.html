@@ -144,7 +144,7 @@
       }
     </div>
 
-    <!-- All three parts stay loaded and are only hidden, so a question or an agent run goes on
+    <!-- All four parts stay loaded and are only hidden, so a question or an agent run goes on
          while the user looks at another tab. "@defer (on idle)" loads the code of a part when
          the browser has nothing else to do, which keeps the first screen light. -->
     <div
@@ -181,6 +181,21 @@
       <!-- The AI-drafted credit memo that a person approves: memo/case-memo.ts. -->
       @defer (on idle; when tab() === 'memo') {
         <app-case-memo #memoPanel [case]="case" />
+      } @error {
+        <ng-container [ngTemplateOutlet]="loadFailed" />
+      }
+    </div>
+    <div
+      id="panel-history"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-history"
+      [hidden]="tab() !== 'history'"
+    >
+      <!-- What was done in the case and when (spec 02b): history/case-history.ts.
+           It loads its list again each time the tab opens. -->
+      @defer (on idle; when tab() === 'history') {
+        <app-case-history [case]="case" [active]="tab() === 'history'" />
       } @error {
         <ng-container [ngTemplateOutlet]="loadFailed" />
       }

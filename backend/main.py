@@ -40,6 +40,7 @@ from jobs.queue import JobQueue
 from observability import metrics, tracing
 from routes.agent_runs import router as agent_runs_router
 from routes.ask import router as ask_router
+from routes.audit import router as audit_router
 from routes.cases import router as cases_router
 from routes.common import database_down_answer, validation_error_answer
 from routes.documents import router as documents_router
@@ -103,6 +104,8 @@ app.include_router(ask_router)
 app.include_router(agent_runs_router)
 app.include_router(review_runs_router)
 app.include_router(memos_router)
+# Spec 02b: the audit log of a case.
+app.include_router(audit_router)
 # Spec 11c: GET /metrics for Prometheus, every request counted, and the queue depth
 # read from Redis on each scrape.
 app.include_router(metrics_router)

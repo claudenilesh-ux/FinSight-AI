@@ -20,7 +20,7 @@ The companies and figures are fictional. The recordings use the built-in mock mo
 
 All companies and figures are fictional. The AI text comes from the mock model.
 
-A case has three tabs: **Analysis**, **Ask the documents** and **Credit memo**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
+A case has four tabs: **Analysis**, **Ask the documents**, **Credit memo** and **History**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
 
 ![At a glance for Al Noor Foods LLC. Four charts: cash of 320,000 next to payments of 400,000 now and 588,018.16 with the new loan; what it owns next to its debts and equity; the late part of what customers owe; and, in place of the profit chart, the reason why it cannot be drawn.](docs/screenshots/charts.png)
 
@@ -350,6 +350,12 @@ The everyday `docker compose up -d --wait` does not start them. The `observabili
 Metrics say *that* something is slow; a trace says *where*. With `TRACING=on` in `.env`, the API and the worker send OpenTelemetry spans to Jaeger, which starts with the same `docker compose --profile observability up -d --wait` (UI at http://localhost:16686, kept in memory). Pick the service `finsight-api` or `finsight-worker` and open a trace: a request, its model call and each attempt (a failover shows as an event), or a background job with its review nodes and agent steps. Spans hold only ids, fixed words, counts and times, never document text, a question or a prompt. Tracing is off by default, and the tests and evals never send spans.
 
 ![An explanation request in Jaeger: the HTTP span, the model call and its attempt answered by the backup](docs/screenshots/jaeger-trace.png)
+
+## History of a case (audit log, spec 02b)
+
+Every action that changes a case, starts AI work on it or asks the AI about it is recorded, newest first, in the case's **History** tab and at `GET /cases/{id}/audit-events`: case created, document uploaded or deleted, ratio explained, question asked, memo run or team review started, memo edited, approved or rejected. There is no login, so the actor is always `analyst`; a memo decision also shows the reviewer name typed with it. The database refuses any change or delete of a recorded event, and no document, question or memo text is copied into the log.
+
+![The History tab of a Dubai Star case: Ratio explained, Document deleted, Question asked (answered), two Document uploaded lines and Case created, each with a date and time.](docs/screenshots/history.png)
 
 ## Use FinSight from Claude Desktop (MCP, spec 12a)
 

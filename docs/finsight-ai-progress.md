@@ -8,7 +8,8 @@ Status values: **Verified** (checked by running it), **Implemented** (code writt
 
 - **Position:** Gemini as a language model provider (spec 11e, **Implemented, not Verified** until its real-model evals run on Nilesh's Mac; see "Gemini as a language model provider"). Before it: metrics and a Grafana board (spec 11c, PR 25), the answer cache and daily budget (spec 11b, PRs 23 and 24) and model failover (spec 11a, PR 22). Before it: hidden text at upload, guarded submit tools and a redacted trace (spec 10b, merged as PR 21) and the red-team suite (spec 10a, merged as PR 17), which finished Phase 10 apart from its recorded known gaps. Specs 03, 05, 06, 07, 08a, 08b, 09b and 10a become Verified after their Ollama runs on Nilesh's Mac
 - **Next step:** spec 11d (tracing with OpenTelemetry and Jaeger), then the MCP server and Phase 12. On the Mac: put `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env`, then run the Gemini evals one suite at a time (see "Gemini as a language model provider"). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
-- **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
+- **Not built:** login and roles (Nilesh chose not to build login on 2026-12-21). The audit log is built without them (spec 02b)
+- **Still open for learning:** code walkthrough and interview questions, set 1
 
 ## Module status
 
@@ -38,7 +39,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Credit memo generation | 🟡 Partial: draft memo of cited structured claims, numbers filled by Python, edited, approved or rejected by a person (spec 07); also drafted by a LangGraph team of agents with a critic loop (spec 08a); the real model not yet run |
 | AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations, retrieval (Precision, Recall, MRR) and answers (routing, citation accuracy, abstention, faithfulness, injection), the agent and the multi-agent review; scores saved and gated in CI (spec 09a); an LLM judge of memo quality with a gold set and bias tests (spec 09b), measured on the mock only so far; a red-team suite of 46 attacks with severity scores against a mock model that obeys every attack (spec 10a), with hidden-text, submit-guard and trace checks (spec 10b) |
 | Observability and tracing | 🔴 Pending |
-| Audit logging | 🔴 Pending |
+| Audit logging | 🟢 Done without login: append-only `audit_events` per case (database trigger refuses changes), History tab (spec 02b); views are not logged |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
 | Cloud deployment | 🔴 Pending |
 
@@ -983,6 +984,18 @@ What it does, in plain words:
 | E1 to E3 | Implemented | end_to_end 11 of 11 (E1: ratios equal the text file's, revenue 4200000 on page 2, three `ocr page:` lines); jobs 11 of 11 (E3 with `OCR=off`); red_team RT11 0 of 41 false flags |
 | Docker image and CI (R13) | Implemented | Tesseract installed in the backend image and the CI API job; smoke S8 checks `ocr_available()` in the worker container. The image could not be built in the cloud container (the Debian mirror is not reachable there), so CI is the first build |
 
+## Audit log of a case
+
+Spec `specs/02b-audit-log.md` (roadmap Phase 2, without login). Faster process: two spec checks (the first found 3 serious problems), verifier, one PR review. **Implemented**: verifier PASS (5 small notes; 3 fixed: the ask's log line now follows its record, a delete that loses a race answers 404 with no second event, the empty error line is gone; 2 recorded as known gaps).
+
+What it does, in plain words:
+- Each action that changes a case, starts AI work on it or asks the AI is written to `audit_events` in the same transaction as the action: case created, document uploaded or deleted, ratio explained, question asked, memo run or team review started, memo edited, approved or rejected. A refused action writes nothing; a run that could not be queued keeps its event, because the run exists.
+- A database trigger refuses every `UPDATE` and `DELETE` of the table, so history cannot be rewritten even by a bug. The order comes from an identity column `seq`, not from a random id.
+- No document, question or memo text is copied in: only ids, a file name, a ratio name with its outcome, an answer's status or a reviewer's name.
+- `GET /cases/{id}/audit-events` (newest first, 50 at a time) and a fourth tab "History" in the web app.
+
+Evidence (cloud container, 2026-12-24): full backend suite 5,297 passed; `alembic check` clean on `finsight_test`; `evals/tests` 384 passed; end_to_end eval 12 of 12 (new stories A1 to A3); web 213 passed; verifier's real-app run: every action recorded once, refused actions (404, 409, 413, 422, 503) wrote nothing, UPDATE and DELETE on the table refused, History tab at 1280 and 375 px in both themes.
+
 ## Known gaps
 - OCR (spec 03a): a page of pure noise takes about 30 s of OCR and up to about 400 MB per pool process; the file's deadline keeps reading to about 80 to 85 s at worst, inside the default 120 s job timeout, but a `JOB_TIMEOUT_SECONDS` below about 90 s can still time out such a scan. English only; no deskew, rotation fixing or handwriting; a searchable scan's own text layer is used as it is, never checked against its picture; Tesseract writes "Error opening data file …" to the worker's stderr when its data cannot be loaded.
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
@@ -1152,7 +1165,8 @@ What it does, in plain words:
 - There is no authentication, so anyone who can reach the API can read any case. It must stay local until that is added.
 - Currencies are limited to AED and USD.
 - Offset paging can show a case twice or skip one when cases are added while paging (keyset paging would fix it).
-- A document delete cannot be undone and is not logged anywhere, because there is no audit log.
+- A document delete cannot be undone; since spec 02b it is recorded in the case's history.
+- Audit log (spec 02b): the actor is always `analyst` (no login); page views and searches are not recorded; a client that disconnects during an ask's model call may still get a `question_asked` event; an integrity error on upload other than the same-file rule (such as a case deleted during the upload) answers 500, not 404; offset paging of the history can repeat a line when events arrive (the web list skips ids it already shows).
 - While "Newer" or "Older" loads, the button is disabled, so keyboard focus can be lost until the page arrives.
 - A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
 - A read stuck inside the PDF library can only be ended by replacing the whole process pool, which also restarts other jobs' reads (they get their try back).
