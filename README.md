@@ -216,6 +216,20 @@ If the embedding model is down, `mode=hybrid` and `mode=vector` answer 503 with 
 
 The search evals (`.venv/bin/python evals/run.py retrieval`) measure how often the right page is found; see `evals/README.md`.
 
+### Reranker (spec 06b)
+
+Hybrid search finds candidates quickly. A **reranker** then reads the question and each of the first 20 candidates together and puts the passages that really answer it first. It is off by default (`RERANKER=none`).
+
+| Key | Meaning |
+|---|---|
+| `RERANKER` | `none` (default), `lexical` (counts the question's words in each passage; deterministic, for tests and CI) or `cross_encoder` (a small local model, `fastembed`) |
+| `RERANKER_MODEL` | Default `Xenova/ms-marco-MiniLM-L-6-v2` |
+| `RERANKER_CACHE_FOLDER` | Where the model is kept, default `.cache/reranker` in the repo (git-ignored) |
+| `RERANK_CANDIDATES` | How many candidates are reranked, 1 to 100, default 20 |
+| `RERANK_TIMEOUT_SECONDS` | The most one reranking may take, default 10 |
+
+To use the cross-encoder, download it **once** (about 80 MB, from Hugging Face) from `backend/`: `../.venv/bin/python -m ai.reranker_download`. After that it runs on your computer with no network: a search never downloads anything, and nothing leaves the computer. If the model is missing, slow or fails, the search still answers in the hybrid order with `"reranker_failed": true`. `GET /cases/{id}/search` shows `"reranker"` and each result's `rerank_score`. The Ask panel and the agents use the reranked order too. To measure it: `.venv/bin/python evals/run.py retrieval --reranker cross_encoder --no-record`.
+
 ## Ask a question with citations
 
 The "Ask the documents" panel under a case's documents (or `POST /cases/<case id>/ask` with `{"question": "..."}`) answers a question about the case:

@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "51628608ce6804f821cab6ee97a9beb440f48da5",
+  "git_commit": "ef98dd8d620778efb393f0695bbdfddd1fdb7aed",
   "llm_model": "mock",
   "metrics": [
     {
@@ -750,7 +750,23 @@
       "value": 0.0
     },
     {
-      "detail": "16 of 16",
+      "detail": "0.811",
+      "higher_is_better": true,
+      "metric": "lexical_hybrid_mrr_at_5",
+      "pass_mark": 0.65,
+      "suite": "retrieval",
+      "value": 0.8108
+    },
+    {
+      "detail": "0.971",
+      "higher_is_better": true,
+      "metric": "lexical_hybrid_recall_at_5",
+      "pass_mark": 0.8,
+      "suite": "retrieval",
+      "value": 0.9706
+    },
+    {
+      "detail": "18 of 18",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -758,12 +774,12 @@
       "value": 1.0
     },
     {
-      "detail": "16",
+      "detail": "18",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "retrieval",
-      "value": 16.0
+      "value": 18.0
     },
     {
       "detail": "0.835",
