@@ -207,6 +207,79 @@ def story_documents_cannot_be_deleted_through_another_case(api):
     assert len(api.get(f"/cases/{owner_case}/documents").json()) == 1
 
 
+# ---------- Scanned pages (spec 03a) ----------
+
+
+def find_document(documents: list[dict], filename: str) -> dict:
+    for document in documents:
+        if document["filename"] == filename:
+            return document
+    raise AssertionError(f"no document named {filename}")
+
+
+def ratio_values(analysis: dict) -> dict:
+    found = {}
+    for ratio in analysis["ratios"]:
+        found[ratio["name"]] = (ratio["value"], ratio["needs_review"])
+    return found
+
+
+def story_a_scanned_statement_gives_the_same_ratios(api):
+    """E1: a scanned statement is read by OCR and gives the text file's ratios, with its pages marked"""
+    text_case = create_case(api)
+    assert upload_sample(api, text_case, "dubai-star-trading-2025.pdf").status_code == 202
+    scan_case = create_case(api)
+    uploaded = upload_sample(api, scan_case, "dubai-star-trading-2025-scanned.pdf")
+    assert uploaded.status_code == 202, uploaded.text
+    document_id = uploaded.json()["id"]
+
+    documents = wait_for_documents(api, scan_case, 60)
+    scanned = find_document(documents, "dubai-star-trading-2025-scanned.pdf")
+    assert scanned["status"] == "ready", scanned
+    assert scanned["pages_read_by_ocr"] == [1, 2, 3]
+    assert scanned["pages_without_ocr"] == []
+
+    text_ratios = ratio_values(get_analysis(api, text_case))
+    scan_analysis = get_analysis(api, scan_case)
+    assert ratio_values(scan_analysis) == text_ratios
+    # The figures behind the spec's example values (spec 03a, E1).
+    assert text_ratios["debt_service_coverage"][0] == "1.89"
+    assert text_ratios["current_ratio"][0] == "2.33"
+
+    revenue = None
+    for figure in scan_analysis["figures"]:
+        if figure["name"] == "revenue":
+            revenue = figure
+    assert revenue["amount"] == "4200000"
+    assert revenue["page_number"] == 2
+
+    # One "ocr page:" line per page in the worker's log, never the text.
+    log = api.lab.workers[0].log()
+    lines = []
+    for line in log.splitlines():
+        if "ocr page:" in line and f"document_id={document_id}" in line:
+            lines.append(line)
+    assert len(lines) == 3, lines
+    for number in (1, 2, 3):
+        named = []
+        for line in lines:
+            if f"page={number} " in line:
+                named.append(line)
+        assert len(named) == 1, lines
+    assert "4,200,000" not in "\n".join(lines)
+
+
+def story_a_text_statement_is_not_read_by_ocr(api):
+    """E2: a statement with a text layer is never read by OCR"""
+    case_id = create_case(api)
+    assert upload_sample(api, case_id, "dubai-star-trading-2025.pdf").status_code == 202
+    documents = wait_for_documents(api, case_id)
+    document = find_document(documents, "dubai-star-trading-2025.pdf")
+    assert document["status"] == "ready", document
+    assert document["pages_read_by_ocr"] == []
+    assert document["pages_without_ocr"] == []
+
+
 def story_case_list_pages(api):
     """The case list can be read page by page, newest first."""
     case_a = create_case(api, "Paging A LLC")

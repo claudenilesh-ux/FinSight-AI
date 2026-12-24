@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 from database.connection import engine
 from database.tables import AUDIT_ACTIONS
 
-PREVIOUS_REVISION = "d1e5a8c3f702"
+PREVIOUS_REVISION = "f4b8d2a6c913"
 ALEMBIC_CONFIG = Config(Path(__file__).parents[1] / "alembic.ini")
 REFUSED = "audit events cannot be changed or deleted"
 

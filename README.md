@@ -1,10 +1,24 @@
-# FinSight-AI
+# FinSight AI
 
-FinSight AI
+FinSight AI is a credit-review copilot. An analyst opens a case, uploads a company's financial statements as PDFs, and gets checked ratios, answers with citations and a draft credit memo from a team of AI agents. Python calculates every number, every AI sentence names its source, and a person makes the decision.
+
+Built with FastAPI, PostgreSQL with pgvector, Redis, LangGraph and Angular.
+
+## Demo videos
+
+The companies and figures are fictional. The recordings use the built-in mock model, so they cost nothing to repeat and the agents answer faster than a real model would. Click a preview to open the full video.
+
+**1. From PDFs to checked ratios and cited answers** (1 minute). Open a case, upload the statements, follow a figure to its page, and ask the documents a question.
+
+[![Preview of the first video: a new case, the upload, the charts and ratios, and an answer with its source.](docs/demo/1-ratios-and-cited-answers.gif)](docs/demo/1-ratios-and-cited-answers.mp4)
+
+**2. A team of agents drafts the credit memo** (46 seconds). Three analysts work at the same time, then a risk analyst, a writer and a critic. A typed number is refused, and a person approves the memo.
+
+[![Preview of the second video: the agents' timeline, the draft memo, a refused edit and the approved memo.](docs/demo/2-multi-agent-memo.gif)](docs/demo/2-multi-agent-memo.mp4)
 
 ## Screenshots
 
-All companies and figures are fictional.
+All companies and figures are fictional. The AI text comes from the mock model.
 
 A case has four tabs: **Analysis**, **Ask the documents**, **Credit memo** and **History**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
 
@@ -32,6 +46,10 @@ A wrong file, such as another company's statement, can be deleted from a case af
 
 ![A case with two documents. Under the second file the panel says "Hidden text removed from page 2. Needs review."](docs/screenshots/hidden-text-note.png)
 
+A scanned statement (pages that are pictures, no text) is read by OCR, and the panel asks the analyst to check those figures:
+
+![The scanned Dubai Star statement in the documents panel: "Pages 1, 2, 3 read from a scan (OCR). Check their figures."](docs/screenshots/ocr-scanned-pages.png)
+
 A new case is created in a dialog:
 
 ![The New case dialog with fields for the company, the loan amount and currency, the months and the interest rate.](docs/screenshots/new-case.png)
@@ -48,7 +66,7 @@ The case list shows 20 cases at a time with Newer and Older buttons:
 
 Each ratio can be explained in plain words by a language model (a mock, or a free local model through Ollama). Every number in the explanation is checked against the results, and the sources are shown:
 
-![Current ratio row for Al Noor Foods LLC with an AI explanation below it, the label "AI draft. Every number was checked against the results.", the source 1-balance-sheet.pdf page 1, and the model and prompt version.](docs/screenshots/ratio-explanation.png)
+![Ratios table for Al Noor Foods LLC. Below the debt service coverage row is an AI explanation with the label "AI draft. Every number was checked against the results.", the source 3-cash-flow.pdf page 1, and the model and prompt version.](docs/screenshots/ratio-explanation.png)
 
 An upload answers at once and shows "Processing…" while a background worker reads the pages. The results say what is still missing and update by themselves when the file is ready:
 
@@ -88,11 +106,15 @@ The memo tab in the dark theme and at phone width (375 px), where the review com
 
 "Run a multi-agent review" starts a small team instead of one agent. A timeline shows one bar per agent, from when it started to when it ended. The three statement analysts run at the same time. "Run details" holds the full tables with status, steps and tokens:
 
+![A finished review. The bars of the three statement analysts lie side by side (0.9 s each), then the risk analyst, the writer and the critic. Run details lists every agent and each of its steps with tool, outcome, tokens and time.](docs/screenshots/review-parallel.png)
+
+If the worker stops in the middle of a review, the review goes on from its last checkpoint. Here the cash flow analyst was stopped and runs again:
+
 ![Credit memo tab of a resumed review with the line "Running: Cash flow analyst (resumed once)". Run details shows the cash flow analyst twice in the Agents table: "Stopped, This attempt was interrupted (the worker stopped)." and "attempt 2, Running".](docs/screenshots/review-running.png)
 
 When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts' bars lie side by side in time, and the risk analyst starts after them. This review was resumed once after its worker was killed (see "Resume a review after a crash" below), so the cash flow analyst has a stopped bar and a second one:
 
-![A finished review of 15 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.9 s), the cash flow analyst's stopped first attempt and its second attempt (9.2 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
+![A finished review of 15 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.8 s), the cash flow analyst's stopped first attempt and its second attempt (10.5 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
 
 The finished review in the dark theme and at phone width (375 px):
 
@@ -119,7 +141,7 @@ The finished review in the dark theme and at phone width (375 px):
 | `backend/tests/`        | API tests                                            |
 | `frontend/src/app/`     | Angular web app: `api/`, `cases/`, `charts/`, `documents/`, `results/`, `ask/`, `memo/` and `theme/` |
 | `samples/`              | Fictional financial statements to try                |
-| `docs/`                 | Progress tracker and screenshots                     |
+| `docs/`                 | Progress tracker, screenshots and demo videos        |
 
 ## Run everything with Docker
 
@@ -127,7 +149,7 @@ With only Docker installed: `cp .env.example .env`, set `POSTGRES_PASSWORD`, the
 
 ## Run locally
 
-Needs Python 3.13, Node 22 and Docker. First, copy `.env.example` to `.env` and choose a password.
+Needs Python 3.13, Node 22, Docker and Tesseract's English data for scanned pages (`brew install tesseract` on a Mac, `sudo apt-get install tesseract-ocr tesseract-ocr-eng` on Debian or Ubuntu). PyMuPDF has the OCR engine built in; the Tesseract install only gives it the English language file. Without it the app still works, and scanned pages are listed as "not read". First, copy `.env.example` to `.env` and choose a password.
 
 The database image is `pgvector/pgvector:1.0.0-pg17`: PostgreSQL 17 with the pgvector extension for vector search. The migration runs `CREATE EXTENSION vector`, which needs a **superuser**. The `finsight` user that `compose.yaml` creates is one. If you use your own PostgreSQL, run `CREATE EXTENSION vector;` once as a superuser before `alembic upgrade head`. If you already had the `postgres:17` image, `docker compose up -d --wait` replaces the container and keeps the data volume (the PostgreSQL version stays 17).
 
@@ -164,6 +186,10 @@ npm start
 To try a document upload, select a case and choose `samples/dubai-star-trading-2025.pdf`, a fictional statement. The `dubai-star-balance-sheet`, `-profit-and-loss` and `-cash-flow` files hold the same pages one by one. `dubai-star-notes-2025.pdf` holds the notes to the statements (bank facilities, customers, related parties): upload it too to try search. The files numbered 1 to 4 belong to a weaker fictional company, Al Noor Foods LLC. Upload them in order to a new case to see results that need review, and two files that disagree. For the loan, try 250000 over 36 months at 8%.
 
 Run the API tests with `python -m pytest` in `backend`. They use a separate `finsight_test` database and Redis database 3. Run the web tests with `npm test` in `frontend`.
+
+## Read a scanned statement (OCR, spec 03a)
+
+Upload `samples/dubai-star-trading-2025-scanned.pdf`: the Dubai Star statements as page pictures, with no text. The worker reads each page that has no text layer and is mostly a picture with OCR (Tesseract inside PyMuPDF, free and local), and the case gets the same ratios as the text file. The document shows "Pages 1, 2, 3 read from a scan (OCR). Check their figures.", because OCR can misread a digit. OCR only reads characters: the figures and ratios are still found by the same Python code. At most 20 pages of a file are read this way, each drawn at up to 4 million pixels, and reading stops after 45 seconds of OCR per file; pages left out show "… look scanned but were not read." `OCR=off` in `.env` switches it off.
 
 ## Search the documents of a case
 
@@ -329,7 +355,7 @@ Metrics say *that* something is slow; a trace says *where*. With `TRACING=on` in
 
 Every action that changes a case, starts AI work on it or asks the AI about it is recorded, newest first, in the case's **History** tab and at `GET /cases/{id}/audit-events`: case created, document uploaded or deleted, ratio explained, question asked, memo run or team review started, memo edited, approved or rejected. There is no login, so the actor is always `analyst`; a memo decision also shows the reviewer name typed with it. The database refuses any change or delete of a recorded event, and no document, question or memo text is copied into the log.
 
-![The History tab of a Dubai Star case: Ratio explained, Question asked (answered), Document deleted, two Document uploaded lines and Case created, each with a date and time.](docs/screenshots/history.png)
+![The History tab of a Dubai Star case: Ratio explained, Document deleted, Question asked (answered), two Document uploaded lines and Case created, each with a date and time.](docs/screenshots/history.png)
 
 ## Use FinSight from Claude Desktop (MCP, spec 12a)
 

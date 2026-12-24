@@ -1,4 +1,4 @@
-# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7).
+# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7; spec 03a, S8).
 #
 # Start the app in its own project first (never the "finsight" one), for example:
 #   FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 \
@@ -205,6 +205,12 @@ def s7_settings(client, options: Options):
     assert settings["LLM_PROMPTS_FOLDER"] == "", "LLM_PROMPTS_FOLDER is not empty"
 
 
+# Spec 03a: the worker image can read scanned pages (Tesseract's English data is found).
+def s8_ocr_available(client, options: Options):
+    command = ["python", "-c", "from pdf.ocr import ocr_available; assert ocr_available()"]
+    exec_in(options, "worker", command)
+
+
 CHECKS = [
     ("S1 health through the API and the web", s1_health),
     ("S2 upload a statement and read current_ratio 1.10", s2_upload_and_ratios),
@@ -213,6 +219,7 @@ CHECKS = [
     ("S5 the web and the API give the same case list", s5_same_answer),
     ("S6 normal users and no .env file in the images", s6_users_and_no_env_files),
     ("S7 the app's own database, queue and settings", s7_settings),
+    ("S8 the worker can read scanned pages (OCR)", s8_ocr_available),
 ]
 
 

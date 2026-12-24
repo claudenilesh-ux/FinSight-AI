@@ -104,6 +104,14 @@ class DocumentRow(Base):
     pages_with_hidden_text: Mapped[list[int]] = mapped_column(
         ARRAY(Integer), default=list, server_default="{}"
     )
+    # Scanned pages read by OCR, and scanned pages that were not read: skipped,
+    # OCR unavailable or too large (spec 03a, R9). Documents read before that keep [].
+    pages_read_by_ocr: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), default=list, server_default="{}"
+    )
+    pages_without_ocr: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), default=list, server_default="{}"
+    )
     # ponytail: files live in PostgreSQL; move to object storage if the database gets large.
     # Deferred: loaded only when asked for, so listing documents stays fast.
     content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

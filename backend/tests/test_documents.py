@@ -528,7 +528,7 @@ def test_a_failed_document_is_listed_with_its_error_and_can_be_deleted(case_id, 
 
 
 # Stands in for the page reader: the file cannot be read.
-def reader_that_refuses(content: bytes) -> list[pdf.reader.PageRead]:
+def reader_that_refuses(content: bytes, ocr_on: bool = True) -> list[pdf.reader.PageRead]:
     raise ValueError("The PDF is damaged and cannot be read.")
 
 

@@ -196,6 +196,9 @@ def set_server_env(env: dict) -> None:
     env["WORKER_METRICS_PORT"] = ""
     # Spec 11d: the APIs and workers of the evals send no traces.
     env["TRACING"] = ""
+    # Spec 03a: scanned pages are read, whatever .env says; a story that needs OCR off
+    # starts its own worker with {"OCR": "off"}, which is applied after this.
+    env["OCR"] = "on"
 
 
 # The model name the search answers must show: mock-hash-v1, or the Ollama model.

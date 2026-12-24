@@ -7,6 +7,7 @@
 # Used by the background worker (worker.py). The API itself never reads pages.
 
 import asyncio
+import math
 import multiprocessing
 import os
 import threading
@@ -16,7 +17,18 @@ from concurrent.futures.process import BrokenProcessPool
 
 import pymupdf
 
-from pdf.reader import DAMAGED, PageRead, check_pdf, is_file_error, pdf_lock, read_page
+from pdf import ocr
+from pdf.reader import (
+    DAMAGED,
+    PageRead,
+    check_pdf,
+    is_file_error,
+    new_ocr_deadline,
+    pdf_lock,
+    planned_for,
+    read_page,
+    require_usable,
+)
 
 # A file with fewer pages is read as one range: splitting it costs more than it saves.
 FEWEST_PAGES_FOR_POOL = 8
@@ -68,16 +80,29 @@ def warm_up() -> int:
 
 # Read pages start to end - 1 (counted from 0, like Python's range), each with
 # read_page, so hidden text is removed here too (spec 10b, R3).
+# plan is the file's OCR plan (spec 03a, R6), made once by plan_in_pool, and
+# ocr_deadline the file's OCR time limit, the same for every range. A planned page
+# is "skipped" once the time is up, also in a range that waited for a free process.
+# Without a plan (tests that read a range directly) no page is read by OCR.
 # A page the PDF library cannot read gives the same ValueError as read_document,
 # so a damaged file fails at once with its message instead of being tried again.
 # Other library errors (for example out of memory) come back as a PdfLibraryError.
-def read_range(content: bytes, start: int, end: int) -> list[PageRead]:
+def read_range(
+    content: bytes,
+    start: int,
+    end: int,
+    plan: dict[int, str] | None = None,
+    ocr_deadline: float = math.inf,
+) -> list[PageRead]:
+    if plan is None:
+        plan = {}
     pages = []
     with pdf_lock:
         try:
             with pymupdf.open(stream=content, filetype="pdf") as pdf:
                 for number in range(start, end):
-                    pages.append(read_page(pdf[number]))
+                    planned = planned_for(plan, number, ocr_deadline)
+                    pages.append(read_page(pdf[number], planned))
         except pymupdf.mupdf.FzErrorBase as error:
             if is_file_error(error):
                 raise ValueError(DAMAGED) from error
@@ -100,6 +125,28 @@ def check_in_pool(content: bytes) -> int:
         return check_pdf(content)
     except (pymupdf.mupdf.FzErrorBase, RuntimeError) as error:
         raise library_error(error) from None
+
+
+# The file's OCR plan (spec 03a, R2), made in a pool process, since it opens the PDF.
+# Errors are sorted like in read_range: a damaged file gives a ValueError, any other
+# library error a PdfLibraryError.
+def plan_in_pool(content: bytes, ocr_on: bool) -> dict[int, str]:
+    with pdf_lock:
+        try:
+            with pymupdf.open(stream=content, filetype="pdf") as pdf:
+                require_usable(pdf)
+                return ocr.ocr_plan(pdf, ocr_on)
+        except pymupdf.mupdf.FzErrorBase as error:
+            if is_file_error(error):
+                raise ValueError(DAMAGED) from error
+            raise library_error(error) from None
+        except RuntimeError as error:
+            if is_file_error(error):
+                raise ValueError(DAMAGED) from error
+            raise library_error(error) from None
+        except IndexError as error:
+            # A broken page list, like in read_range.
+            raise ValueError(DAMAGED) from error
 
 
 # A PdfLibraryError with only the name of the error, never text from the file.
@@ -208,13 +255,21 @@ def ranges_for(page_count: int) -> list[tuple[int, int]]:
 # All the PDF work, also the first check and a short file, runs in the pool, never in
 # a thread of the worker. A thread cannot be stopped: after a timeout it would go on
 # holding the worker's pdf_lock. A pool process is stopped when the job replaces the pool.
-async def read_pages(content: bytes, pool: ProcessPoolExecutor) -> list[PageRead]:
+#
+# Scanned pages are read by OCR when ocr_on is true (spec 03a, R6). The plan and the
+# OCR time limit are made once, before any range starts, and every range gets the
+# same ones, so the pool gives the same pages as read_document.
+async def read_pages(content: bytes, pool: ProcessPoolExecutor, ocr_on: bool = True) -> list[PageRead]:
     tasks = start_in_pool(pool, [(check_in_pool, (content,))])
     page_count = (await finish_in_pool(tasks))[0]
 
+    tasks = start_in_pool(pool, [(plan_in_pool, (content, ocr_on))])
+    plan = (await finish_in_pool(tasks))[0]
+    ocr_deadline = new_ocr_deadline()
+
     work = []
     for start, end in ranges_for(page_count):
-        work.append((read_range, (content, start, end)))
+        work.append((read_range, (content, start, end, plan, ocr_deadline)))
     tasks = start_in_pool(pool, work)
     parts = await finish_in_pool(tasks)
 

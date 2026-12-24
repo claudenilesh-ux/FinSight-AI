@@ -41,6 +41,10 @@ export interface CaseDocument {
   pages_without_text: number[];
   /** Pages where text a person cannot see was found and removed when the PDF was read. */
   pages_with_hidden_text: number[];
+  /** Scanned pages whose text was read from the picture (OCR). A person should check their figures. */
+  pages_read_by_ocr: number[];
+  /** Pages that look scanned but were not read (OCR off, too many pages, too large, or out of time). */
+  pages_without_ocr: number[];
   uploaded_at: string;
   status: DocumentStatus;
   /** Why it could not be read, only when status is 'failed'. */

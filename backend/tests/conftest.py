@@ -39,6 +39,9 @@ os.environ["CASE_DAILY_TOKEN_BUDGET"] = ""
 os.environ["WORKER_METRICS_PORT"] = ""
 # No traces sent (spec 11d); set to empty, never removed, so .env cannot switch them on.
 os.environ["TRACING"] = ""
+# OCR for scanned pages always on (spec 03a, R6), so .env cannot switch it off.
+# Tests of OCR=off set it for themselves.
+os.environ["OCR"] = "on"
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.
@@ -151,11 +154,14 @@ def fake_queue():
 
 
 # Read the pages in a thread, the way the worker reads a short file. No process pool.
-# Like the worker, it returns one PageRead per page (spec 10b, R2).
+# Like the worker, it returns one PageRead per page (spec 10b, R2), and reads scanned
+# pages by OCR when the OCR setting is on (spec 03a, R6).
 async def read_in_thread(content: bytes, pool) -> list:
+    from jobs.settings import read_job_settings
     from pdf.reader import read_document
 
-    return await asyncio.to_thread(read_document, content)
+    ocr_on = read_job_settings().ocr_on
+    return await asyncio.to_thread(read_document, content, ocr_on=ocr_on)
 
 
 # process_now(document_id) runs the background job at once, inside the test, and

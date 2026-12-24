@@ -39,6 +39,7 @@ from jobs.time_limits import (
     llm_deadline_seconds,
 )
 from observability import metrics, tracing
+from pdf.ocr import ocr_available
 from pdf.parallel import PoolNotReady, new_pool, stop_pool
 
 logger = logging.getLogger("jobs")
@@ -108,6 +109,21 @@ async def start_first_pool() -> ProcessPoolExecutor | None:
         return None
 
 
+# One WARNING at start when OCR is on but Tesseract is not installed (spec 03a, R7).
+# Scanned pages are then listed as not read; nothing fails. With OCR=off, no warning.
+OCR_MISSING = (
+    "OCR is not available: install tesseract-ocr and tesseract-ocr-eng. "
+    "Scanned pages will not be read."
+)
+
+
+def warn_if_ocr_missing(settings: JobSettings) -> None:
+    if not settings.ocr_on:
+        return
+    if not ocr_available():
+        logger.warning(OCR_MISSING)
+
+
 # The worker's own metrics page for Prometheus (spec 11c, R6), on 127.0.0.1 only.
 # An empty WORKER_METRICS_PORT means no page.
 def start_metrics_page() -> None:
@@ -131,6 +147,7 @@ async def startup(ctx: dict) -> None:
         WAIT_FOR_REDIS.start(ctx["redis"].connection_pool, main_task, WorkerSettings.cron_jobs)
     main_task.add_done_callback(partial(stop_pool_without_redis, ctx))
     ctx["settings"] = SETTINGS
+    warn_if_ocr_missing(SETTINGS)
     start_metrics_page()
     if SETTINGS.processing_delay_seconds > 0:
         logger.warning(

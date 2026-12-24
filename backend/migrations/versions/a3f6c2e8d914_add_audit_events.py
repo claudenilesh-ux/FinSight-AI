@@ -1,7 +1,7 @@
 """add audit events
 
 Revision ID: a3f6c2e8d914
-Revises: d1e5a8c3f702
+Revises: f4b8d2a6c913
 Create Date: 2026-12-24 12:00:00
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'a3f6c2e8d914'
-down_revision: Union[str, Sequence[str], None] = 'd1e5a8c3f702'
+down_revision: Union[str, Sequence[str], None] = 'f4b8d2a6c913'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

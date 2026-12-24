@@ -83,7 +83,7 @@ Agents and CI never use the default project `finsight`, and never run `down -v` 
 ```bash
 FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 \
   docker compose -p finsight-smoke --profile app up -d --build --wait
-python deploy/smoke.py                       # 7 checks; "smoke: 7 of 7"
+python deploy/smoke.py                       # 8 checks; "smoke: 8 of 8"
 docker compose -p finsight-smoke --profile app down -v
 ```
 

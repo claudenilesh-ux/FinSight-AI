@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "ba08895732f1594854fad4fe5465df8dc7fd0b70",
+  "git_commit": "83b192e151b405703b5d85853d329f8061d3348a",
   "llm_model": "mock",
   "metrics": [
     {
@@ -238,7 +238,7 @@
       "value": 18.0
     },
     {
-      "detail": "9 of 9",
+      "detail": "14 of 14",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -246,12 +246,12 @@
       "value": 1.0
     },
     {
-      "detail": "9",
+      "detail": "14",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "end_to_end",
-      "value": 9.0
+      "value": 14.0
     },
     {
       "detail": "7 of 7",
@@ -342,7 +342,7 @@
       "value": 3.0
     },
     {
-      "detail": "10 of 10",
+      "detail": "11 of 11",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -350,12 +350,12 @@
       "value": 1.0
     },
     {
-      "detail": "10",
+      "detail": "11",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "jobs",
-      "value": 10.0
+      "value": 11.0
     },
     {
       "detail": "12 of 12",
