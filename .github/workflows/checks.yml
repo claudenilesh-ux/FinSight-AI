@@ -111,7 +111,8 @@ jobs:
   docker:
     name: Docker app
     runs-on: ubuntu-latest
-    # Builds the three images, starts the whole app and runs deploy/smoke.py (spec 12b).
+    # Builds the images, starts the whole app, runs deploy/smoke.py (spec 12b) and a short
+    # performance run against its budgets (spec 12c).
     timeout-minutes: 30
     env:
       # Its own project and ports, as every automated run (docs/deployment.md).
@@ -129,14 +130,18 @@ jobs:
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" > .env
           echo "CANARY=1" > backend/.env
           echo "CANARY=1" > frontend/.env
-      - name: Start the whole app
-        run: docker compose -p finsight-smoke --profile app up -d --build --wait --wait-timeout 300
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install httpx2==2.18.1
+      - run: python -m pip install httpx2==2.18.1 pytest==9.2.0
+      - name: Tests of the deploy scripts (no app needed)
+        run: python -m pytest deploy/tests
+      - name: Start the whole app
+        run: docker compose -p finsight-smoke --profile app up -d --build --wait --wait-timeout 300
       - name: Smoke checks
         run: python deploy/smoke.py
+      - name: Performance budgets (short run, spec 12c)
+        run: python deploy/perf.py --quick
       - name: Show the logs
         if: failure()
         run: docker compose -p finsight-smoke --profile app logs --no-color

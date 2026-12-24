@@ -936,7 +936,7 @@ What it does, in plain words:
 
 ## Whole app in Docker
 
-Spec `specs/12b-docker-app.md` (roadmap Phase 12: Dockerfiles, one compose file, deployment notes). Faster process: two spec checks (the first found 4 serious problems, the second 1), verifier, one PR review. **Implemented, not Verified** until its verifier and pull request.
+Spec `specs/12b-docker-app.md` (roadmap Phase 12: Dockerfiles, one compose file, deployment notes). Faster process: two spec checks (the first found 4 serious problems, the second 1), verifier, one PR review. **Verified**: verifier PASS (6 small notes), full backend suite 5,188 passed, CI green including the new "Docker app" job (7 of 7); the review's one finding (a smoke check that could pass without running) fixed; merged as [PR 32](https://github.com/claudenilesh-ux/FinSight-AI/pull/32).
 
 What it does, in plain words:
 - `docker compose --profile app up -d --build --wait` starts the database, Redis, a one-shot `migrate`, the API (port 8001), the worker and the web app (port 8080). The plain `docker compose up` still starts only the database and Redis for the local venv setup.
@@ -950,8 +950,20 @@ Evidence (cloud container, Docker 29.9.3, Compose 5.7.1, 2026-12-24):
 - `tests/test_create_app_database.py`: 11 passed (scratch database `finsight_createtest` only).
 - Local note: this container's proxy re-signs TLS, so the images were built here with a throwaway Dockerfile that mounts the proxy's CA as a build secret (never in a layer); CI builds the committed Dockerfiles as they are.
 
+## Performance tests
+
+Spec `specs/12c-performance-tests.md` (roadmap Phase 12: performance tests; Phase 12 is now complete). Faster process: two spec checks (the first found 3 serious problems, the second 1), verifier, one PR review. **Implemented, not Verified** until its verifier and pull request.
+
+What it does, in plain words:
+- `deploy/perf.py` loads the Docker app (mock model) with read requests (10 users), hybrid search (5 users) and 10 uploads at once, and reports p50, p95, max and requests per second, also per read endpoint alone and under load.
+- Budgets (about 7 times the measured values) are the gate: read and search p95 ≤ 1,500 ms, upload answer p95 ≤ 2,000 ms, all uploads read within 120 s, no errors. CI runs `--quick` after the smoke checks; `deploy/tests` (15 tests) run first.
+- `docs/performance.md` records one measured run and the slowest path: `/analysis` is 27 ms alone, but under 10 users every endpoint waits about 100 ms, because one uvicorn process serves the requests one after another.
+
+Evidence (cloud container, 4 CPUs, 2026-12-24): two full runs and one quick run, each `perf: 4 of 4 within budget`; read p95 185–187 ms, search p95 74–80 ms, upload answer p95 118–119 ms, 10 documents read in 1.9 s; `python -m pytest deploy/tests` 15 passed.
+
 ## Known gaps
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
+- Performance (spec 12c): measured only with the mock model, one small one-page sample and one case per scenario; search indexing time after an upload is not measured; the numbers come from one cloud container, so CI checks only loose budgets.
 - Docker (spec 12b): no TLS or login (ports on 127.0.0.1 only); one host; nginx resolves `api` once at start, so a recreated `api` needs `web` restarted; tracing, a backup model and Prometheus scraping are not set up inside Docker; Gemini cost shows 0 inside Docker (price keys not passed in); images are not published.
 - Gemini (spec 11e, review of PR 27): a content refusal (`SAFETY` and similar) never counts against Gemini's circuit breaker, so one case's document cannot switch Gemini off for other cases; with a backup set, that call still goes to the backup.
 - Gemini (spec 11e): a `SAFETY` or `RECITATION` refusal reports tokens, but the refusal drops them, so cost and budget under-count such calls.
