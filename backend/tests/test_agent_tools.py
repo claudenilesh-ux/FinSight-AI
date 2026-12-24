@@ -764,3 +764,18 @@ def test_a_refusal_without_figure_problems_has_no_figure_pages(clock, case_a):  
     claims = [{"template": "Debt service coverage is 1.95 times.", "citations": []}]
     refused = run(draft_memo_section, context, DraftArguments(section="ratios", claims=claims))
     assert "cite_these_figure_pages" not in refused.result
+
+
+# Before get_figures, the page given is marked as read, so citing it is accepted
+# (PR 42 review).
+def test_the_figure_page_given_before_get_figures_can_be_cited(clock, case_a):  # noqa: F811
+    context = context_for(case_a["case_id"])
+    claims = [{"template": "Revenue was {figure:revenue}.", "citations": [{"ratio": "net_profit_margin"}]}]
+    refused = run(draft_memo_section, context, DraftArguments(section="ratios", claims=claims))
+    pages = refused.result["cite_these_figure_pages"]
+    assert len(pages) == 1
+    fixed = [{"template": "Revenue was {figure:revenue}.", "citations": [pages[0]["citation"]]}]
+    again = run(draft_memo_section, context, DraftArguments(section="ratios", claims=fixed))
+    problems = again.result.get("problems", [])
+    assert "claim 1 uses figure revenue but does not cite its page" not in problems
+    assert "claim 1 cites a page that was not read in this run" not in problems

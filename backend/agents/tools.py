@@ -43,6 +43,7 @@ from agents.claims import (
     citation_count_problems,
     cited_pages,
     cited_ratios,
+    found_figure,
     cites_case,
     guard_problems,
     is_known_placeholder,
@@ -689,22 +690,31 @@ def next_step(context: RunContext) -> str:
 
 # The page each figure named in a "does not cite its page" problem must cite, built
 # from the engine's figures, never from the model's text (Gemini retest, 2026-12-24).
-def figure_pages_to_cite(problems: list[str], analysis: Analysis) -> list[dict]:
+# It is the same figure the check uses (found_figure), and the page is marked as read,
+# as get_figures does, so citing it is accepted (PR 42 review).
+def figure_pages_to_cite(
+    session: Session, context: RunContext, problems: list[str], analysis: Analysis
+) -> list[dict]:
     pages = []
-    for figure in analysis.figures:
-        if figure.status != "found" or figure.document_id is None:
+    for name in FIGURE_PLACEHOLDERS:
+        problem_words = f"uses figure {name} but does not cite its page"
+        if not any_problem_has(problems, problem_words):
             continue
-        problem_words = f"uses figure {figure.name} but does not cite its page"
-        for problem in problems:
-            if problem_words not in problem:
-                continue
-            entry = {
-                "figure": figure.name,
-                "citation": {"document_id": str(figure.document_id), "page": figure.page_number},
-            }
-            if entry not in pages:
-                pages.append(entry)
+        figure = found_figure(analysis, name)
+        if figure is None:
+            continue
+        remember_page(session, context, figure.document_id, figure.filename, figure.page_number)
+        citation = {"document_id": str(figure.document_id), "page": figure.page_number}
+        pages.append({"figure": name, "citation": citation})
     return pages
+
+
+# True when one of the problems holds the words.
+def any_problem_has(problems: list[str], words: str) -> bool:
+    for problem in problems:
+        if words in problem:
+            return True
+    return False
 
 
 def refused_draft(
@@ -743,7 +753,7 @@ def draft_memo_section(
     problems = check_section(section, arguments.claims, facts, "agent")
     if len(problems) > 0:
         example = worked_example(section, context)
-        figure_pages = figure_pages_to_cite(problems, facts.analysis)
+        figure_pages = figure_pages_to_cite(session, context, problems, facts.analysis)
         return refused_draft(section, problems, example, figure_pages)
 
     claims = []
