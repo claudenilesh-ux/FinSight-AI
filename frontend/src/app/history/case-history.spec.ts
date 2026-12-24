@@ -199,7 +199,7 @@ it('says so when the history could not be loaded, and "Try again" loads it again
   api.answerLast([makeEvent(1, 'case_created')]);
   fixture.detectChanges();
   expect(labels(panel)).toEqual(['Case created']);
-  expect(panel.querySelector('.error')!.textContent!.trim()).toBe('');
+  expect(panel.querySelector('.error')).toBeNull();
 });
 
 it('"Show older" loads the next 50 and skips events already shown', () => {

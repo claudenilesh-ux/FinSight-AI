@@ -31,7 +31,9 @@
       </ol>
     }
 
-    <p role="alert" class="error older-error">{{ olderError() }}</p>
+    @if (olderError()) {
+      <p role="alert" class="error older-error">{{ olderError() }}</p>
+    }
     @if (hasOlder()) {
       <button
         type="button"

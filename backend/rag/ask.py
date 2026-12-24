@@ -467,9 +467,10 @@ def ask_events(
                 question, route.kind, trace_id, "unavailable", reason="case_not_found"
             )
             outcome = Outcome(answer)
-        log_ask(case_id, outcome, started)
-        # No answer is shown without its record.
+        # No answer is shown without its record. Record first, so the log line is
+        # written only for an answer that is really sent.
         record_question(case_id, outcome.answer)
+        log_ask(case_id, outcome, started)
         yield answer_event(outcome.answer)
     except Exception as error:
         # Only the type of the error: its message could hold document or question text.

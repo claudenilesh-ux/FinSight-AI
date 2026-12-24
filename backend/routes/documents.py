@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 import pymupdf
 from fastapi import APIRouter, HTTPException, Response, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from ai.cache import clear_case_cache
@@ -186,10 +186,14 @@ def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Res
     # The database deletes the pages too (ON DELETE CASCADE, see DocumentRow.pages).
     # This works in every status, even while the worker is reading the file: its save
     # then finds no document and gives up (jobs/documents.py).
-    session.delete(document)
-    record_event(
-        session, case_id, "document_deleted", subject_id=document.id, detail=document.filename
-    )
+    filename = document.filename
+    deleted = session.execute(delete(DocumentRow).where(DocumentRow.id == document.id))
+    # Two deletes at the same moment: only the first one removes the row. The second
+    # finds nothing left, so it answers 404 and writes no event.
+    if deleted.rowcount == 0:
+        session.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found")
+    record_event(session, case_id, "document_deleted", subject_id=document_id, detail=filename)
     session.commit()
     # Spec 11b: cached answers may hold the deleted file's text, so the case's cached
     # answers go too. Other cases' answers stay.

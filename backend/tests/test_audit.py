@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,7 +23,7 @@ from ai.gateway import (
     ModelUnavailableError,
 )
 from database.connection import engine
-from database.tables import AuditEventRow, CaseRow
+from database.tables import AuditEventRow, CaseRow, DocumentRow
 from test_ask import BANK_QUESTION, ask, ask_events, indexed_case  # noqa: F401 (fixture)
 from test_documents import SAMPLE, client, make_pdf, new_case, set_status, upload
 from test_explanations import dubai_star_case, explain, mock  # noqa: F401 (fixture)
@@ -218,6 +218,26 @@ def test_deleting_a_document_still_being_read_writes_one_event():
     set_status(document_id, "processing")
     assert client.delete(f"/cases/{case_id}/documents/{document_id}").status_code == 204
     assert actions_of(events_of(case_id)).count("document_deleted") == 1
+
+
+# Two deletes at the same moment: the other request removes the row after this one
+# has found it. This one must answer 404 and write no second event.
+def test_a_delete_that_lost_the_race_is_404_and_writes_no_event(monkeypatch):
+    case_id = new_case()
+    document_id = upload(case_id, SAMPLE).json()["id"]
+    real_find = routes.documents.find_document
+
+    def find_then_lose_the_race(session, case_id, document_id):
+        document = real_find(session, case_id, document_id)
+        with Session(engine) as other:
+            other.execute(delete(DocumentRow).where(DocumentRow.id == document_id))
+            other.commit()
+        return document
+
+    monkeypatch.setattr(routes.documents, "find_document", find_then_lose_the_race)
+    response = client.delete(f"/cases/{case_id}/documents/{document_id}")
+    assert response.status_code == 404
+    assert actions_of(events_of(case_id)) == ["document_uploaded", "case_created"]
 
 
 def test_a_missing_document_or_case_delete_writes_no_event():

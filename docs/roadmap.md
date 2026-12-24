@@ -10,7 +10,7 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 ## Phase 2: Finish the foundations
 - Include the requested loan in debt service coverage.
 - Authentication (local users, hashed passwords, JWT), case ownership, role checks (analyst, reviewer).
-- Audit log for views, uploads, runs and approvals.
+- Audit log for views, uploads, runs and approvals. **Done without login** (spec 02b): every action that changes a case, starts AI work or asks the AI is recorded, append-only, with the actor `analyst`; views are not recorded.
 - `/health` checks the database; document delete; case list paging.
 - **Concepts:** API security, data ownership, auditability.
 - **Done when:** a user cannot see another user's case (test), every action is in the audit log.
