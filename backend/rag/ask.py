@@ -30,6 +30,7 @@ from ai.gateway import (
 )
 from ai.prompts import load_prompt
 from ai.providers import Embedder, Provider
+from audit import record_event
 from database.connection import DATABASE_DOWN, DATABASE_DOWN_ERRORS, engine
 from rag.answers import ASK_SOURCES, PROMPT_NAME, answer_from_documents, answer_parts
 from rag.ratio_answers import failed_sentence, processing_sentence, ratio_answer
@@ -404,6 +405,21 @@ def log_ask(case_id: UUID, outcome: Outcome, started: float) -> None:
     )
 
 
+# ---------- The audit log (spec 02b, R9) ----------
+
+
+# Writes the "question_asked" event in its own short session, just before the answer is
+# sent. Only the final status word is kept, never the question. An answer for a case
+# that no longer exists writes nothing. If the write fails, the error goes up to
+# ask_events, which then sends the "error" event instead of the answer.
+def record_question(case_id: UUID, answer: Answer) -> None:
+    if answer.reason == "case_not_found":
+        return
+    with Session(engine) as audit_session:
+        record_event(audit_session, case_id, "question_asked", detail=answer.status)
+        audit_session.commit()
+
+
 # ---------- The stream ----------
 
 
@@ -452,6 +468,8 @@ def ask_events(
             )
             outcome = Outcome(answer)
         log_ask(case_id, outcome, started)
+        # No answer is shown without its record.
+        record_question(case_id, outcome.answer)
         yield answer_event(outcome.answer)
     except Exception as error:
         # Only the type of the error: its message could hold document or question text.

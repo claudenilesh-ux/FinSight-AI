@@ -1,10 +1,11 @@
 # The endpoints for cases: create one, list them, open one, and get its results.
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
+from audit import record_event
 from calculations.loan import loan_payments
 from calculations.ratios import analyse
 from checks.document_checks import check_document
@@ -23,16 +24,19 @@ router = APIRouter()
 # and session is our connection to the database.
 @router.post("/cases", status_code=status.HTTP_201_CREATED, response_model=Case)
 def create_case(new_case: CaseCreate, session: DbSession) -> CaseRow:
-    # Turn the checked input into a database row.
+    # Turn the checked input into a database row. The id is set here, so the audit
+    # event below can name the case before anything is saved.
     case = CaseRow(
+        id=uuid4(),
         company_name=new_case.company_name,
         requested_amount=new_case.requested_amount,
         currency=new_case.currency,
         loan_months=new_case.loan_months,
         interest_rate=new_case.interest_rate,
     )
-    # add() prepares the row. commit() really saves it.
+    # add() prepares the row. commit() really saves it, together with its audit event.
     session.add(case)
+    record_event(session, case.id, "case_created", subject_id=case.id)
     session.commit()
     return case
 

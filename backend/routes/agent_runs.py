@@ -25,6 +25,7 @@ from agents.review_agents import (
 )
 from agents.safeguards import STEP_BUDGET_START
 from agents.store import end_run
+from audit import record_event
 from database.connection import DbSession
 from database.tables import AgentRunRow, AgentStepRow, AgentTaskRow, MemoRow
 from jobs.queue import JobQueue
@@ -212,11 +213,13 @@ def first_step_budget(kind: str) -> int:
     return STEP_BUDGET_START
 
 
-# Inserts the queued run of this kind ("single" or "review"), for both POST routes.
+# Inserts the queued run of this kind ("single" or "review"), for both POST routes,
+# with its audit event (spec 02b): action is "memo_run_started" or "review_run_started".
 # Two requests at the same moment: the database lets only one in, whatever their kinds
-# (one queued or running run per case), and the other gets 409.
-def insert_run(session: DbSession, case_id: UUID, kind: str) -> AgentRunRow:
+# (one queued or running run per case), and the other gets 409 and writes no event.
+def insert_run(session: DbSession, case_id: UUID, kind: str, action: str) -> AgentRunRow:
     run = AgentRunRow(
+        id=uuid4(),
         case_id=case_id,
         kind=kind,
         status="queued",
@@ -225,6 +228,7 @@ def insert_run(session: DbSession, case_id: UUID, kind: str) -> AgentRunRow:
     )
     session.add(run)
     try:
+        record_event(session, case_id, action, subject_id=run.id)
         session.commit()
     except IntegrityError as error:
         session.rollback()
@@ -245,7 +249,7 @@ def start_agent_run(case_id: UUID, session: DbSession, queue: JobQueue) -> Agent
     get_case(case_id, session)
 
     # Step 2: the queued run (409 when one is already queued or running).
-    run = insert_run(session, case_id, "single")
+    run = insert_run(session, case_id, "single", "memo_run_started")
 
     # Step 3: the job. Without the queue nothing would ever run it, so it ends at once.
     if not queue.enqueue_agent_run(run.id):

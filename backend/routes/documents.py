@@ -6,7 +6,7 @@
 import hashlib
 import logging
 from pathlib import PurePath
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pymupdf
 from fastapi import APIRouter, HTTPException, Response, UploadFile, status
@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ai.cache import clear_case_cache
+from audit import record_event
 from database.connection import DbSession
 from database.tables import CaseRow, DocumentRow, PageRow
 from jobs.queue import JobQueue
@@ -28,6 +29,8 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 # the separators between parts. We allow 64 KB for that, so a file of exactly 10 MB fits.
 # If a request is bigger than this, FastAPI stops reading it and answers 413.
 MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64 * 1024
+# The database rule that refuses the same file twice in one case.
+SAME_FILE_CONSTRAINT = "uq_case_documents_case_file"
 TOO_BIG = "The file is larger than 10 MB."
 READ_LATER = "The PDF could not be read right now. Try again."
 
@@ -48,6 +51,15 @@ def find_document(session: DbSession, case_id: UUID, document_id: UUID) -> Docum
     if document is None or document.case_id != case_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found")
     return document
+
+
+# True when the error is the "same file twice" rule. Any other refusal (such as a
+# refused audit row) is not a duplicate and must not be shown as one (spec 02b, R2).
+def is_same_file_error(error: IntegrityError) -> bool:
+    diagnostics = getattr(error.orig, "diag", None)
+    if diagnostics is None:
+        return False
+    return diagnostics.constraint_name == SAME_FILE_CONSTRAINT
 
 
 # Get a safe name to show on the screen. We never use it as a path on disk.
@@ -101,7 +113,9 @@ def upload_document(
 
     # Step 2: prepare the row for the document. The page count and the pages without
     # text stay empty until the worker has read the pages.
+    # The id is set here, so the audit event can name the document.
     document = DocumentRow(
+        id=uuid4(),
         case_id=case_id,
         filename=clean_filename(file.filename),
         # A fingerprint of the file, so we notice when the same file is sent twice.
@@ -114,15 +128,21 @@ def upload_document(
         status="queued",
     )
 
-    # Step 3: save it.
+    # Step 3: save it, together with its audit event (spec 02b).
     session.add(document)
+    record_event(
+        session, case_id, "document_uploaded", subject_id=document.id, detail=document.filename
+    )
     try:
         session.commit()
-    # The database refused the row, because this case already has the same file.
     except IntegrityError as error:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="This file is already attached to the case."
-        ) from error
+        session.rollback()
+        # The database refused the row, because this case already has the same file.
+        if is_same_file_error(error):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="This file is already attached to the case."
+            ) from error
+        raise
 
     # Step 4: ask the worker to read it. Only after the commit, so the worker always
     # finds the row. If Redis is down, the document stays "queued" and the worker's
@@ -167,6 +187,9 @@ def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Res
     # This works in every status, even while the worker is reading the file: its save
     # then finds no document and gives up (jobs/documents.py).
     session.delete(document)
+    record_event(
+        session, case_id, "document_deleted", subject_id=document.id, detail=document.filename
+    )
     session.commit()
     # Spec 11b: cached answers may hold the deleted file's text, so the case's cached
     # answers go too. Other cases' answers stay.

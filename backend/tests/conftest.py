@@ -99,6 +99,7 @@ def empty_tables():
         connection.execute(text("TRUNCATE credit_cases CASCADE"))
         empty_checkpoint_tables(connection)
         empty_eval_tables(connection)
+        empty_audit_events(connection)
 
 
 # LangGraph's checkpoint tables (spec 08b, R4) have no foreign key to credit_cases,
@@ -119,6 +120,16 @@ def empty_eval_tables(connection) -> None:
     if exists is None:
         return
     connection.execute(text("TRUNCATE eval_runs CASCADE"))
+
+
+# The audit log (spec 02b) has no foreign key to credit_cases, and its trigger refuses
+# DELETE, so it is emptied with TRUNCATE (row triggers do not fire on it). The migration
+# tests downgrade below spec 02b, where the table does not exist, so check first.
+def empty_audit_events(connection) -> None:
+    exists = connection.scalar(text("SELECT to_regclass('audit_events')"))
+    if exists is None:
+        return
+    connection.execute(text("TRUNCATE audit_events"))
 
 
 # Every test gets a fake queue instead of Redis (spec 04). It writes down the ids of

@@ -9,11 +9,13 @@ from uuid import UUID, uuid4
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     ARRAY,
+    BigInteger,
     CheckConstraint,
     Computed,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     LargeBinary,
@@ -684,3 +686,63 @@ class EvalScoreRow(Base):
     higher_is_better: Mapped[bool]
     # Whether the value reached its pass mark; empty without a pass mark.
     passed: Mapped[bool | None]
+
+
+# ---------- Audit log (spec 02b) ----------
+
+# The fixed action words of the audit log (spec 02b, R2). The migration writes the same
+# list by hand.
+AUDIT_ACTIONS = [
+    "case_created",
+    "document_uploaded",
+    "document_deleted",
+    "explanation_asked",
+    "question_asked",
+    "memo_run_started",
+    "review_run_started",
+    "memo_edited",
+    "memo_approved",
+    "memo_rejected",
+]
+
+
+def quoted_list(values: list) -> str:
+    quoted = []
+    for value in values:
+        quoted.append(f"'{value}'")
+    return ", ".join(quoted)
+
+
+class AuditEventRow(Base):
+    """One action on a case. Append-only: a trigger refuses UPDATE and DELETE (R4).
+
+    case_id is not a foreign key on purpose: the history outlives the case.
+    """
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("seq", name="uq_audit_events_seq"),
+        CheckConstraint("actor = 'analyst'", name="ck_audit_events_actor"),
+        CheckConstraint(
+            f"action IN ({quoted_list(AUDIT_ACTIONS)})", name="ck_audit_events_action"
+        ),
+        CheckConstraint("char_length(detail) <= 255", name="ck_audit_events_detail_length"),
+        Index("ix_audit_events_case_seq", "case_id", "seq"),
+    )
+
+    # Set in Python, so the id is known before the insert.
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    # The order of the events: the database counts up by itself.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    case_id: Mapped[UUID]
+    # The moment of the insert itself, not the start of the transaction.
+    happened_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("clock_timestamp()")
+    )
+    # Always "analyst": there is no login.
+    actor: Mapped[str] = mapped_column(Text, default="analyst")
+    action: Mapped[str] = mapped_column(Text)
+    # The case, document, run or memo the action was about.
+    subject_id: Mapped[UUID | None]
+    # A short note: a file name, a ratio and its outcome, an ask's status or a reviewer.
+    detail: Mapped[str | None] = mapped_column(Text)
