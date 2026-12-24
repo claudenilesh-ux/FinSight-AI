@@ -119,13 +119,24 @@ def picture_share(page: pymupdf.Page) -> float:
     return covered / (GRID * GRID)
 
 
-# True when the page has no text layer at all and pictures cover at least half of it.
-# The text is checked first: a page with any text is read as usual, never by OCR.
-# A page with a long content stream or many drawn shapes is not a scan either.
+# True when the page is only pictures: no text layer at all, and pictures cover at
+# least half of it. The cheap checks come first, so the plan stays quick on any file
+# (PR 36 review: a form drawn on every page made the plan take 1 s a page):
+#   1. no picture in the page's resources: not a scan (most text and vector pages);
+#   2. a form (a drawing kept apart and reused): not a scan, since its content is not
+#      in the page's own content stream and could be very long;
+#   3. a content stream longer than MAX_SCAN_CONTENT_BYTES: not a scan;
+#   4. any text: not a scan, read as usual;
+#   5. more than MAX_SCAN_DRAWINGS drawn shapes: not a scan;
+#   6. the share of the page the pictures cover.
 def is_scan_page(page: pymupdf.Page) -> bool:
-    if page.get_text().strip() != "":
+    if len(page.get_images()) == 0:
+        return False
+    if len(page.get_xobjects()) > 0:
         return False
     if len(page.read_contents()) > MAX_SCAN_CONTENT_BYTES:
+        return False
+    if page.get_text().strip() != "":
         return False
     if len(page.get_cdrawings()) > MAX_SCAN_DRAWINGS:
         return False

@@ -768,3 +768,71 @@ def test_the_scanned_sample_is_small_with_three_picture_pages_and_no_text():
             assert page.get_text().strip() == ""
             assert picture_share(page) == 1.0
             assert len(page.get_cdrawings()) == 0
+
+
+# ---------- The plan stays quick (PR 36 review) ----------
+
+
+# A page that draws one shared form of many small triangles, with no text.
+def pages_drawing_one_form(page_count: int, triangles: int, with_picture: bool) -> bytes:
+    document = pymupdf.open()
+    lines = []
+    for number in range(triangles):
+        x = (number * 7) % 590
+        y = (number * 13) % 840
+        lines.append(f"{x} {y} m {x + 2} {y} l {x} {y + 2} l h f")
+    form = document.get_new_xref()
+    document.update_object(form, "<< /Type /XObject /Subtype /Form /BBox [0 0 595 842] >>")
+    document.update_stream(form, "\n".join(lines).encode())
+    for _ in range(page_count):
+        page = document.new_page(width=A4[0], height=A4[1])
+        if with_picture:
+            white = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 50, 50), False)
+            white.clear_with(255)
+            page.insert_image(page.rect, pixmap=white)
+        resources = document.xref_get_key(page.xref, "Resources")
+        if resources[0] == "xref":
+            holder = int(resources[1].split()[0])
+            document.xref_set_key(holder, "XObject/Fm0", f"{form} 0 R")
+        else:
+            document.xref_set_key(page.xref, "Resources/XObject/Fm0", f"{form} 0 R")
+        drawing = document.get_new_xref()
+        document.update_object(drawing, "<<>>")
+        document.update_stream(drawing, b"/Fm0 Do")
+        kind, value = document.xref_get_key(page.xref, "Contents")
+        if kind == "array":
+            contents = value.rstrip("]") + f" {drawing} 0 R]"
+        elif kind == "xref":
+            contents = f"[{value} {drawing} 0 R]"
+        else:
+            contents = f"[{drawing} 0 R]"
+        document.xref_set_key(page.xref, "Contents", contents)
+    content = document.tobytes(deflate=True)
+    document.close()
+    return content
+
+
+@pytest.mark.parametrize("with_picture", [False, True])
+def test_the_plan_is_quick_on_pages_that_draw_a_large_form(with_picture):
+    content = pages_drawing_one_form(20, 200_000, with_picture)
+    with pymupdf.open(stream=content, filetype="pdf") as pdf:
+        assert len(pdf[0].get_xobjects()) == 1
+        started = time.perf_counter()
+        plan = ocr_plan(pdf, True)
+        assert time.perf_counter() - started < 1
+    assert plan == {}
+
+
+def test_a_page_without_a_picture_is_not_a_scan_before_its_text_is_read(monkeypatch):
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=A4[0], height=A4[1])
+        page.draw_rect(pymupdf.Rect(50, 50, 300, 300), fill=(0, 0, 0))
+        read = []
+
+        def counting_get_text(*arguments, **keywords):
+            read.append(1)
+            return ""
+
+        monkeypatch.setattr(page, "get_text", counting_get_text)
+        assert is_scan_page(page) is False
+        assert read == []
