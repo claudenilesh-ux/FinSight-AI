@@ -161,6 +161,57 @@ export interface Analysis {
   documents_failed: number;
 }
 
+// ---------- Figures over the years (spec 13a) ----------
+
+// The amount of one figure in one year, and the page it was read from.
+export interface TrendPoint {
+  year: number;
+  amount: string;
+  document_id: string;
+  filename: string;
+  page_number: number;
+}
+
+// How a figure moved from its oldest to its latest year. The API works it out.
+export interface TrendChange {
+  from_year: number;
+  to_year: number;
+  /** Such as '31.3' or '-23.8'. null when the oldest amount is 0. */
+  percent: string | null;
+  direction: 'up' | 'down' | 'flat';
+}
+
+// A year that is not drawn, and why. year is null when the problem is about all years.
+export interface SkippedYear {
+  year: number | null;
+  problem: string;
+}
+
+// One figure with at least two years, oldest year first.
+export interface FigureTrend {
+  name: string;
+  currency: string | null;
+  points: TrendPoint[];
+  change: TrendChange;
+  skipped: SkippedYear[];
+}
+
+// A figure that has years in the documents, but fewer than two that could be drawn.
+export interface SkippedFigure {
+  name: string;
+  skipped: SkippedYear[];
+}
+
+// All figures of one case over the years.
+export interface CaseTrends {
+  figures: FigureTrend[];
+  skipped_figures: SkippedFigure[];
+  /** Documents still waiting or being read. Their years are not included yet. */
+  documents_processing: number;
+  /** Documents that failed. They are left out. */
+  documents_failed: number;
+}
+
 // One source of an explanation: a PDF page that holds a figure the ratio uses.
 export interface ExplanationSource {
   document_id: string;
@@ -560,6 +611,11 @@ export class CasesApi {
       `/api/cases/${caseId}/ratios/${ratioName}/explanation`,
       null,
     );
+  }
+
+  // How each figure moved over the years of the statements (spec 13a).
+  getCaseTrends(caseId: string): Observable<CaseTrends> {
+    return this.http.get<CaseTrends>(`/api/cases/${caseId}/trends`);
   }
 
   // ---------- The agent and the credit memo (spec 07) ----------

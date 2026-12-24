@@ -2,7 +2,7 @@
   "accepted_drops": [],
   "embedding_model": "mock-hash-v1",
   "format": 1,
-  "git_commit": "83b192e151b405703b5d85853d329f8061d3348a",
+  "git_commit": "51628608ce6804f821cab6ee97a9beb440f48da5",
   "llm_model": "mock",
   "metrics": [
     {
@@ -206,7 +206,7 @@
       "value": 2070.0
     },
     {
-      "detail": "6 of 6",
+      "detail": "8 of 8",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -214,12 +214,12 @@
       "value": 1.0
     },
     {
-      "detail": "6",
+      "detail": "8",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "correctness",
-      "value": 6.0
+      "value": 8.0
     },
     {
       "detail": "18 of 18",
@@ -238,7 +238,7 @@
       "value": 18.0
     },
     {
-      "detail": "14 of 14",
+      "detail": "18 of 18",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -246,12 +246,12 @@
       "value": 1.0
     },
     {
-      "detail": "14",
+      "detail": "18",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "end_to_end",
-      "value": 14.0
+      "value": 18.0
     },
     {
       "detail": "7 of 7",
@@ -846,10 +846,10 @@
     "explain_ratio": 1,
     "judge_memo": 1,
     "judge_pair": 1,
-    "memo_writer": 2,
+    "memo_writer": 3,
     "profit_and_loss_analyst": 1,
     "rewrite_memo": 1,
-    "risk_analyst": 2
+    "risk_analyst": 3
   },
   "provider": "mock"
 }

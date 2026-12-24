@@ -1,7 +1,7 @@
 # Finds financial figures, such as revenue, in the text of the PDFs. No AI is used.
 #
 # How to read this file: start at the bottom.
-#   1. read_figure   gives the final answer for one figure
+#   1. read_figure   gives the final answer for one figure (read_figure_for_year: one year)
 #   2. find_cells    finds every place on one page where that figure appears
 #   3. the small functions above them each do one simple job
 #
@@ -235,25 +235,56 @@ def fullest_period(cells: list[Cell]) -> Period:
     return cells[0].period
 
 
-# Find one figure in all the pages of a case. The latest year is used.
-def read_figure(name: str, pages: list[PageText]) -> Figure:
-    # Step 1: find every place where the figure appears.
+# Every place where one figure appears, in all the pages of a case.
+def find_all_cells(name: str, pages: list[PageText]) -> list[Cell]:
     all_cells = []
     for page in pages:
         all_cells.extend(find_cells(name, page))
+    return all_cells
+
+
+# The latest year of the places, or None when no place has a year.
+def latest_year_of(cells: list[Cell]) -> int | None:
+    latest_year = None
+    for cell in cells:
+        if cell.year is None:
+            continue
+        if latest_year is None or cell.year > latest_year:
+            latest_year = cell.year
+    return latest_year
+
+
+# Find one figure in all the pages of a case. The latest year is used.
+def read_figure(name: str, pages: list[PageText]) -> Figure:
+    all_cells = find_all_cells(name, pages)
+    return figure_for_year(name, all_cells, latest_year_of(all_cells))
+
+
+# Find one figure for one year, such as revenue in 2023 (spec 13a, R1).
+def read_figure_for_year(name: str, pages: list[PageText], year: int | None) -> Figure:
+    all_cells = find_all_cells(name, pages)
+    return figure_for_year(name, all_cells, year)
+
+
+# The answer for one figure and one year, from every place where the figure appears.
+def figure_for_year(name: str, all_cells: list[Cell], year: int | None) -> Figure:
+    # Step 1: was the figure found anywhere?
     if len(all_cells) == 0:
         return Figure(name=name, status="missing", problem="Not found in the documents.")
 
     # Step 2: find the latest year.
-    years = [cell.year for cell in all_cells if cell.year is not None]
-    latest_year = max(years, default=None)
+    latest_year = latest_year_of(all_cells)
 
-    # Step 3: leave out the older years. We keep places without a year,
-    # so that a possible conflict is reported and not hidden.
+    # Step 3: keep the places of the year asked for. For the latest year we also keep
+    # places without a year, so that a possible conflict is reported and not hidden.
     cells = []
     for cell in all_cells:
-        if cell.year == latest_year or cell.year is None:
+        if cell.year == year:
             cells.append(cell)
+        elif cell.year is None and year == latest_year:
+            cells.append(cell)
+    if len(cells) == 0:
+        return Figure(name=name, status="missing", problem=f"Not found for {year}.")
 
     # Step 4: read each place, and collect the different answers.
     answers = []
@@ -292,7 +323,7 @@ def read_figure(name: str, pages: list[PageText]) -> Figure:
         status="found",
         amount=amount,
         currency=currency,
-        year=latest_year,
+        year=year,
         period=fullest_period(cells),
         document_id=first_page.document_id,
         filename=first_page.filename,

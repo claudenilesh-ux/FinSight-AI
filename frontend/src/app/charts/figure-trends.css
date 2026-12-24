@@ -1,0 +1,138 @@
+/* Styles for "Over the years" only (figure-trends.html). */
+
+section > h2 {
+  margin-bottom: 0.5rem;
+}
+
+/* Two charts next to each other when there is space, otherwise one below the other. */
+.trends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 1.5rem 2rem;
+}
+
+.trend,
+.skipped-figure {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.skipped-figure {
+  margin-top: 1rem;
+}
+
+h3 {
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+ol,
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.about {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* One column per year, all the same width. */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.column {
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  min-width: 0;
+  text-align: center;
+}
+
+.amount {
+  max-width: 100%;
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* The room above the zero line. Its bottom edge is the zero line. */
+.above {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  border-bottom: 1px solid var(--ink);
+}
+
+/* The room below the zero line, for losses. */
+.below {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 100%;
+}
+
+.bar {
+  width: min(2.5rem, 70%);
+  background: var(--chart-has);
+  border-radius: 0.1875rem 0.1875rem 0 0;
+  transform-origin: bottom;
+  animation: grow var(--slow) var(--ease) backwards;
+}
+
+.bar.negative {
+  background: var(--chart-owes);
+  border-radius: 0 0 0.1875rem 0.1875rem;
+  transform-origin: top;
+}
+
+/* An amount of exactly zero: a thin dark line on the zero line. */
+.bar.zero {
+  background: var(--ink);
+  border-radius: 0;
+}
+
+@keyframes grow {
+  from {
+    scale: 1 0;
+  }
+}
+
+.year {
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.change {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.skipped {
+  display: grid;
+  gap: 0.125rem;
+  color: var(--review);
+  font-size: 0.8125rem;
+}
+
+.processing,
+.failed {
+  margin-top: 1rem;
+  font-size: 0.875rem;
+}
+
+.failed {
+  color: var(--review);
+}

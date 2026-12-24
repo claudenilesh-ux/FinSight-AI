@@ -86,6 +86,43 @@
     "warnings": 0
   },
   {
+    "name": "3-year profit and loss alone: the latest year as the 2025 file (spec 13a, R8)",
+    "case": {"company_name": "Dubai Star Trading LLC"},
+    "upload": ["dubai-star-profit-and-loss-3-years.pdf"],
+    "ratios": {
+      "debt_service_coverage": null,
+      "debt_service_coverage_with_new_loan": null,
+      "current_ratio": null,
+      "overdue_share": null,
+      "debt_to_equity": null,
+      "net_profit_margin": "13.33"
+    },
+    "needs_review": [],
+    "figures": {"revenue": "4200000", "net_profit": "560000"},
+    "warnings": 0
+  },
+  {
+    "name": "3-year profit and loss with the three 2025 PDFs: no ratio changes (spec 13a, R8)",
+    "case": {"company_name": "Dubai Star Trading LLC"},
+    "upload": [
+      "dubai-star-profit-and-loss-3-years.pdf",
+      "dubai-star-balance-sheet-2025.pdf",
+      "dubai-star-profit-and-loss-2025.pdf",
+      "dubai-star-cash-flow-2025.pdf"
+    ],
+    "ratios": {
+      "debt_service_coverage": "1.89",
+      "debt_service_coverage_with_new_loan": "1.40",
+      "current_ratio": "2.33",
+      "overdue_share": "7.50",
+      "debt_to_equity": "0.88",
+      "net_profit_margin": "13.33"
+    },
+    "needs_review": [],
+    "figures": {"revenue": "4200000", "net_profit": "560000"},
+    "warnings": 0
+  },
+  {
     "name": "loan without interest: 100,000 / 36 = 2,777.78 a month",
     "case": {"requested_amount": "100000", "interest_rate": "0"},
     "upload": [],

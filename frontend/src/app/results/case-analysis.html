@@ -31,6 +31,13 @@
     <app-case-charts [charts]="analysis.value().charts" [ratios]="analysis.value().ratios" />
   </section>
 
+  <!-- How each figure moved over the years. It shows nothing when there is only one year. -->
+  @if (trends.error()) {
+    <p role="alert" class="error trends-error">{{ trendsError() }}</p>
+  } @else if (trends.hasValue()) {
+    <app-figure-trends [trends]="trends.value()" />
+  }
+
   <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
   <section class="panel" aria-labelledby="ratios">
     <h2 id="ratios">Ratios</h2>

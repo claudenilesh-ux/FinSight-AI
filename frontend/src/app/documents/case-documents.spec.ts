@@ -59,6 +59,9 @@ const NOTHING = {
   documents_processing: 0,
 };
 
+// The results also ask for the trends of the same case (spec 13a): none here.
+const NO_TRENDS = { figures: [], skipped_figures: [], documents_processing: 0, documents_failed: 0 };
+
 describe('CaseDocuments', () => {
   let fixture: ComponentFixture<CaseDocuments>;
   let http: HttpTestingController;
@@ -94,6 +97,10 @@ describe('CaseDocuments', () => {
   // Answer one waiting request, then update the screen.
   async function reply(url: string, body: object) {
     http.expectOne({ method: 'GET', url }).flush(body);
+    if (url.endsWith('/analysis')) {
+      const trends = url.replace('/analysis', '/trends');
+      http.expectOne({ method: 'GET', url: trends }).flush(NO_TRENDS);
+    }
     await render();
   }
 

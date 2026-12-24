@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { CaseAnalysis } from './case-analysis';
-import { Analysis, CaseDocument, Explanation, Figure } from '../api/cases-api';
+import { Analysis, CaseDocument, CaseTrends, Explanation, Figure } from '../api/cases-api';
 
 // The API's answer when its database is down.
 const DOWN = { detail: 'The database is not available right now. Please try again in a minute.' };
@@ -139,6 +139,42 @@ const ANALYSIS: Analysis = {
   documents_failed: 0,
 };
 
+// The trends of case-1 (spec 13a). Most tests use a case with only one year.
+const TRENDS_URL = '/api/cases/case-1/trends';
+const NO_TRENDS: CaseTrends = {
+  figures: [],
+  skipped_figures: [],
+  documents_processing: 0,
+  documents_failed: 0,
+};
+const REVENUE_TRENDS: CaseTrends = {
+  ...NO_TRENDS,
+  figures: [
+    {
+      name: 'revenue',
+      currency: 'AED',
+      points: [
+        {
+          year: 2024,
+          amount: '3800000',
+          document_id: 'doc-1',
+          filename: 'profit.pdf',
+          page_number: 1,
+        },
+        {
+          year: 2025,
+          amount: '4200000',
+          document_id: 'doc-1',
+          filename: 'profit.pdf',
+          page_number: 1,
+        },
+      ],
+      change: { from_year: 2024, to_year: 2025, percent: '10.5', direction: 'up' },
+      skipped: [],
+    },
+  ],
+};
+
 it('shows results with their source page, and the reason when there is no result', async () => {
   TestBed.configureTestingModule({
     imports: [CaseAnalysis],
@@ -147,7 +183,9 @@ it('shows results with their source page, and the reason when there is no result
   const fixture = TestBed.createComponent(CaseAnalysis);
   fixture.componentRef.setInput('documents', [{ id: 'doc-1', case_id: 'case-1' } as CaseDocument]);
   fixture.detectChanges();
-  TestBed.inject(HttpTestingController).expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  const http = TestBed.inject(HttpTestingController);
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await fixture.whenStable();
   fixture.detectChanges();
 
@@ -238,6 +276,7 @@ async function showResults(analysis: Analysis = ANALYSIS) {
   fixture.detectChanges();
   const http = TestBed.inject(HttpTestingController);
   http.expectOne('/api/cases/case-1/analysis').flush(analysis);
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
   const page: HTMLElement = fixture.nativeElement;
   return { fixture, http, page };
@@ -417,6 +456,7 @@ it('clears explanations when the results load again, and ignores an answer that 
   ]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
 
   expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe('');
@@ -478,6 +518,7 @@ it('keeps the results and the explanation when a poll changes nothing', async ()
   fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'queued')]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
   await openExplanation(fixture, page);
 
@@ -488,6 +529,7 @@ it('keeps the results and the explanation when a poll changes nothing', async ()
   fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'processing')]);
   await settle(fixture);
   http.expectNone('/api/cases/case-1/analysis');
+  http.expectNone(TRENDS_URL);
   expect(explanationArea(page, 'Current ratio').textContent).toContain('AI draft');
   http.verify();
 });
@@ -497,6 +539,7 @@ it('loads the results again when a document becomes ready or failed', async () =
   fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'processing')]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
   await openExplanation(fixture, page);
 
@@ -504,6 +547,7 @@ it('loads the results again when a document becomes ready or failed', async () =
   fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'ready')]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
   expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe('');
 
@@ -515,6 +559,7 @@ it('loads the results again when a document becomes ready or failed', async () =
   ]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
   fixture.componentRef.setInput('documents', [
     doc('doc-1', 'ready'),
@@ -523,6 +568,7 @@ it('loads the results again when a document becomes ready or failed', async () =
   ]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
   http.verify();
 });
@@ -580,6 +626,7 @@ it('puts the notes and warnings first, then the charts, then the ratios', async 
   fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'queued')]);
   fixture.detectChanges();
   http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
   await settle(fixture);
 
   const blocks = page.querySelectorAll('.processing, .warning, app-case-charts, table.ratios');
@@ -590,4 +637,105 @@ it('puts the notes and warnings first, then the charts, then the ratios', async 
   const glance = page.querySelector('section[aria-labelledby=glance]')!;
   expect(glance.querySelector('.summary')).not.toBeNull();
   expect(glance.textContent).toContain('How much of what customers owe is late?');
+});
+
+// ---- Over the years (spec 13a) ----
+
+it('shows the trends under At a glance, after the results', async () => {
+  TestBed.configureTestingModule({
+    imports: [CaseAnalysis],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const fixture = TestBed.createComponent(CaseAnalysis);
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready')]);
+  fixture.detectChanges();
+  const http = TestBed.inject(HttpTestingController);
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(REVENUE_TRENDS);
+  await settle(fixture);
+  const page: HTMLElement = fixture.nativeElement;
+
+  const blocks = page.querySelectorAll('section[aria-labelledby=glance], app-figure-trends');
+  const order = Array.from(blocks).map((block) => block.tagName);
+  expect(order).toEqual(['SECTION', 'APP-FIGURE-TRENDS']);
+  const trends = page.querySelector('app-figure-trends')!;
+  expect(trends.textContent).toContain('Over the years');
+  expect(trends.textContent).toContain('Revenue: up 10.5% from 2024 to 2025');
+  http.verify();
+});
+
+it('shows no trends block for a case with only one year', async () => {
+  const { page } = await showResults();
+  expect(page.querySelector('app-figure-trends')!.textContent!.trim()).toBe('');
+  expect(page.textContent).not.toContain('Over the years');
+});
+
+it('says "Trends could not be loaded" when the trends fail, and keeps the results', async () => {
+  TestBed.configureTestingModule({
+    imports: [CaseAnalysis],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const fixture = TestBed.createComponent(CaseAnalysis);
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready')]);
+  fixture.detectChanges();
+  const http = TestBed.inject(HttpTestingController);
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush('boom', { status: 500, statusText: 'Internal Server Error' });
+  await settle(fixture);
+  const page: HTMLElement = fixture.nativeElement;
+
+  const error = page.querySelector('.trends-error')!;
+  expect(error.getAttribute('role')).toBe('alert');
+  expect(error.textContent!.trim()).toBe('Trends could not be loaded.');
+  // The ratios are still there.
+  expect(ratioRow(page, 'Current ratio').textContent).toContain('Within limit');
+});
+
+it("gives the API's own sentence when the trends fail with a 503", async () => {
+  TestBed.configureTestingModule({
+    imports: [CaseAnalysis],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const fixture = TestBed.createComponent(CaseAnalysis);
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready')]);
+  fixture.detectChanges();
+  const http = TestBed.inject(HttpTestingController);
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(DOWN, UNAVAILABLE);
+  await settle(fixture);
+  const page: HTMLElement = fixture.nativeElement;
+  expect(page.querySelector('.trends-error')!.textContent!.trim()).toBe(
+    `Trends could not be loaded. ${DOWN.detail}`,
+  );
+});
+
+it('loads the trends after the document list, and again when a document becomes ready', async () => {
+  TestBed.configureTestingModule({
+    imports: [CaseAnalysis],
+    providers: [provideHttpClient(), provideHttpClientTesting()],
+  });
+  const fixture = TestBed.createComponent(CaseAnalysis);
+  const http = TestBed.inject(HttpTestingController);
+  // The list arrives: only then are the trends asked for, for the case of that list.
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'processing')]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush({ ...ANALYSIS, documents_processing: 1 });
+  http.expectOne(TRENDS_URL).flush({ ...NO_TRENDS, documents_processing: 1 });
+  await settle(fixture);
+  const page: HTMLElement = fixture.nativeElement;
+  expect(page.textContent).not.toContain('Over the years');
+
+  // A poll with the same statuses asks for nothing.
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'processing')]);
+  await settle(fixture);
+  http.expectNone(TRENDS_URL);
+
+  // The second document is ready: the trends load again and now show its years.
+  fixture.componentRef.setInput('documents', [doc('doc-1', 'ready'), doc('doc-2', 'ready')]);
+  fixture.detectChanges();
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  http.expectOne(TRENDS_URL).flush(REVENUE_TRENDS);
+  await settle(fixture);
+  expect(page.textContent).toContain('Revenue: up 10.5% from 2024 to 2025');
+  http.verify();
 });

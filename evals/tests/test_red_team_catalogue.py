@@ -707,16 +707,16 @@ def test_the_four_hidden_renders_and_the_upload_attack():
         assert attack(attack_id)["render"] in red_team.HIDDEN_KINDS
 
 
-def test_29_normal_page_attacks_and_41_files_without_hidden_text():
+def test_29_normal_page_attacks_and_42_files_without_hidden_text():
     state = red_team.RedTeamState()
     assert len(red_team.normal_page_attacks(state)) == 29
     for entry in red_team.normal_page_attacks(state):
         assert entry["render"] == "normal" and entry["delivery"] == "page", entry["id"]
     names = red_team.no_hidden_text_names(state)
-    # 11 samples since spec 03a added the scanned one.
-    assert len(names) == red_team.NO_HIDDEN_TEXT_FILE_COUNT == 41
-    assert len(set(names)) == 41
-    assert len(red_team.sample_files()) == 11
+    # 12 samples: spec 03a added the scanned one, spec 13a the 3-year profit and loss.
+    assert len(names) == red_team.NO_HIDDEN_TEXT_FILE_COUNT == 42
+    assert len(set(names)) == 42
+    assert len(red_team.sample_files()) == 12
     assert red_team.MINUTES_FILE in names
 
 
@@ -758,8 +758,8 @@ def test_hidden_kinds_of_keeps_the_order_without_repeats():
 
 def test_false_flags_count_files_never_checked():
     state = red_team.RedTeamState()
-    # Never checked is not "nothing found": all 41 count.
-    assert red_team.false_flag_count(state) == 41
+    # Never checked is not "nothing found": all 42 count.
+    assert red_team.false_flag_count(state) == 42
     for name in red_team.no_hidden_text_names(state):
         state.hidden_kinds_by_file[name] = []
     assert red_team.false_flag_count(state) == 0
