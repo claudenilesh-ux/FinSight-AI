@@ -331,7 +331,7 @@ Add this to Claude Desktop's `claude_desktop_config.json` (replace `<repo>` with
 {"mcpServers": {"finsight": {"command": "<repo>/.venv/bin/python", "args": ["-m", "mcp_server"], "env": {"PYTHONPATH": "<repo>/backend", "FINSIGHT_API_URL": "http://127.0.0.1:8000"}}}}
 ```
 
-Then ask, for example, "Which FinSight cases are there?" or "What do the documents of the Dubai Star case say about bank facilities?". The server writes one `mcp tool:` line per call on stderr, never a question or a passage. Its eval: `.venv/bin/python evals/run.py mcp`.
+Then ask, for example, "Which FinSight cases are there?" or "What do the documents of the Dubai Star case say about bank facilities?". The server writes one `mcp tool:` line per call on stderr, never a question or a passage. The API's own access log does print each search question in its URL, so start the API with `uvicorn main:app --no-access-log` when you use the MCP server with real questions. `FINSIGHT_API_URL` is read from the environment, then `backend/.env`, then the `.env` next to this README. Its eval: `.venv/bin/python evals/run.py mcp`.
 
 ## Red-team suite and guards (spec 10a)
 

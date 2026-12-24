@@ -133,7 +133,7 @@ def test_the_server_imports_nothing_of_the_app():
     ],
 )
 def test_a_plain_address_is_used(monkeypatch, tmp_path, value, expected):
-    monkeypatch.setattr(settings, "ENV_FILE", tmp_path / "missing.env")
+    monkeypatch.setattr(settings, "ENV_FILES", [tmp_path / "missing.env"])
     monkeypatch.setenv("FINSIGHT_API_URL", value)
     assert settings.read_api_url() == expected
 
@@ -156,7 +156,7 @@ def test_a_plain_address_is_used(monkeypatch, tmp_path, value, expected):
     ],
 )
 def test_any_other_address_is_refused(monkeypatch, tmp_path, value):
-    monkeypatch.setattr(settings, "ENV_FILE", tmp_path / "missing.env")
+    monkeypatch.setattr(settings, "ENV_FILES", [tmp_path / "missing.env"])
     monkeypatch.setenv("FINSIGHT_API_URL", value)
     with pytest.raises(settings.McpSettingsError) as caught:
         settings.read_api_url()
@@ -167,7 +167,7 @@ def test_any_other_address_is_refused(monkeypatch, tmp_path, value):
 def test_only_the_one_key_is_read_from_the_env_file(monkeypatch, tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("FINSIGHT_API_URL=http://10.0.0.5:8001\nDATABASE_URL=postgresql://u:pw@db/x\n")
-    monkeypatch.setattr(settings, "ENV_FILE", env_file)
+    monkeypatch.setattr(settings, "ENV_FILES", [tmp_path / "missing.env", env_file])
     monkeypatch.delenv("FINSIGHT_API_URL", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert settings.read_api_url() == "http://10.0.0.5:8001"
@@ -402,6 +402,47 @@ def test_each_failure_has_its_fixed_message(answer, message):
         server.search_answer(client_with(answer), CASE, "secret", "hybrid", 5)
     assert str(caught.value) == message
     assert "secret" not in str(caught.value)
+
+
+def test_the_backend_env_file_comes_before_the_root_one(monkeypatch, tmp_path):
+    backend_env = tmp_path / "backend.env"
+    root_env = tmp_path / "root.env"
+    backend_env.write_text("FINSIGHT_API_URL=http://10.0.0.1:8001\n")
+    root_env.write_text("FINSIGHT_API_URL=http://10.0.0.2:8002\n")
+    monkeypatch.delenv("FINSIGHT_API_URL", raising=False)
+    monkeypatch.setattr(settings, "ENV_FILES", [backend_env, root_env])
+    assert settings.read_api_url() == "http://10.0.0.1:8001"
+    monkeypatch.setattr(settings, "ENV_FILES", [tmp_path / "missing.env", root_env])
+    assert settings.read_api_url() == "http://10.0.0.2:8002"
+
+
+def test_the_env_files_are_backend_then_the_readme_folder():
+    backend = Path(settings.__file__).resolve().parent.parent
+    assert settings.ENV_FILES == [backend / ".env", backend.parent / ".env"]
+    assert (backend.parent / "README.md").exists()
+
+
+@pytest.mark.parametrize("body", [{}, {"cases": []}, "text", 5])
+def test_a_case_list_that_is_not_a_list_is_unreadable(tool_lines, body, capsys):
+    with pytest.raises(ToolError) as caught:
+        server.run_tool("list_cases", None, server.list_cases_answer, client_with(json_answer(body)), 5)
+    assert str(caught.value) == api_client.UNREADABLE
+    [line] = tool_lines()
+    assert "status=error" in line
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_any_other_error_gets_the_last_catch_message(tool_lines, capsys):
+    def broken(*arguments):
+        raise RuntimeError("secret detail")
+
+    with pytest.raises(ToolError) as caught:
+        server.run_tool("get_ratios", CASE, broken, CASE)
+    assert str(caught.value) == server.TOOL_FAILED
+    assert "secret" not in str(caught.value)
+    [line] = tool_lines()
+    assert "status=error" in line
+    assert "Traceback" not in capsys.readouterr().err
 
 
 def test_a_404_from_the_case_list_is_not_case_not_found():

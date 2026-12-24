@@ -1,6 +1,7 @@
 # The MCP server's one setting (spec 12a, R3): the address of the FinSight API.
 #
-# It is read from the environment, else from backend/.env. Only this one key is read
+# It is read from the environment, else from backend/.env, else from the .env next to
+# README.md (where the README says to put it; found by the PR review). Only this one key is read
 # from the file (dotenv_values, never load_dotenv), so the database password in .env
 # never enters the server's environment.
 
@@ -10,7 +11,9 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 
-ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+BACKEND_FOLDER = Path(__file__).resolve().parent.parent
+# Read in this order; the first file that names the key wins.
+ENV_FILES = [BACKEND_FOLDER / ".env", BACKEND_FOLDER.parent / ".env"]
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 URL_MESSAGE = (
     "MCP settings in .env: FINSIGHT_API_URL must be an http or https address with a host "
@@ -22,14 +25,22 @@ class McpSettingsError(Exception):
     """FINSIGHT_API_URL is not a usable address."""
 
 
-# The value from the environment, else from backend/.env, else the default.
+# The value from the environment, else from the first .env that names it, else the default.
 def raw_api_url() -> str:
     value = os.environ.get("FINSIGHT_API_URL")
     if value is None:
-        value = dotenv_values(ENV_FILE).get("FINSIGHT_API_URL")
+        value = value_from_env_files()
     if value is None or value == "":
         return DEFAULT_API_URL
     return value
+
+
+def value_from_env_files():
+    for path in ENV_FILES:
+        value = dotenv_values(path).get("FINSIGHT_API_URL")
+        if value is not None:
+            return value
+    return None
 
 
 # True when the address has a scheme and a host, and nothing a request should not carry.

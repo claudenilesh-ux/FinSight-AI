@@ -194,7 +194,7 @@ def list_cases_answer(client: ApiClient, limit) -> dict:
     limit = check_whole_number(limit, MOST_CASES, LIMIT_MESSAGE)
     body = client.list_cases(limit)
     if not isinstance(body, list):
-        raise ValueError("The case list is not a list.")
+        raise ToolError(UNREADABLE)
     cases = []
     for case in body:
         cases.append(case_summary(case))
