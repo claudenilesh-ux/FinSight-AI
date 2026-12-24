@@ -209,7 +209,7 @@ it('shows a block with only skipped figures, and a problem about all years witho
         skipped: [
           {
             year: null,
-            problem: 'Years use different currencies or periods, or are not full years.',
+            problem: 'Years use different currencies, so they are not compared.',
           },
         ],
       },
@@ -224,7 +224,7 @@ it('shows a block with only skipped figures, and a problem about all years witho
   );
   expect(textOf(equity.querySelector('h3'))).toBe('Total equity');
   expect(textOf(equity.querySelector('li'))).toBe(
-    'Years use different currencies or periods, or are not full years.',
+    'Years use different currencies, so they are not compared.',
   );
 });
 

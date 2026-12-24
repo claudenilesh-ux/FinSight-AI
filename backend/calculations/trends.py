@@ -26,12 +26,16 @@ from validations.trends import (
 # We show at most this many years of one figure: the newest ones.
 MOST_TREND_YEARS = 5
 
-# The problem of a figure whose years cannot be compared (R3).
-NOT_COMPARABLE = "Years use different currencies or periods, or are not full years."
+# The problem of a figure whose years use different currencies (R3).
+NOT_COMPARABLE = "Years use different currencies, so they are not compared."
+
+# The problem of one year that cannot be compared with the others (R3, changed after
+# the PR 41 review: one interim year no longer hides the full years).
+NO_PERIOD = "The period of this year could not be found."
+NOT_FULL_YEAR = "Not a full year."
 
 
 # The trends of a case: the figures with at least two years, and the figures whose
-# years could not be drawn.
 @dataclass
 class CaseTrendResult:
     figures: list[FigureTrend] = field(default_factory=list)
@@ -50,32 +54,52 @@ def years_of_figure(name: str, pages: list[PageText]) -> list[int]:
     return years[:MOST_TREND_YEARS]
 
 
-# True when the found years of one figure can be compared (R3): the same currency,
-# clear periods, full years, and balance sheet days on the same day of the year.
-def years_are_comparable(found: list[Figure]) -> bool:
-    # found is newest first, so the first one is the latest year.
-    latest = found[0]
+# True when a period figure covers a full year (R3).
+def is_full_year(figure: Figure) -> bool:
+    if not is_established(figure.period):
+        return False
+    if figure.period.measurement == "period":
+        return figure.period.frequency == "annual"
+    return True
+
+
+# The year every other year is compared with: the newest found year that is a full
+# year, or None when there is none. found is newest first.
+def reference_year(found: list[Figure]) -> Figure | None:
     for figure in found:
-        if figure.currency != latest.currency:
-            return False
-        if not is_established(figure.period):
-            return False
-        if not same_kind_of_period(figure, latest):
+        if is_full_year(figure):
+            return figure
+    return None
+
+
+# Why one found year cannot be compared with the reference year, or None when it can.
+# A balance sheet figure must be measured on the same day and month as the reference
+# (31 December 2024 and 31 December 2025).
+def year_problem(figure: Figure, reference: Figure) -> str | None:
+    if not is_established(figure.period):
+        return NO_PERIOD
+    if not is_full_year(figure):
+        return NOT_FULL_YEAR
+    if figure.period.measurement == "period":
+        return None
+    same_day = figure.period.end.day == reference.period.end.day
+    same_month = figure.period.end.month == reference.period.end.month
+    if same_day and same_month:
+        return None
+    return f"Not on the same day of the year as {reference.year}."
+
+
+# True when every kept year uses the same currency (R3).
+def same_currency(kept: list[Figure]) -> bool:
+    for figure in kept:
+        if figure.currency != kept[0].currency:
             return False
     return True
 
 
-# A period figure must cover a full year. A balance sheet figure must be measured on
-# the same day and month as the latest one (31 December 2024 and 31 December 2025).
-def same_kind_of_period(figure: Figure, latest: Figure) -> bool:
-    period = figure.period
-    if period.measurement == "period":
-        return period.frequency == "annual"
-    if latest.period.end is None:
-        return False
-    if period.end.day != latest.period.end.day:
-        return False
-    return period.end.month == latest.period.end.month
+# The year of a skipped entry, for sorting oldest first.
+def skipped_year(entry: SkippedYear) -> int:
+    return entry.year
 
 
 # The change from the oldest to the latest amount (R4).
@@ -135,23 +159,34 @@ def figure_trend(name: str, pages: list[PageText]):
             skipped.append(SkippedYear(year=year, problem=figure.problem))
         # A missing year is left out without a word.
 
-    # Show the oldest year first.
-    found.reverse()
-    skipped.reverse()
+    # Keep the years that can be compared with the reference year; skip the others
+    # with their reason (R3).
+    reference = reference_year(found)
+    kept = []
+    for figure in found:
+        problem = NO_PERIOD
+        if reference is not None:
+            problem = year_problem(figure, reference)
+        if problem is None:
+            kept.append(figure)
+        else:
+            skipped.append(SkippedYear(year=figure.year, problem=problem))
 
-    if len(found) >= 2:
-        # found is oldest first now; the check wants the latest first.
-        newest_first = list(reversed(found))
-        if not years_are_comparable(newest_first):
+    # Show the oldest year first.
+    kept.reverse()
+    skipped.sort(key=skipped_year)
+
+    if len(kept) >= 2:
+        if not same_currency(kept):
             not_comparable = [SkippedYear(year=None, problem=NOT_COMPARABLE)]
             return SkippedFigure(name=name, skipped=not_comparable)
 
         points = []
-        for figure in found:
+        for figure in kept:
             points.append(point_of(figure))
         return FigureTrend(
             name=name,
-            currency=found[0].currency,
+            currency=kept[0].currency,
             points=points,
             change=trend_change(points[0], points[-1]),
             skipped=skipped,

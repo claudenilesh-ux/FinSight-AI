@@ -9,7 +9,9 @@ import pytest
 
 from calculations.trends import (
     MOST_TREND_YEARS,
+    NO_PERIOD,
     NOT_COMPARABLE,
+    NOT_FULL_YEAR,
     case_trends,
     trend_change,
 )
@@ -190,20 +192,49 @@ def test_two_currencies_are_not_compared():
     assert_not_comparable(pages_of(dirhams, dollars), "revenue")
 
 
-def test_a_quarter_and_a_year_are_not_compared():
+# Changed after the PR 41 review: a year that cannot be compared is skipped on its own,
+# with its reason, and the other years still make a trend.
+def skipped_years_of(pages: list[PageText], name: str) -> list[tuple]:
+    for trend in case_trends(pages).figures:
+        assert trend.name != name
+    entries = []
+    for entry in skipped_by_name(pages)[name]:
+        entries.append((entry.year, entry.problem))
+    return entries
+
+
+def test_a_quarter_is_skipped_and_one_year_is_left():
     quarter = "Three months ended 31 March 2025\nAED\nRevenue 100"
     year = "Year ended 31 December 2024\nAED\nRevenue 90"
-    assert_not_comparable(pages_of(quarter, year), "revenue")
+    assert skipped_years_of(pages_of(quarter, year), "revenue") == [(2025, NOT_FULL_YEAR)]
 
 
-def test_years_without_a_period_are_not_compared():
-    assert_not_comparable(pages_of("AED   2025   2024\nRevenue   100   90"), "revenue")
+def test_years_without_a_period_are_skipped():
+    page = "AED   2025   2024\nRevenue   100   90"
+    assert skipped_years_of(pages_of(page), "revenue") == [(2024, NO_PERIOD), (2025, NO_PERIOD)]
 
 
-def test_the_not_comparable_entry_replaces_the_unclear_years():
+def test_an_unclear_year_and_years_without_a_period_are_each_listed_oldest_first():
     three_years = "AED   2025   2024   2023\nRevenue   400   380   320"
     other_2024 = "AED\n2024\nRevenue 999"
-    assert_not_comparable(pages_of(three_years, other_2024), "revenue")
+    entries = skipped_years_of(pages_of(three_years, other_2024), "revenue")
+    assert entries[0] == (2023, NO_PERIOD)
+    assert entries[1][0] == 2024
+    assert entries[1][1].startswith("Different amounts")
+    assert entries[2] == (2025, NO_PERIOD)
+
+
+# The review's case: a newer interim statement must not hide three full years.
+def test_a_newer_quarter_does_not_hide_the_full_years():
+    three_years = YEAR_2025 + "AED   2025   2024   2023\nRevenue   400   380   320"
+    quarter = "Three months ended 31 March 2026\nAED\nRevenue 120"
+    pages = pages_of(three_years, quarter)
+    revenue = trends_by_name(pages)["revenue"]
+    assert amounts_of(revenue) == [(2023, "320"), (2024, "380"), (2025, "400")]
+    skipped = []
+    for entry in revenue.skipped:
+        skipped.append((entry.year, entry.problem))
+    assert skipped == [(2026, NOT_FULL_YEAR)]
 
 
 def test_a_balance_sheet_with_two_year_ends_is_a_trend():
@@ -213,10 +244,11 @@ def test_a_balance_sheet_with_two_year_ends_is_a_trend():
     assert str(total_equity.change.percent) == "11.1"
 
 
-def test_a_balance_sheet_on_another_day_is_not_compared():
+def test_a_balance_sheet_on_another_day_is_skipped():
     june = "As at 30 June 2025\nAED\nTotal equity 100"
     december = "As at 31 December 2024\nAED\nTotal equity 90"
-    assert_not_comparable(pages_of(june, december), "total_equity")
+    expected = [(2024, "Not on the same day of the year as 2025.")]
+    assert skipped_years_of(pages_of(june, december), "total_equity") == expected
 
 
 # ---------- R4: the change ----------
