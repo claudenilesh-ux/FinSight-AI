@@ -6,7 +6,7 @@
 
 ## Goal
 
-Know, with numbers, how fast the main paths of FinSight are and where they slow down under load: reading the case list and the analysis, hybrid search, and processing uploaded statements. A repeatable script measures them against the Docker app (spec 12b) with the free mock model, writes a report, and fails when a path is clearly slower than its budget. This gives Nilesh real p50/p95 numbers and one measured bottleneck to talk about in an interview.
+Know, with numbers, how fast the main paths of FinSight are and where they slow down under load: reading the case list and the analysis, hybrid search, and processing uploaded statements. A repeatable script measures them against the Docker app (spec 12b) with the free mock model, writes a report, and fails when a path is clearly slower than its budget. This gives Nilesh real p50/p95 numbers and one measured bottleneck.
 
 ## User steps
 

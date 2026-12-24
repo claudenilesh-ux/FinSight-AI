@@ -8,7 +8,7 @@
 
 ## Goal
 
-The developer (and an interviewer) can open one Grafana board and see, live, how the app behaves: requests and errors, how slow the API and the model are, how many tokens it uses and what that costs (zero for local models), how often the cache answers, when the model fails over and its circuit breaker opens, when a case hits its budget, and how many jobs wait in the queue.
+The developer can open one Grafana board and see, live, how the app behaves: requests and errors, how slow the API and the model are, how many tokens it uses and what that costs (zero for local models), how often the cache answers, when the model fails over and its circuit breaker opens, when a case hits its budget, and how many jobs wait in the queue.
 
 ## User steps
 
