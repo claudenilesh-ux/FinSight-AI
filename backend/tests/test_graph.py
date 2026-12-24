@@ -612,3 +612,33 @@ def test_counts_of_documents_not_read_are_kept():
     assert (sources.documents_processing, sources.documents_failed) == (2, 1)
     answer = document_ratios(graph, STATEMENT_ID)
     assert (answer.documents_processing, answer.documents_failed) == (2, 1)
+
+
+# A found figure with a page number but no document (as the loan figure could be) is not
+# placed on any page: found_on needs both (spec 13b, R3).
+def test_a_found_figure_without_a_document_gets_no_page():
+    analysis = balance_sheet_analysis()
+    for figure in analysis.figures:
+        if figure.name == "revenue":
+            figure.document_id = None
+    graph = graph_of(analysis)
+    found_on_sources = []
+    for source, target in edges_of(graph, "found_on"):
+        found_on_sources.append(source)
+    assert "figure:revenue" not in found_on_sources
+    assert "figure:total_current_assets" in found_on_sources
+
+
+# A ratio with no value whose figures are all found: missing is empty and the ratio's own
+# problem gives the reason (spec 13b, R5).
+def test_a_ratio_with_all_figures_found_but_no_value_gives_its_problem():
+    analysis = balance_sheet_analysis()
+    reason = "The figures come from different periods."
+    for ratio in analysis.ratios:
+        if ratio.name == "current_ratio":
+            ratio.value = None
+            ratio.problem = reason
+    sources = ratio_sources(graph_of(analysis), "current_ratio")
+    assert sources.missing == []
+    assert sources.ratio.value is None
+    assert sources.ratio.problem == reason

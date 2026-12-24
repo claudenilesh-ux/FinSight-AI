@@ -387,7 +387,7 @@ curl http://127.0.0.1:8000/cases/<case id>/graph/ratios/current_ratio/sources
 curl http://127.0.0.1:8000/cases/<case id>/graph/documents/<document id>/ratios
 ```
 
-The graph follows the analysis: a figure is linked only to the place it was taken from (the first file in upload order), and a figure two files disagree on is linked to neither (its `problem` names both places). Each answer gives `documents_processing` and `documents_failed`, so a graph built while files are still being read says so; such a file answers 409 until it is ready. The Ask panel's ratio answers already cite these pages; the graph makes the links visible and is compared with plain search in the retrieval eval (on the sample case the graph finds 7 of 7 pages, hybrid search 4 of 7).
+The graph follows the analysis: a figure is linked only to the place it was taken from (the first file in upload order), and a figure two files disagree on is linked to neither (its `problem` names both places). Each answer gives `documents_processing` and `documents_failed`, so a graph built while files are still being read says so; a file of the case that is not in the graph (still being read, failed, or ready with no saved pages) answers 409. The Ask panel's ratio answers already cite these pages; the graph makes the links visible and is compared with plain search in the retrieval eval (on the sample case the graph finds 7 of 7 pages, hybrid search 4 of 7).
 
 ## Use FinSight from Claude Desktop (MCP, spec 12a)
 

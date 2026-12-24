@@ -80,4 +80,4 @@ The worker confirms each row against the running API before writing it, and `eva
 
 ## Result
 
-Filled in at the end.
+Built on `feat/13b-knowledge-graph`, 2026-12-24. Two spec checks; evals first (G1 to G4 failed before the code); one verifier round: PASS, with live API checks (409 for a queued file, 404 across cases, both 422s) and 16 break checks; its three small notes were fixed (two more tests, one README line). Backend 5,595 tests; `evals/tests` 423; eval gate PASS, baseline 109 metrics. Retrieval: the graph answers 10 of 10 gold questions exactly; plain hybrid search finds 4 of 7 expected pages on the same questions; 0 leaked nodes.
