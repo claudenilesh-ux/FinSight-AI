@@ -1,6 +1,6 @@
 # FinSight AI roadmap: next scope
 
-Each phase lists its goal, what to build, the AI engineering concepts it teaches, and how we know it is done. Work through phases in order, one item at a time. Record progress only in `docs/finsight-ai-progress.md`, and add an interview round in `interview/` at the end of each phase. Rules are in `CLAUDE.md`; design is in `docs/architecture.md`.
+Each phase lists its goal, what to build, the AI engineering concepts it teaches, and how we know it is done. Work through phases in order, one item at a time. Record progress only in `docs/finsight-ai-progress.md`. Rules are in `CLAUDE.md`; design is in `docs/architecture.md`.
 
 Free by default: mock provider, then Ollama local models. Anything paid or in the cloud needs Nilesh's approval first.
 

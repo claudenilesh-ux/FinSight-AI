@@ -1,15 +1,14 @@
 # FinSight AI progress tracker
 
-Status values: **Verified** (checked by running it), **Implemented** (code written, not checked), **Learner-reported**, **Planned**.
+Status values: **Verified** (checked by running it), **Implemented** (code written, not checked), **Planned**.
 
-**Working mode:** from 2026-12-21, Claude writes the code at Nilesh's request and explains it. "Verified" means the software works. It does not mean Nilesh has practised or been assessed on the topic.
+"Verified" means the software works.
 
 ## Current checkpoint
 
 - **Position:** Gemini as a language model provider (spec 11e, **Implemented, not Verified** until its real-model evals run on Nilesh's Mac; see "Gemini as a language model provider"). Before it: metrics and a Grafana board (spec 11c, PR 25), the answer cache and daily budget (spec 11b, PRs 23 and 24) and model failover (spec 11a, PR 22). Before it: hidden text at upload, guarded submit tools and a redacted trace (spec 10b, merged as PR 21) and the red-team suite (spec 10a, merged as PR 17), which finished Phase 10 apart from its recorded known gaps. Specs 03, 05, 06, 07, 08a, 08b, 09b and 10a become Verified after their Ollama runs on Nilesh's Mac
 - **Next step:** spec 11d (tracing with OpenTelemetry and Jaeger), then the MCP server and Phase 12. On the Mac: put `LLM_PROVIDER=gemini` and `GEMINI_API_KEY` in `.env`, then run the Gemini evals one suite at a time (see "Gemini as a language model provider"). On the Mac, after pulling spec 10b: `alembic upgrade head` and a worker restart. On the Mac, when convenient: try the failover (README, "Keep working when the model stops"), `LLM_TIMEOUT_SECONDS=120 LLM_DEADLINE_SECONDS=300 .venv/bin/python evals/run.py red_team --provider ollama` (spec 10a), the Mac-only steps of spec 09b (in "LLM judge and gold set"), `.venv/bin/python evals/run.py multi_agent --provider ollama`, the optional kill test of spec 08b, `evals/run.py --provider ollama`, `ollama pull nomic-embed-text` then `evals/run.py retrieval --embedding ollama`, `evals/run.py ask --provider ollama` and `evals/run.py agent --provider ollama`
 - **Not built:** login and the audit log (Nilesh chose not to build login on 2026-12-21)
-- **Still open for learning:** code walkthrough and interview questions, set 1
 
 ## Module status
 
@@ -55,8 +54,6 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | `POST /cases` | Verified | Live server returned 201; a negative amount returned 422 |
 | `GET /cases/{case_id}` | Verified | Live server returned 200 for the created case; tests cover 404 and a malformed id (422) |
 | Pytest API tests | Verified | 11 passed |
-| Code walkthrough with Nilesh | Planned | |
-| Interview questions, set 1 | Planned | |
 
 ## PostgreSQL storage
 
@@ -381,7 +378,7 @@ Spec `specs/07-agent-credit-memo.md` (roadmap Phase 7). Full agent workflow. **I
 | Phone width (375 px), light and dark | Implemented | Headless Chrome: page overflow 0 px with the draft, with the edit form and its problem list, with a step's details open, and (dark) with the approved memo; the step table scrolls inside its own box |
 | Real model `llama3.2:3b` on cases A and E | Planned | Run on the Mac (command above) |
 | Test totals | Implemented | 2,656 API tests passed in 210 s (2026-12-22, after the PR 9 review fixes); 129 web tests passed; agent eval **19 of 19**; jobs eval 7 of 7 |
-| Build verifier (one round, faster process) | Implemented | FAIL on one serious finding, fixed: number symbols that are not digits (½, Ⅳ, 五) got past the digit rule; the check now uses `str.isnumeric()`, with one test each. Two doc items (this run-time line, the interview round) added. |
+| Build verifier (one round, faster process) | Implemented | FAIL on one serious finding, fixed: number symbols that are not digits (½, Ⅳ, 五) got past the digit rule; the check now uses `str.isnumeric()`, with one test each. One doc item (this run-time line) added. |
 
 | PR 9 review (one round, faster process) | Implemented | 4 important findings fixed, each with a test that failed first: a case without a loan term rendered "0 months" (now the placeholder is refused and the mock leaves it out); words beside a placeholder skipped the support check (now they must be memo words or found on a cited page; prompt `agent_step v2`); NUL and lone surrogates gave a 500 (now 422, and a refused draft for the agent); Approve could freeze text the reviewer never saw (now it needs the memo's `rendered_hash`, else 409). After the fixes: 2,656 API tests, 129 web tests, agent eval 19 of 19, ask eval 26 of 26. |
 **Run times (R27)**, build container, 2026-12-22: `python -m pytest` 233 to 253 s (2,593 tests; 2,076 before this spec, about 160 s); the agent suite alone 69 s (one API, 11 worker starts); slowest single test 8 s. CI times go into the spec's Result after the pull request runs.

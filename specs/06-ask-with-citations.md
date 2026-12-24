@@ -349,7 +349,7 @@ Each file belongs to one task only. Paths are under `backend/` unless they start
 | 2 Gateway, providers, prompt | `ai/gateway.py`, `ai/providers.py`, `ai/settings.py`, `ai/prompts/answer_question.v1.md`, `.env.example`, `tests/test_ai_gateway.py`, `tests/test_ai_providers.py`, `tests/test_ai_prompts.py`, `tests/test_ai_mock_answers.py` | 1 (only `ai/words.py`; starts at the same time) | Those tests and all existing AI and explanation tests pass (R8, R14, R16, R17, R24) |
 | 3 Ask pipeline and route | `rag/answers.py`, `rag/ask.py`, `routes/ask.py`, `main.py`, `tests/test_ask.py`, `tests/test_ask_stream.py`, `tests/test_ask_isolation.py`, `tests/test_ask_injection.py` | 1, 2 | All API tests pass; `evals/run.py ask` passes; the log line shows in a real uvicorn run (R1, R2, R6, R7, R15, R18–R22) |
 | 4 Web Ask panel | `frontend/src/app/**` (`api/cases-api.ts`, new `ask/case-ask.{ts,html,css,spec.ts}`, `app.html`, `app.ts` for the import) | nothing (builds from the contract) | `npm test` and the build pass (R25, R26) |
-| 5 Docs (orchestrator, at the end) | `README.md`, `docs/architecture.md`, `docs/finsight-ai-progress.md`, `docs/screenshots/` | 1–4 | Updated with eval scores and the known gaps (R30); an interview round in `interview/` (git-ignored) |
+| 5 Docs (orchestrator, at the end) | `README.md`, `docs/architecture.md`, `docs/finsight-ai-progress.md`, `docs/screenshots/` | 1–4 | Updated with eval scores and the known gaps (R30) |
 
 Tasks 1, 2 and 4 run at the same time (task 1 writes `ai/words.py` first); task 3 after 1 and 2. Spec 05's search code (`rag/search.py`, `routes/search.py`) is not changed, apart from `validations/search.py` and one `clean_question` test in `tests/test_search.py`, both in task 1.
 
