@@ -37,6 +37,7 @@ from agents.claims import (
     RATIO_KINDS,
     RATIO_NAMES,
     SECTION_TITLES,
+    SECTIONS,
     Facts,
     check_section,
     citation_count_problems,
@@ -676,7 +677,42 @@ def first_ratio_with_value_and_limit(known_ratios: list) -> str | None:
     return None
 
 
-def refused_draft(section: str, problems: list[str], example: dict | None = None) -> ToolOutcome:
+# What the model should do next, in fixed words: draft the first section that is not
+# accepted yet, or finish (Gemini retest, 2026-12-24: runs re-read data they already
+# had instead of drafting the next section).
+def next_step(context: RunContext) -> str:
+    for section in SECTIONS:
+        if section not in context.accepted_sections:
+            return f"draft_memo_section {section}"
+    return "finish"
+
+
+# The page each figure named in a "does not cite its page" problem must cite, built
+# from the engine's figures, never from the model's text (Gemini retest, 2026-12-24).
+def figure_pages_to_cite(problems: list[str], analysis: Analysis) -> list[dict]:
+    pages = []
+    for figure in analysis.figures:
+        if figure.status != "found" or figure.document_id is None:
+            continue
+        problem_words = f"uses figure {figure.name} but does not cite its page"
+        for problem in problems:
+            if problem_words not in problem:
+                continue
+            entry = {
+                "figure": figure.name,
+                "citation": {"document_id": str(figure.document_id), "page": figure.page_number},
+            }
+            if entry not in pages:
+                pages.append(entry)
+    return pages
+
+
+def refused_draft(
+    section: str,
+    problems: list[str],
+    example: dict | None = None,
+    figure_pages: list[dict] | None = None,
+) -> ToolOutcome:
     shown = problems[:MOST_PROBLEMS_RETURNED]
     result = {"accepted": False, "section": section, "problems": shown}
     # Once per result, not per problem, and only in the next prompt, never in the
@@ -686,6 +722,8 @@ def refused_draft(section: str, problems: list[str], example: dict | None = None
         result["how_to_fix"] = hints
     if example is not None:
         result["example_that_passes"] = example
+    if figure_pages:
+        result["cite_these_figure_pages"] = figure_pages
     return ToolOutcome(
         result=result,
         summary={"section": section, "accepted": False, "problems": shown},
@@ -704,14 +742,16 @@ def draft_memo_section(
     facts = facts_for_run(session, context)
     problems = check_section(section, arguments.claims, facts, "agent")
     if len(problems) > 0:
-        return refused_draft(section, problems, worked_example(section, context))
+        example = worked_example(section, context)
+        figure_pages = figure_pages_to_cite(problems, facts.analysis)
+        return refused_draft(section, problems, example, figure_pages)
 
     claims = []
     for claim in arguments.claims:
         claims.append(claim.model_dump(mode="json"))
     context.accepted_sections[section] = claims
     return ToolOutcome(
-        result={"accepted": True, "section": section},
+        result={"accepted": True, "section": section, "next_step": next_step(context)},
         summary={"section": section, "accepted": True, "problems": []},
         outcome="ok",
         progress_keys=[f"section:{section}"],

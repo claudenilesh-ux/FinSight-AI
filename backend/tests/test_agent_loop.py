@@ -179,7 +179,7 @@ def assert_stopped(run: dict, reason: str) -> None:
 
 class ScriptProvider(Provider):
     """Answers the given actions in order (the last one again when the list runs out),
-    each as JSON text, 50 tokens in and 5 out."""
+    each as JSON text, 50 tokens in and 5 out. Keeps every prompt it was given."""
 
     name = "script"
     model = "script-model"
@@ -187,8 +187,10 @@ class ScriptProvider(Provider):
     def __init__(self, actions: list):
         self.actions = actions
         self.calls = 0
+        self.prompts = []
 
     def complete(self, prompt, schema, timeout, attempt=1, answer_tokens=300):
+        self.prompts.append(prompt)
         index = self.calls
         if index >= len(self.actions):
             index = len(self.actions) - 1
@@ -355,6 +357,16 @@ def test_the_repeat_tool_mode_stops_on_the_third_call(clock, case_a):
     assert run["steps"][1]["summary"] == {"error": "repeated_call", "first_step": 1}
     assert run["steps"][2]["summary"] == {"stop_reason": "repeated_tool_call"}
     assert run["memos"] == []
+
+
+# A repeated call also tells the model what to do next (Gemini retest, 2026-12-24).
+def test_a_repeated_call_names_the_next_step(clock, case_a):
+    provider = ScriptProvider([action("get_ratios"), action("get_ratios"), action("finish")])
+    run_id, reason = start(case_a["case_id"], provider)
+    assert reason == "finished_incomplete"
+    third_prompt = provider.prompts[2]
+    assert '"error": "repeated_call"' in third_prompt
+    assert '"next_step": "draft_memo_section overview"' in third_prompt
 
 
 def test_bad_tool_args_end_model_output_unusable(clock, case_a, caplog):

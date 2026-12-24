@@ -829,6 +829,11 @@ For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minu
 - Tests: `test_claims.py` (the worked claims pass, the words the prompts call refused are refused, the hint names no word of the claim), `test_agent_tools.py` (each worked claim is accepted when sent back; none for document findings or before `get_ratios`), `test_ai_prompts.py`.
 - Not changed: a review whose risk analyst quotes nothing still ends as `finished_incomplete` (a second empty `submit_risks` would be stopped as a repeated call, so a "confirm" step needs its own design). Whether Gemini now finishes memos is known only after the Mac rerun.
 
+**Next step and figure pages (small fix, 2026-12-24).** The Mac's run on `e0ac69d` made 3 memos in 6 runs (0 before): both reviews and 1 of 4 single runs; numbers matched the engine 11 of 11. The single agent still stopped twice after its overview was accepted, re-reading ratios and pages it already had (`repeated_tool_call`), and once was refused twice with "claim 1 uses figure revenue but does not cite its page".
+- An accepted section's result and a repeated call's result now carry `next_step` in fixed words ("draft_memo_section ratios", or "finish"), only in the next prompt.
+- A refused draft with a "does not cite its page" problem carries `cite_these_figure_pages`: each named figure with the engine's own document and page (get_figures already counts that page as read). Not stored in the trace.
+- The checks are unchanged. Tests: `test_agent_tools.py` (the next step, the figure page that then fixes the problem), `test_agent_loop.py` (the repeated call names the next step). Whether Gemini now finishes the single runs is known only after the Mac rerun.
+
 ## Traces in Jaeger
 
 Spec `specs/11d-tracing.md` (roadmap Phase 11: "OpenTelemetry tracing"). Faster process (two spec checks). **Implemented, not Verified** until its verifier and pull request.

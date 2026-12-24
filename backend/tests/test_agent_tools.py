@@ -28,6 +28,7 @@ from agents.tools import (
     SearchArguments,
     check_action,
     draft_memo_section,
+    next_step,
     get_figures,
     get_page,
     get_ratios,
@@ -491,7 +492,11 @@ def test_an_accepted_draft_is_kept_in_the_runs_state(clock, case_a):  # noqa: F8
     arguments = DraftArguments(section="overview", claims=OVERVIEW)
     outcome = run(draft_memo_section, context, arguments)
     assert outcome.outcome == "ok"
-    assert outcome.result == {"accepted": True, "section": "overview"}
+    assert outcome.result == {
+        "accepted": True,
+        "section": "overview",
+        "next_step": "draft_memo_section ratios",
+    }
     assert outcome.summary == {"section": "overview", "accepted": True, "problems": []}
     assert outcome.progress_keys == ["section:overview"]
     assert context.accepted_sections["overview"] == OVERVIEW
@@ -549,7 +554,11 @@ def test_a_page_not_read_in_the_run_cannot_be_cited(clock, case_a, case_b):  # n
     run(get_page, context, PageArguments(document_id=case_a["notes"], page=3))
     claims = [{"template": line, "citations": [own_page]}]
     accepted = run(draft_memo_section, context, DraftArguments(section="document_findings", claims=claims))
-    assert accepted.result == {"accepted": True, "section": "document_findings"}
+    assert accepted.result == {
+        "accepted": True,
+        "section": "document_findings",
+        "next_step": "draft_memo_section overview",
+    }
 
 
 # ---------- Read-only (R9, R22 b) ----------
@@ -717,3 +726,41 @@ def test_a_refused_document_section_carries_no_worked_claim(clock, case_a):  # n
     refused = run(draft_memo_section, context, DraftArguments(section="document_findings", claims=claims))
     assert refused.outcome == "refused"
     assert "example_that_passes" not in refused.result
+
+
+# ---------- The next step and the figure pages (Gemini retest, 2026-12-24) ----------
+
+
+def test_next_step_names_the_first_section_not_accepted_then_finish():
+    context = RunContext(case_id=uuid.uuid4(), trace_id="t", embedder=MockEmbedder())
+    assert next_step(context) == "draft_memo_section overview"
+    context.accepted_sections["overview"] = []
+    context.accepted_sections["document_findings"] = []
+    assert next_step(context) == "draft_memo_section ratios"
+    context.accepted_sections["ratios"] = []
+    assert next_step(context) == "finish"
+
+
+def test_a_figure_claim_without_its_page_gets_the_page_to_cite(clock, case_a):  # noqa: F811
+    context = context_for(case_a["case_id"])
+    run(get_figures, context, NoArguments())
+    claims = [{"template": "Revenue was {figure:revenue}.", "citations": [{"ratio": "net_profit_margin"}]}]
+    refused = run(draft_memo_section, context, DraftArguments(section="ratios", claims=claims))
+    assert refused.outcome == "refused"
+    assert "claim 1 uses figure revenue but does not cite its page" in refused.result["problems"]
+    pages = refused.result["cite_these_figure_pages"]
+    assert len(pages) == 1
+    assert pages[0]["figure"] == "revenue"
+    assert "cite_these_figure_pages" not in refused.summary
+
+    # Citing that page fixes the problem.
+    fixed = [{"template": "Revenue was {figure:revenue}.", "citations": [pages[0]["citation"]]}]
+    again = run(draft_memo_section, context, DraftArguments(section="ratios", claims=fixed))
+    assert "claim 1 uses figure revenue but does not cite its page" not in again.result.get("problems", [])
+
+
+def test_a_refusal_without_figure_problems_has_no_figure_pages(clock, case_a):  # noqa: F811
+    context = context_for(case_a["case_id"])
+    claims = [{"template": "Debt service coverage is 1.95 times.", "citations": []}]
+    refused = run(draft_memo_section, context, DraftArguments(section="ratios", claims=claims))
+    assert "cite_these_figure_pages" not in refused.result

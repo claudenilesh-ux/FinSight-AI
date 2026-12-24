@@ -28,6 +28,7 @@ from agents.step_span import step_span, step_span_attributes
 from agents.safeguards import REPEATS_BEFORE_STOP, RunLimits, repeated_call_result
 from agents.store import RunInfo, RunTotals, StepRecord, end_run, load_run, mark_running, save_step
 from agents.tools import (
+    next_step,
     AgentAction,
     RunContext,
     ToolOutcome,
@@ -400,8 +401,11 @@ def one_step(run: Run, provider: Provider) -> str | None:
     if seen == 1:
         # The second identical call is not run: the model is told to use the first result.
         first = run.limits.first_step(key)
+        # Also say what to do instead, in fixed words (Gemini retest, 2026-12-24).
+        result_for_model = repeated_call_result(first)
+        result_for_model["next_step"] = next_step(run.context)
         outcome = ToolOutcome(
-            result=repeated_call_result(first),
+            result=result_for_model,
             summary={"error": "repeated_call", "first_step": first},
             outcome="repeated",
             progress_keys=[],
