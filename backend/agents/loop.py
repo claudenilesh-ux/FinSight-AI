@@ -21,6 +21,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from agents.claims import SECTIONS
+from agents.problem_codes import problem_codes, summary_problems
 from agents.prompt_data import PROMPT_NAME, StepState, build_step_data
 from agents.redaction import stored_arguments
 from agents.step_span import step_span, step_span_attributes
@@ -136,10 +137,11 @@ def record_step(run: Run, step: StepRecord) -> None:
             "summary": step.summary,
         }
     )
-    # Never the arguments, claims, page text or a search query (R20).
+    # Never the arguments, claims, page text or a search query (R20); a refused
+    # step's problems only as fixed codes (problem_codes.py).
     logger.info(
         "agent step: run_id=%s trace_id=%s step=%d tool=%s outcome=%s progress=%s "
-        "tokens_in=%d tokens_out=%d latency_ms=%d",
+        "tokens_in=%d tokens_out=%d latency_ms=%d problems=%s",
         run.info.id,
         run.info.trace_id,
         step.step_number,
@@ -149,6 +151,7 @@ def record_step(run: Run, step: StepRecord) -> None:
         step.tokens_in,
         step.tokens_out,
         step.latency_ms,
+        problem_codes(summary_problems(step.summary)),
     )
 
 

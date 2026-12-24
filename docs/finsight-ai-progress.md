@@ -804,6 +804,22 @@ The fix (branch `fix/gemini-memo-agents`):
 
 Risk: Google may refuse a schema it finds too complex (a 400 `INVALID_ARGUMENT`); the rerun on the Mac shows whether it accepts the per-tool schemas.
 
+**Second real run (2026-12-23, `02bfefd`).** Google accepted the per-tool schemas (no 400), the citation-shape failures are gone, ask scored 18 of 18 and its isolation check ran with 0 leaked citations. Memos still rarely finish: 1 of 6 single runs (after 5 refused drafts) and 0 of 4 reviews. Both reviews of the first multi-agent run ended `critic_rounds`; in the second, the risk analyst read four pages and submitted no claim, so the review ended `finished_incomplete`. Many 429s failed in under a second.
+
+Part 2 of the fix (branch `fix/gemini-memo-agents-2`):
+- **Why a draft is refused, in the logs.** Every `agent step:` line ends with `problems=`: the refused step's problems as fixed codes (`unsupported:2,digits:1`, from `agents/problem_codes.py`), never the problem text, which can name what the model wrote. The `agent` and `multi_agent` evals print one `refused` line per refused step for a real-model run, so the next rerun shows which check the critic refuses on.
+- **The risk analyst quotes at least one line** when a page it read has one (prompt `risk_analyst v2`): with no quote the review cannot write "From the documents". An empty list is still allowed when no page it read has such a line (spec 07's case B). The checks are unchanged.
+- **Pacing and longer waits.** Each process asks Gemini at most once per `GEMINI_SECONDS_BETWEEN_CALLS` (default 4 s, shared by the analysts' threads); a 429 may now be waited out up to 60 s when the attempt has the time; every busy answer writes a `gemini busy:` line with its numbers. A turn that does not fit in the attempt (minus the backup's share) is not taken and counts as a busy Gemini, so the backup is asked (PR 30 review).
+
+| Item | Status | Evidence (2026-12-23) |
+|---|---|---|
+| Problem codes in step lines and the eval's `refused` lines | Implemented | `test_problem_codes.py` (one example per code); `test_agent_loop.py`, `test_review_loop.py` log tests |
+| Pacing, 60 s waits, `gemini busy:` lines, the pace setting | Implemented | `test_gemini_provider.py` |
+| `risk_analyst v2` | Implemented | `test_review_loop.py` (prompt version); real effect only on the Mac rerun |
+| Real-model rows of `agent` and `multi_agent` | Planned (Mac) | rerun with `--provider gemini`; read the `refused` lines |
+
+For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minute 429 (the default 30 s does not). The critic's own checks are unchanged: if the `refused` lines show one check refusing every Gemini draft, the next fix is to its prompt, not to the check.
+
 ## Traces in Jaeger
 
 Spec `specs/11d-tracing.md` (roadmap Phase 11: "OpenTelemetry tracing"). Faster process (two spec checks). **Implemented, not Verified** until its verifier and pull request.
@@ -1107,6 +1123,7 @@ What it does, in plain words:
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
 - MCP server: read-only on purpose (no case creation, upload, review or approval); stdio only (no HTTP transport or its authentication); search waits at most 40 s, so a slow real embedding model can time out first; arguments of the wrong type (`k="abc"`) get the SDK's own message and write no `mcp tool:` line.
+- Gemini pacing is per process: the API and the worker each keep their own pace, so together they can ask twice as often.
 - Ask isolation with Gemini: its setup needs only 2 answered questions in case B (B's questions are about another company), so the leak check covers few citations; questions about B's own documents would make it stronger.
 - Traces: a job's trace is separate from the request that queued it (found by the same document or run id); a streamed `/ask` answer's model spans end after their HTTP span; no sampling, so every request is traced while `TRACING=on`; spans are lost when Jaeger is restarted (memory storage).
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

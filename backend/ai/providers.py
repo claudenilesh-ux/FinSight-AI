@@ -28,6 +28,7 @@ import json
 import logging
 import math
 import re
+import threading
 import time
 from dataclasses import dataclass
 from decimal import Decimal
@@ -1416,9 +1417,9 @@ class OllamaProvider(Provider):
 
 # Room for any thinking the model still does, on top of the answer's own tokens.
 GEMINI_THINKING_ROOM = 1024
-# A 429 answer is waited out once, only when it says how long (at most 30 s) and the
+# A 429 answer is waited out once, only when it says how long (at most 60 s) and the
 # attempt still has that time plus 5 s.
-MOST_RATE_LIMIT_WAIT = 30
+MOST_RATE_LIMIT_WAIT = 60
 RATE_LIMIT_MARGIN = 5
 RATE_LIMIT_MESSAGE = "Gemini rate limit (429)."
 # A busy Gemini (429 with no wait given, or 503 "overloaded") is asked again after these
@@ -1528,6 +1529,36 @@ def inline_reference(part: dict, definitions: dict, names_on_the_way: list[str])
     return result
 
 
+# ----- pacing (Gemini's per-minute limit) -----
+
+# One process asks Gemini at most once per gap: the three analysts run in threads, so
+# without a pace they hit the per-minute limit together (real runs, 2026-12-23).
+PACE_LOCK = threading.Lock()
+PACE = {"next_request_at": 0.0}
+
+
+PACE_MESSAGE = "Gemini is busy at this process's pace."
+
+
+class NoPaceTurn(ProviderUnavailable):
+    """No turn of the pace fits in the attempt's time; no request was sent."""
+
+
+# Takes the next free turn when it comes within `longest_wait` seconds and returns the
+# seconds to wait for it. A turn that does not fit is not taken (the queue does not
+# grow for a caller that gives up): NoPaceTurn, which the failover and the gateway's
+# retries treat like a busy Gemini (found by the PR 30 review).
+def reserve_turn(gap: float, longest_wait: float) -> float:
+    with PACE_LOCK:
+        current = now()
+        start = max(current, PACE["next_request_at"])
+        wait = start - current
+        if wait >= longest_wait:
+            raise NoPaceTurn(PACE_MESSAGE)
+        PACE["next_request_at"] = start + gap
+        return wait
+
+
 # ----- a 429's delay -----
 
 
@@ -1590,8 +1621,10 @@ class GeminiProvider(Provider):
         model: str,
         api_key: str,
         transport: httpx2.BaseTransport | None = None,
+        seconds_between_calls: float = 0.0,
     ):
         self.url = url.rstrip("/")
+        self.seconds_between_calls = seconds_between_calls
         self.model = model
         # The key lives only in this header, never in the URL: the URL is part of the
         # breaker's label, of log lines and of error texts.
@@ -1644,6 +1677,12 @@ class GeminiProvider(Provider):
     def send(self, body: dict, timeout: float) -> httpx2.Response:
         if timeout <= 0:
             raise ProviderTimeout("No time was left to ask the language model.")
+        if self.seconds_between_calls > 0:
+            # The wait for a turn leaves the backup its time, like the busy waits.
+            pace = reserve_turn(self.seconds_between_calls, timeout - self.keep_for_backup_seconds)
+            if pace > 0:
+                rate_limit_wait(pace)
+                timeout = timeout - pace
         try:
             return asyncio.run(self.post(body, timeout))
         except (TimeoutError, httpx2.TimeoutException):
@@ -1675,7 +1714,7 @@ class GeminiProvider(Provider):
         return self.read_answer(response)
 
     # A 429 or a 503: wait and ask again, at most twice, while the attempt has time left.
-    # The wait is the one the answer asks for (a 429's retry delay, at most 30 s), else
+    # The wait is the one the answer asks for (a 429's retry delay, at most 60 s), else
     # 3 s, then 8 s. Still busy, or no time for the wait: the gateway's retries and the
     # failover take over.
     def after_busy(
@@ -1683,18 +1722,37 @@ class GeminiProvider(Provider):
     ) -> httpx2.Response:
         for busy_wait in BUSY_WAITS:
             delay = busy_wait
+            asked = None
             if response.status_code == 429:
                 asked = retry_delay(response)
                 if asked is not None:
                     delay = asked
-            if delay > MOST_RATE_LIMIT_WAIT:
-                break
             time_left = timeout - (now() - started)
+            waits = True
+            if delay > MOST_RATE_LIMIT_WAIT:
+                waits = False
             if time_left < delay + RATE_LIMIT_MARGIN + self.keep_for_backup_seconds:
+                waits = False
+            # Only numbers and the status code: the evals print these lines, so a
+            # rerun shows why a busy wait did or did not help.
+            logger.info(
+                "gemini busy: model=%s status=%d asked_wait=%s wait=%d seconds_left=%.1f waits=%s",
+                self.model,
+                response.status_code,
+                asked,
+                delay,
+                time_left,
+                waits,
+            )
+            if not waits:
                 break
             rate_limit_wait(delay)
             time_left = timeout - (now() - started)
-            response = self.send(body, time_left)
+            try:
+                response = self.send(body, time_left)
+            except NoPaceTurn:
+                # No turn left after the wait: still the busy answer, not a timeout.
+                break
             if response.status_code not in BUSY_CODES:
                 return response
         if response.status_code == 429:
@@ -2085,7 +2143,10 @@ def main_provider(settings) -> Provider:
         return OllamaProvider(settings.ollama_url, settings.ollama_model)
     if settings.provider == "gemini":
         return GeminiProvider(
-            settings.gemini_url, settings.gemini_model, settings.gemini_api_key
+            settings.gemini_url,
+            settings.gemini_model,
+            settings.gemini_api_key,
+            seconds_between_calls=settings.gemini_seconds_between_calls,
         )
     return MockProvider(settings.mock_mode)
 
@@ -2100,7 +2161,12 @@ def backup_provider(settings) -> Provider:
         model = settings.gemini_model
         if settings.provider == "gemini":
             model = settings.gemini_fallback_model
-        return GeminiProvider(settings.gemini_url, model, settings.gemini_api_key)
+        return GeminiProvider(
+            settings.gemini_url,
+            model,
+            settings.gemini_api_key,
+            seconds_between_calls=settings.gemini_seconds_between_calls,
+        )
     return MockProvider("normal")
 
 
