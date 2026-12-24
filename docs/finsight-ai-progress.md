@@ -1005,7 +1005,7 @@ What it does, in plain words:
 - **Gateway.** `gateway.rerank_scores` runs the reranker in a worker thread with the time limit, checks one finite score per passage, catches every provider error, and writes one `rerank call:` line with no question or passage text.
 - **Rerankers.** `lexical` counts the question's content words in each passage (section and text). `cross_encoder` uses fastembed's `TextCrossEncoder` with `local_files_only=True`, so a request never downloads; `python -m ai.reranker_download` downloads it once. Pins: `fastembed==0.10.0`, `onnxruntime==1.23.2` (the last with an Intel Mac build for Python 3.13).
 - **Search.** The first 20 hybrid results are reordered by score (ties keep the hybrid order), the rest follow, then `k` are kept. A failure keeps the hybrid order with `reranker_failed: true` and one WARNING line. Only the case's own candidates are reranked.
-- **Also in this PR:** the real-model agent evals let a longer `LLM_DEADLINE_SECONDS` through from the command line (60 to 600 s; mock runs keep 60), after the Mac's Gemini run lost a memo to a 90 s timeout inside a 60 s deadline.
+- **Also in this PR:** the real-model agent evals take a longer per-call deadline from `EVAL_LLM_DEADLINE_SECONDS` on the command line (60 to 600 s; its own name, so a `.env` value of `LLM_DEADLINE_SECONDS` cannot loosen the limits; mock runs keep 60), after the Mac's Gemini run lost a memo to a 90 s timeout inside a 60 s deadline.
 
 | Check | Result | Evidence |
 |---|---|---|

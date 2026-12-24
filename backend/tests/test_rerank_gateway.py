@@ -1,6 +1,7 @@
 # Spec 06b, R2: every rerank call goes through gateway.rerank_scores(), with a time limit,
 # a check of the scores and one log line that never holds a text. No database needed.
 
+import concurrent.futures
 import logging
 import math
 import re
@@ -42,6 +43,16 @@ class FakeReranker(Reranker):
         if self.error is not None:
             raise self.error
         return self.given_scores
+
+
+# A test that leaves a call running past its limit waits for it here, so the next
+# test does not find an earlier call still running.
+@pytest.fixture(autouse=True)
+def no_overdue_calls_left():
+    yield
+    running = list(ai.gateway.OVERDUE_RERANK_CALLS)
+    concurrent.futures.wait(running, timeout=10)
+    assert not ai.gateway.overdue_call_running()
 
 
 def rerank_lines(caplog) -> list[str]:
@@ -174,6 +185,28 @@ def test_a_slow_reranker_times_out_within_the_limit(monkeypatch, caplog):
     lines = rerank_lines(caplog)
     assert len(lines) == 1
     assert "result=timeout detail=no_answer_within_0.5s" in lines[0]
+
+
+# A call that runs past its limit keeps its thread; until it ends, new calls fail at
+# once (and are logged) instead of waiting the whole limit behind it.
+def test_a_call_still_running_after_its_limit_makes_new_calls_fail_at_once(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="ai.gateway")
+    monkeypatch.setenv("RERANK_TIMEOUT_SECONDS", "0.3")
+    with pytest.raises(ModelUnavailableError):
+        call(FakeReranker(scores=[1.0, 2.0], sleep=1.5))
+    assert ai.gateway.overdue_call_running()
+    quick = FakeReranker(scores=[1.0, 2.0])
+    started = time.monotonic()
+    with pytest.raises(ModelUnavailableError):
+        call(quick)
+    assert time.monotonic() - started < 0.2
+    assert quick.calls == []
+    lines = rerank_lines(caplog)
+    assert "result=failed detail=earlier_call_still_running" in lines[-1]
+    # Once the slow thread ends, calls work again.
+    concurrent.futures.wait(list(ai.gateway.OVERDUE_RERANK_CALLS), timeout=5)
+    assert not ai.gateway.overdue_call_running()
+    assert call(quick).scores == [1.0, 2.0]
 
 
 def test_the_pool_has_two_threads_and_is_shared():

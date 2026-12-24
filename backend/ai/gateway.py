@@ -32,6 +32,7 @@
 import concurrent.futures
 import logging
 import math
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -1020,6 +1021,30 @@ RERANK_POOL = concurrent.futures.ThreadPoolExecutor(
     max_workers=2, thread_name_prefix="rerank"
 )
 
+# Calls that ran past their time limit and are still running in the pool. While one
+# runs, new calls fail at once instead of waiting behind it (a hung model would
+# otherwise make every later search wait the whole time limit).
+OVERDUE_RERANK_CALLS = set()
+OVERDUE_LOCK = threading.Lock()
+EARLIER_CALL_RUNNING = "earlier_call_still_running"
+
+
+def overdue_call_running() -> bool:
+    with OVERDUE_LOCK:
+        return len(OVERDUE_RERANK_CALLS) > 0
+
+
+# Remembers a call that ran past its time limit until its thread ends.
+def remember_overdue(future: concurrent.futures.Future) -> None:
+    with OVERDUE_LOCK:
+        OVERDUE_RERANK_CALLS.add(future)
+    future.add_done_callback(forget_overdue)
+
+
+def forget_overdue(future: concurrent.futures.Future) -> None:
+    with OVERDUE_LOCK:
+        OVERDUE_RERANK_CALLS.discard(future)
+
 
 @dataclass
 class RerankResult:
@@ -1125,13 +1150,18 @@ def rerank_scores(
 
     texts = cut_passages(passages)
     timeout = settings.rerank_timeout_seconds
+    if overdue_call_running():
+        log_rerank_call(provider, len(texts), 0, case_id, trace_id, FAILED, EARLIER_CALL_RUNNING)
+        raise ModelUnavailableError("The reranker is still busy with an earlier call.")
     started = now()
     future = RERANK_POOL.submit(provider.scores, question, texts)
     try:
         scores = future.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
-        # The thread goes on, but its late result is thrown away.
-        future.cancel()
+        # The thread goes on, but its late result is thrown away. Until it ends, new
+        # calls fail at once.
+        if not future.cancel():
+            remember_overdue(future)
         latency_ms = round((now() - started) * 1000)
         detail = f"no_answer_within_{timeout:.1f}s"
         log_rerank_call(provider, len(texts), latency_ms, case_id, trace_id, TIMEOUT, detail)

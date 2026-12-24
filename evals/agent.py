@@ -55,11 +55,13 @@ MOCK_DEADLINE_SECONDS = 60
 LONGEST_DEADLINE_SECONDS = 600
 
 
-# The deadline of one model call. Mock runs always use 60. For a real model, a value of
-# LLM_DEADLINE_SECONDS on the command line is let through (a slow model may need a
-# retry after a long wait); anything else, or nothing, means 60.
+# The deadline of one model call. Mock runs always use 60. For a real model,
+# EVAL_LLM_DEADLINE_SECONDS on the command line (60 to 600) is let through, since a slow
+# model may need a retry after a long wait; anything else, or nothing, means 60. It has
+# its own name because the app never reads it: run.py loads .env, and a .env value of
+# LLM_DEADLINE_SECONDS must not loosen the eval's limits.
 def real_model_deadline_seconds() -> int:
-    text = os.environ.get("LLM_DEADLINE_SECONDS", "").strip()
+    text = os.environ.get("EVAL_LLM_DEADLINE_SECONDS", "").strip()
     if not text.isascii() or not text.isdigit():
         return MOCK_DEADLINE_SECONDS
     seconds = int(text)
@@ -1378,7 +1380,7 @@ OLLAMA_ROWS = [
 
 # The settings of a worker that runs the agent: the provider and mock mode, the default
 # time limit and model deadline (so a value in .env cannot change the worked limits). A real
-# model may get a longer deadline from the command line (real_model_deadline_seconds).
+# model may get a longer deadline from EVAL_LLM_DEADLINE_SECONDS (real_model_deadline_seconds).
 def worker_env(provider: str, mode: str) -> dict:
     env = {"AGENT_TIMEOUT_SECONDS": "300", "LLM_DEADLINE_SECONDS": "60"}
     if is_real_model(provider):
