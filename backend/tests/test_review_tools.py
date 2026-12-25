@@ -572,6 +572,30 @@ def test_no_risk_is_accepted():
     assert outcome.result == {"accepted": True, "claims": 0}
 
 
+# Gemini rerun, 2026-12-25: it searched, opened nothing and submitted an empty list.
+def test_an_empty_list_needs_an_opened_page_first():
+    context = risk_context()
+    context.known_pages.append({"document_id": str(PAGE_ID), "filename": "a.pdf", "page": 1})
+    outcome = risks([], context)
+    assert outcome.outcome == "tool_error"
+    assert outcome.progress_keys == []
+    assert outcome.result["open_these_pages"] == [{"document_id": str(PAGE_ID), "page": 1}]
+    assert "open a page with get_page" in outcome.summary["problems"][0]
+
+    # A quoted risk needs no opened page, as before.
+    assert risks([claim(LINE, [page_citation()])], context).outcome == "ok"
+    context.opened_pages.append((PAGE_ID, 1))
+    assert risks([], context).outcome == "ok"
+
+
+# Nothing with text to open: asking for it would never end well.
+def test_an_empty_list_is_accepted_when_no_page_has_text():
+    context = risk_context()
+    context.read_pages[(PAGE_ID, 1)] = " "
+    context.known_pages.append({"document_id": str(PAGE_ID), "filename": "a.pdf", "page": 1})
+    assert risks([], context).outcome == "ok"
+
+
 @pytest.mark.parametrize("count, accepted", [(3, True), (4, False)])
 def test_risks_need_0_to_3_claims(count, accepted):
     outcome = risks([claim(LINE, [page_citation()])] * count)

@@ -488,7 +488,11 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
         return "repeated_tool_call"
 
     outcome, progress = outcome_of(ex, context, action, key, seen)
-    ex.limits.record_call(key, step_number)
+    # An empty submit_risks that came too early (no page opened yet) is no repeated call
+    # when it comes again after the agent opened a page.
+    too_early = action.tool == "submit_risks" and outcome.outcome == "tool_error"
+    if not too_early:
+        ex.limits.record_call(key, step_number)
     step = StepRecord(
         step_number=step_number,
         tool=action.tool,
