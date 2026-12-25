@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import agents.review_loop
+from agents.claims import NO_RISKS_TEMPLATE
 from agents.review_agents import GRAPH_STEP_LIMIT
 from agents.review_checkpoints import WrongThread, open_checkpointer
 from agents.review_graph import (
@@ -98,11 +99,16 @@ def test_bs_review_never_touches_the_other_companys_document(clock, case_b):  # 
             completed.append(task["agent"])
     assert len(completed) >= 1
 
-    assert state["stop_reason"] == "finished_incomplete"
-    agents_seen = []
-    for task in tasks_of(run_id):
-        agents_seen.append(task["agent"])
-    assert "writer" not in agents_seen
+    # None of the pages it opened has a risk line, so the memo says so, citing only B's
+    # own page (the user's request of 2026-12-25; before, the review ended incomplete).
+    assert state["stop_reason"] == "completed"
+    findings = memo_sections_of(state)[2]["claims"]
+    assert len(findings) == 1
+    assert findings[0]["template"] == NO_RISKS_TEMPLATE
+    cited = cited_document_ids(findings)
+    assert len(cited) == 1
+    assert cited[0] in case_b["documents"].values()
+    assert cited[0] != notes_id
 
     for step in steps_of(run_id):
         summary = json.dumps(step["summary"])
@@ -247,7 +253,7 @@ def test_bs_checkpoints_never_hold_the_other_companys_names(clock, case_b):  # n
     provider = CheckpointReadingProvider()
     provider.run_id = lease.run_id
     state = run_with_checkpoints(lease, case_b["case_id"], provider, first_state(case_b["case_id"]))
-    assert state["stop_reason"] == "finished_incomplete"
+    assert state["stop_reason"] == "completed"
 
     # Setup check: at least 3 reads saw at least one blob row.
     reads_with_blobs = 0
@@ -264,7 +270,9 @@ def test_bs_checkpoints_never_hold_the_other_companys_names(clock, case_b):  # n
             assert word.encode() not in row
 
     # R16 (e): ending the run removes its checkpoints.
-    assert end_review_run(lease.run_id, state["stop_reason"], None, None, lease=lease)
+    assert end_review_run(
+        lease.run_id, state["stop_reason"], None, memo_sections_of(state), lease=lease
+    )
     assert checkpoint_rows(lease.run_id) == ([], 0)
 
 
@@ -311,7 +319,7 @@ def test_as_resume_reads_only_as_thread(clock, case_a, case_b):  # noqa: F811
     state_b = run_with_checkpoints(
         lease_b, case_b["case_id"], MockProvider(), first_state(case_b["case_id"])
     )
-    assert state_b["stop_reason"] == "finished_incomplete"
+    assert state_b["stop_reason"] == "completed"
     b_before = thread_contents(lease_b.run_id)
     # Setup check: B has checkpoint rows (its run is not ended, so they stay).
     assert len(b_before) >= 3

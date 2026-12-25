@@ -12,7 +12,9 @@ import pytest
 from agents.claims import (
     CASE_FIELDS,
     LINE_HINT,
+    NO_RISKS_TEMPLATE,
     UNSUPPORTED_HINT,
+    no_risks_section,
     support_hints,
     FIGURE_PLACEHOLDERS,
     MEMO_WORDS,
@@ -1244,3 +1246,49 @@ def test_the_words_the_prompts_name_as_refused_are_refused():
     for word in ["requests", "company", "months", "against", "within"]:
         template = "{case:company_name} " + word + " {case:requested_amount}."
         assert problems_of(template, CASE_CITE) == [UNSUPPORTED], word
+
+
+# ---------- "No risks found" (2026-12-25) ----------
+
+NO_RISKS_REFUSED = (
+    "claim 1 says that no risks were found; only a review that found none may"
+)
+
+
+def no_risks_claims(pages) -> list:
+    return no_risks_section(pages)["claims"]
+
+
+def test_the_no_risks_claim_passes_only_when_the_review_found_none():
+    facts = make_facts()
+    claims = no_risks_claims([[str(NOTES), 3]])
+    assert check_section("document_findings", claims, facts, "agent", True) == []
+    assert NO_RISKS_REFUSED in check_section("document_findings", claims, facts, "agent")
+    # A saved memo with the claim stays valid for the person who reads it.
+    assert check_section("document_findings", claims, facts, "person") == []
+
+
+def test_the_no_risks_claim_must_cite_pages_that_were_read():
+    facts = make_facts()
+    none = no_risks_claims([])
+    assert check_section("document_findings", none, facts, "agent", True) == [
+        "claim 1 has no citation"
+    ]
+    other = no_risks_claims([[str(OTHER_CASE), 1]])
+    assert check_section("document_findings", other, facts, "agent", True) == [
+        "claim 1 cites a page that was not read in this run"
+    ]
+    ratio = [{"template": NO_RISKS_TEMPLATE, "citations": [{"ratio": "current_ratio"}]}]
+    assert check_section("document_findings", ratio, facts, "agent", True) == [
+        "claim 1 may cite only pages of the documents"
+    ]
+
+
+# Next to a real risk, or in another section, the sentence is always refused.
+@pytest.mark.parametrize("source", ["agent", "person"])
+def test_the_no_risks_claim_stands_alone_in_its_own_section(source):
+    facts = make_facts()
+    claims = no_risks_claims([[str(NOTES), 3]])
+    assert NO_RISKS_REFUSED in check_section("overview", claims, facts, source, True)
+    both = claims + claims
+    assert NO_RISKS_REFUSED in check_section("document_findings", both, facts, source, True)

@@ -306,6 +306,9 @@ class RunContext:
     # The pages the run has "read" (R9), each with its text: the only pages a draft of
     # the agent may cite (R10).
     read_pages: dict = field(default_factory=dict)
+    # Only the pages opened with get_page that have text, as (document_id, page), in
+    # order. read_pages also holds pages of which the agent saw only a search result.
+    opened_pages: list = field(default_factory=list)
     # The chunks the run's searches have returned, for "new_chunks" in the summary.
     seen_chunks: set = field(default_factory=set)
     # What the prompt shows (R8). Empty until the matching tool ran.
@@ -612,6 +615,9 @@ def get_page(session: Session, context: RunContext, arguments: PageArguments) ->
     )
 
     remember_page(session, context, arguments.document_id, filename, arguments.page)
+    opened = (arguments.document_id, arguments.page)
+    if opened not in context.opened_pages and page_row.text.strip() != "":
+        context.opened_pages.append(opened)
     return ToolOutcome(
         result={
             "document_id": str(arguments.document_id),

@@ -242,8 +242,8 @@ REVIEW_PROMPT_VERSIONS = {
     "balance_sheet_analyst": 1,
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
-    "risk_analyst": 3,
-    "memo_writer": 3,
+    "risk_analyst": 4,
+    "memo_writer": 4,
 }
 
 
@@ -255,10 +255,11 @@ def test_review_prompt_is_its_current_version(name):
     assert prompt.text.split("\n")[0] == f"# {name} v{version}"
 
 
-def test_risk_analyst_v2_still_allows_an_empty_list_and_asks_for_a_quote():
+def test_risk_analyst_still_allows_an_empty_list_and_asks_for_a_quote():
     text = review_prompt_text("risk_analyst")
     assert "submit an empty list only when none of the pages you read has such a line" in text
-    assert "with no quote, no memo can be written" in text
+    assert "the memo then says that no risks were found" in text
+    assert "never send an empty list in place of a quote that was refused" in text
     assert load_prompt("risk_analyst", 1).label == "risk_analyst v1"
 
 
@@ -266,6 +267,12 @@ def test_memo_writer_v1_is_still_readable():
     assert load_prompt("memo_writer", 1).label == "memo_writer v1"
     assert load_prompt("memo_writer", 2).label == "memo_writer v2"
     assert load_prompt("risk_analyst", 2).label == "risk_analyst v2"
+
+
+def test_the_writer_writes_only_the_sections_needed():
+    text = review_prompt_text("memo_writer")
+    assert "write each section named in sections_needed once" in text
+    assert "say nothing about risks" in text
 
 
 # The worked claims of memo_writer v3 (Gemini retest, 2026-12-24).
@@ -378,7 +385,7 @@ def test_risk_analyst_prompt_says(words):
     "words",
     [
         '{"sections": [...]}',
-        "overview, ratios and document_findings",
+        "each section named in sections_needed",
         "1 to 4 claims",
         "300 characters",
         "1 to 3 citations",
@@ -508,8 +515,8 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 3
-    assert versions["risk_analyst"] == 3
+    assert versions["memo_writer"] == 4
+    assert versions["risk_analyst"] == 4
     for name, version in versions.items():
         assert load_prompt(name).version == version
 

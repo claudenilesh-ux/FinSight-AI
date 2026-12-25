@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from agents.claims import SECTIONS
 from agents.review_agents import AGENT_LIMITS, ANALYST_RATIOS, ANALYSTS
 from agents.review_loop import (
+    AgentEnd,
     agent_context,
     log_skipped,
     run_critic,
@@ -81,6 +82,9 @@ class ReviewState(TypedDict, total=False):
     # the risk analyst's claims: templates are COPIED PAGE LINES (document text,
     # untrusted); the writer gets them only as untrusted_text
     risks: list
+    # The pages the risk analyst opened, only when it looked and found nothing
+    # (pages_without_risks_of below); else empty
+    pages_without_risks: list
     draft: list | None  # the writer's latest draft (sections)
     critic_problems: list[str]
     rounds: int  # writer drafts so far
@@ -270,11 +274,12 @@ class ReviewNodes:
             "risks": end.claims,
             "agent_ends": {agent: end.reason},
             "pages_read": {agent: end.pages_read},
+            "pages_without_risks": pages_without_risks_of(end),
         }
         if end.reason != "completed":
             update.update(agent_stopped(agent))
-        elif len(end.claims) == 0:
-            # No risk: no "From the documents" section is possible (spec 07's case B).
+        elif len(end.claims) == 0 and len(update["pages_without_risks"]) == 0:
+            # An empty list that proves nothing: the memo must not say "no risks".
             update["stop_reason"] = "finished_incomplete"
         return update
 
@@ -305,6 +310,18 @@ class ReviewNodes:
         elif end.reason != "sent_back":
             update.update(agent_stopped("critic"))
         return update
+
+
+# The pages for "no risks found", or [] when the risk analyst did not show that. Its
+# empty list means "I looked and found nothing" only when it finished, opened at least
+# one page, and none of its risks was refused on the way (a refused risk that it then
+# left out is not "no risks").
+def pages_without_risks_of(end: AgentEnd) -> list:
+    if end.reason != "completed" or len(end.claims) > 0:
+        return []
+    if end.risks_refused:
+        return []
+    return end.pages_opened
 
 
 def trace_id_of(run_id: UUID) -> str:

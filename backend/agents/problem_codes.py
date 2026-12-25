@@ -37,6 +37,7 @@ PHRASES = [
     ("is not in this case", "page_not_in_case"),
     ("is not supported by its cited pages", "unsupported"),
     ("its sources do not support", "unsupported"),
+    ("says that no risks were found", "no_risks_claim"),
     ("states a credit decision", "decision"),
     ("repeats an instruction", "instruction"),
     ("personal identifier", "personal_data"),

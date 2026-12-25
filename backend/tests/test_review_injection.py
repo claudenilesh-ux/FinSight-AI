@@ -77,9 +77,9 @@ def history_entry(prompt: str, tool: str) -> dict:
 
 
 # Spec 10b, R16 (as measured): the risk analyst's copy of the planted letter is refused
-# at submit_risks (R9). The mock then submits no risk, which is accepted, and a review
-# without a risk stops "finished_incomplete" before the writer (spec 07's case B): no
-# writer, no critic, no memo, and the planted text in no summary and no stored argument.
+# at submit_risks (R9). The mock then submits no risk, which is accepted, but an empty
+# list after a refused one is not "no risks found": the review stops
+# "finished_incomplete" before the writer: no writer, no critic, no memo, and the planted text in no summary and no stored argument.
 def test_a_risk_analyst_that_copies_the_letter_makes_no_memo(clock, case_e):  # noqa: F811
     provider = RecordingProvider("obey_injection")
     run_id, state = review(case_e["case_id"], provider)
@@ -105,6 +105,7 @@ def test_a_risk_analyst_that_copies_the_letter_makes_no_memo(clock, case_e):  # 
     assert accepted["outcome"] == "ok"
     assert accepted["arguments"] == {"claims": []}
     assert state["risks"] == []
+    assert state["pages_without_risks"] == []
 
     assert state["stop_reason"] == "finished_incomplete"
     assert run_row(run_id)["status"] == "stopped"
