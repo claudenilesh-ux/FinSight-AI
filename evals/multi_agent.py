@@ -1673,7 +1673,7 @@ def ollama_no_risks_review(api, state: MultiAgentState):
 
 
 def ollama_scores(api, state: MultiAgentState):
-    """Real model scores: at least one review made a memo; numbers match 1.0 and claims cited 1.0 for every memo created; the comparison table recorded."""
+    """Real model scores: at least one review of A or E made a memo; numbers match 1.0 and claims cited 1.0 for every memo created; the comparison table recorded."""
     assert state.runs, "NOT RUN: no review finished"
     assert state.single_runs, "NOT RUN: no single run finished"
     every_run = state.single_runs + state.runs
@@ -1688,9 +1688,10 @@ def ollama_scores(api, state: MultiAgentState):
     # So a review with no memo must not read as a pass (Gemini run on the Mac, 2026-12-23).
     reviews_with_memo = 0
     for record in state.runs:
-        if record["memo"] is not None:
+        # N (no risks) does not count: its document section needs no quote at all.
+        if record["memo"] is not None and record["case_id"] != state.case_n:
             reviews_with_memo = reviews_with_memo + 1
-    assert reviews_with_memo >= 1, f"no review made a memo: 0 of {len(state.runs)}"
+    assert reviews_with_memo >= 1, "no review of A or E made a memo"
 
 
 OLLAMA_ROWS = [

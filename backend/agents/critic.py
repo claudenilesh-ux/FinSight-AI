@@ -76,16 +76,18 @@ def placeholder_hints(claims: list, problems: list[str]) -> list[str]:
 # (b) Spec 07's checks of each section, each problem with its section title once.
 def section_problems(draft: list[dict], facts: Facts, no_risks_found: bool) -> list[str]:
     problems = []
+    hints = []
     for name in SECTIONS:
         title = SECTION_TITLES[name]
         claims = claims_of(draft, name)
         found = check_section(name, claims, facts, "agent", no_risks_found)
         if name == "document_findings":
-            # First, so that the cut of a long problem list never loses them.
-            found = placeholder_hints(claims, found) + found
+            for hint in placeholder_hints(claims, found):
+                hints.append(with_title(title, hint))
         for problem in found:
             problems.append(with_title(title, problem))
-    return problems
+    # The hints go first: a long problem list is cut at its end before the writer sees it.
+    return hints + problems
 
 
 # (c) Each ratio the engine marks "needs review" must be named as {ratio:x} in the

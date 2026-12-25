@@ -305,6 +305,8 @@ def test_a_planted_placeholder_is_named_without_its_text(placeholder, problem, c
 def test_a_refused_document_claim_with_a_placeholder_says_what_to_do_instead():
     checked = draft()
     checked[2]["claims"][0]["template"] = "Net cash from operations {figure:operating_cash_flow}"
+    # An earlier section with a problem too: the hint still comes first.
+    checked[0]["claims"][0]["template"] = "The loan is 5."
     problems = check_memo(checked, FACTS)
     hint = (
         "From the documents: claim 1 needs no placeholder: copy the risk's words and "
