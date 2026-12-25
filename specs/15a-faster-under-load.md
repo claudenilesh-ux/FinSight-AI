@@ -68,4 +68,4 @@ Saving trends, the graph or search results; several `api` containers or a load b
 
 ## Result
 
-Filled in at the end.
+Built as PR 48. The build verifier passed it (one round; three small points, fixed): a 45 second stress run with 3 processes and a real worker compared 374 saved analyses with fresh ones and found none out of date; 6 processes took 30 Gemini turns with an even gap. Smoke 11 of 11, performance 4 of 4, reads from 80 to 433 a second with 2 processes. Known gaps are in the tracker.

@@ -1,10 +1,15 @@
 """The start of the API as several processes (spec 15a, R1)."""
 
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
 import start_api
+
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 def test_two_processes_by_default(monkeypatch):
@@ -59,3 +64,23 @@ def test_the_command_and_its_metrics_folder(monkeypatch, tmp_path):
     assert list((tmp_path / "metrics").iterdir()) == []
     # Only the new process gets the folder: this one has already made its counters.
     assert "PROMETHEUS_MULTIPROC_DIR" not in os.environ
+    # uvicorn's own 5 seconds could end a process that is only busy.
+    assert command[command.index("--timeout-worker-healthcheck") + 1] == "30"
+
+
+# A wrong setting must end the program itself. If only uvicorn's processes met it, uvicorn
+# would start them again and again. So each start is run for real here.
+@pytest.mark.parametrize(
+    "command",
+    [["start_api.py"], ["-c", "import main"], ["-c", "import worker"]],
+    ids=["start_api", "main", "worker"],
+)
+def test_a_wrong_setting_ends_each_start(command):
+    environment = {**os.environ, "ANALYSIS_CACHE": "maybe"}
+    result = subprocess.run(
+        [sys.executable] + command,
+        cwd=BACKEND, env=environment, capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 1
+    assert "ANALYSIS_CACHE must be on or off, not 'maybe'." in result.stderr
+    assert "Started parent process" not in result.stderr

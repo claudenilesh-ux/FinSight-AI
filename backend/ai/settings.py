@@ -121,7 +121,7 @@ class Settings:
     gemini_url: str = DEFAULT_GEMINI_URL
     gemini_price_in: Decimal = Decimal("0")  # US dollars per million tokens in
     gemini_price_out: Decimal = Decimal("0")  # US dollars per million tokens out
-    # Seconds between two Gemini requests of one process (0: no pacing).
+    # Seconds between two Gemini requests of all processes together (0: no pacing).
     gemini_seconds_between_calls: float = 4.0
     # Spec 06b: the reranker of document search, its model, the folder that holds the
     # model, how many search results it reorders, and the most one rerank call may take.
