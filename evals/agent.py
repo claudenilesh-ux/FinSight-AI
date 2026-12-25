@@ -339,6 +339,9 @@ def finish_and_record(api, state: AgentState, label: str, case_key: str, run_id:
 
 def case_id_of(state: AgentState, case_key: str) -> str:
     ids = {"A": state.case_a, "B": state.case_b, "C": state.case_c, "E": state.case_e}
+    if case_key == "N":
+        # Only the multi-agent suite's real-model rows have this case (no risks).
+        return state.case_n
     return ids[case_key]
 
 

@@ -843,8 +843,14 @@ For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minu
 - **A person may keep the sentence, but not write it** into a memo or change its pages (`routes/memos.py`): it says what the risk analyst did.
 - `risk_analyst` v4 no longer says that a memo needs a quote; it still asks for one when a page has such a line.
 - The single memo agent is unchanged: without a line from a document it still ends `finished_incomplete`.
-- Known gaps: a refusal by the gateway's check, or an unreadable answer, is not remembered across a crash (only the tool's refusals are saved as steps). A long page is cut at 2,000 characters for the risk analyst, which is why the sentence speaks of "the parts" it read. Not yet run with a real model.
+- Known gaps: a refusal by the gateway's check, or an unreadable answer, is not remembered across a crash (only the tool's refusals are saved as steps). A long page is cut at 2,000 characters for the risk analyst, which is why the sentence speaks of "the parts" it read.
 - Tests: `test_review_no_risks.py`, `test_claims.py`, `test_memo_api.py`, `test_review_isolation.py`; eval row B of `multi_agent`.
+
+**A plain statement line is not a risk (Gemini retest, 2026-12-25).** On the Mac, Gemini finished 7 of 8 reviews with 49 of 49 numbers and citations right, but never answered "no risks": on a case with only a balance sheet and a profit and loss statement it quoted "Short-term loan", "Long-term loan" and "Finance costs". `risk_analyst` v4 itself asked for "at least one line about the company's borrowing".
+- `risk_analyst` v5 says what a risk line is (late, overdue, secured, tested, disputed, ...), that a plain name with an amount is not one, and that an empty list is a correct answer, with an example.
+- No Python check refuses such a line: "More than 60 days past due 75,000" has the same shape and is a real risk.
+- One review stopped at `critic_rounds`: the writer put `{figure:operating_cash_flow}` into a copied risk three times. The critic now also says what to do instead ("needs no placeholder: copy the risk's words and leave its numbers out"), and so does `memo_writer` v5.
+- New real-model eval row N (those two files): the memo must say that no risks were found; A's memo must not. **Whether Gemini now passes it is known only after the Mac rerun**: the mock follows a script and does not read these rules.
 
 ## Traces in Jaeger
 
