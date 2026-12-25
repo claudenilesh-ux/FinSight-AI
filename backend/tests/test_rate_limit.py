@@ -37,6 +37,7 @@ from rate_limits.settings import (
 from rate_limits.visitor import find_visitor
 from routes.rate_limit import TOO_MANY_REQUESTS, group_of
 from test_documents import SAMPLE, new_case
+from start_api import uvicorn_command
 
 CASE = "/cases/" + str(uuid4())
 # Each test takes the next minute, starting now, so its keys are new.
@@ -375,11 +376,10 @@ def free_port() -> int:
 
 
 # uvicorn has its own rule for X-Forwarded-For (it believes 127.0.0.1), and TestClient
-# never runs it. So this starts a real server, with the options of backend/Dockerfile.
+# never runs it. So this starts a real server, with the option the Docker app uses (start_api.py).
 def test_a_made_up_header_does_not_help_on_a_real_server(clock):
     port = free_port()
-    dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text()
-    assert '"--no-proxy-headers"]' in dockerfile
+    assert "--no-proxy-headers" in uvicorn_command(2)
     command = [sys.executable, "-m", "uvicorn", "main:app", "--port", str(port), "--no-proxy-headers"]
     env = {**os.environ, "RATE_LIMIT_AI_PER_MINUTE": "2"}
     server = subprocess.Popen(command, cwd=Path(__file__).parents[1], env=env)

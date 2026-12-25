@@ -42,6 +42,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Observability and tracing | 🔴 Pending |
 | Audit logging | 🟢 Done without login: append-only `audit_events` per case (database trigger refuses changes), History tab (spec 02b); views are not logged |
 | API rate limits | ✅ Implemented: per address and minute in Redis, stricter for uploads and AI requests, safe from made-up addresses (spec 14a) |
+| Several API processes and a saved analysis | ✅ Implemented: 2 processes in Docker, ratios kept until a document changes, about 5 times as many reads per second (spec 15a) |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
 | Cloud deployment | 🔴 Pending |
 
@@ -1091,7 +1092,16 @@ What it does, in plain words: each address may send 300 requests a minute, 60 up
 
 Evidence (cloud container, 2026-12-25): 73 new API tests with the real Redis, one of them against a real uvicorn; 238 web tests. In the real Docker app the smoke check S9 passes: 20 AI requests with 20 made-up addresses, then 429, while another container is still answered. Its first run failed and found a real problem: for up to 10 s after a start nginx was not yet known, so all visitors shared one count (now 1 s). 9 MB uploads above the limit get a clean 429. With Redis frozen the first request took 0.5 s and the next ones 2 to 4 ms, all answered. The build verifier found no way around the limit on a real server; its two small findings (one log line per waiting request, a few untested lines) are fixed. `deploy/perf.py` full run: 4 of 4 within budget.
 
+## Several API processes and a saved analysis
+
+Spec `specs/15a-faster-under-load.md`. One spec check (5 findings applied; the serious ones: the hash of the rules must be taken at process start, and the off switch did not reach the containers).
+
+What it does, in plain words: the Docker API runs as two processes, so people no longer wait behind each other. The calculated ratios of a case are kept until the case, a document or our rules change. The saved text is exactly the text Python would work out again.
+
+Evidence (cloud container, 2026-12-25): every sample file gives the same analysis saved and fresh, character by character; the tests change each input once (upload, status, saved pages, delete, five case fields, five rule files) and see a new result; two equal cases never share. In the real Docker app: smoke 11 of 11 (20 requests are counted as exactly 20 over both processes), performance 4 of 4 within budget, reads from 80 to 433 a second ([performance.md](performance.md)). A missing Gemini key ends the container with its message and exit code 1.
+
 ## Known gaps
+- Several API processes (spec 15a): each process has its own circuit breakers, so a model that is down is found out once per process; `/trends` and the graph's own work are not saved; Prometheus's process and Python metrics are not shown with several processes; an analysis that is running while its document is deleted can leave that file's figures in Redis for up to a day (never shown).
 - Knowledge graph tab (spec ui-02): between about 1,240 and 1,400 px of window width the two longest figure names are cut with "…" (the whole name is in the tooltip and the panel); the tab does not refresh by itself while files are being read ("Load again" does); the older screenshots in `docs/screenshots/` were taken before this tab existed.
 - Rate limits (spec 14a): fixed one-minute windows, so up to twice the limit can pass around the change of a minute; people behind one office address share a limit; an attack from many addresses is not stopped; search counts as a normal request although it uses the embedding model; more than 60 files chosen at once must be chosen again for the rest.
 - OCR (spec 03a): a page of pure noise takes about 30 s of OCR and up to about 400 MB per pool process; the file's deadline keeps reading to about 80 to 85 s at worst, inside the default 120 s job timeout, but a `JOB_TIMEOUT_SECONDS` below about 90 s can still time out such a scan. English only; no deskew, rotation fixing or handwriting; a searchable scan's own text layer is used as it is, never checked against its picture; Tesseract writes "Error opening data file …" to the worker's stderr when its data cannot be loaded.
@@ -1286,7 +1296,7 @@ Evidence (cloud container, 2026-12-25): 73 new API tests with the real Redis, on
 - Search: the chunk size (1,000 characters) and overlap (150) are fixed, not measured by eval; the samples are too short to compare sizes.
 - Search: with Ollama, one worker indexes one document at a time, so many uploads at once are indexed one after another at the model's speed.
 - MCP server: read-only on purpose (no case creation, upload, review or approval); stdio only (no HTTP transport or its authentication); uvicorn's access log prints each search question in its URL unless the API runs with `--no-access-log` (found by the PR review); the 10 s and 40 s limits apply to each wait for data, not to the whole request, so an API that sends its answer very slowly can keep a tool waiting longer (found by the verifier); arguments of the wrong type (`k="abc"`) get the SDK's own message and write no `mcp tool:` line.
-- Gemini pacing is per process: the API and the worker each keep their own pace, so together they can ask twice as often.
+- Gemini pacing without Redis is per process: the API processes and the worker then each keep their own pace, so together they can ask more often (with Redis they take turns together, spec 15a).
 - Ask isolation with Gemini: its setup needs only 2 answered questions in case B (B's questions are about another company), so the leak check covers few citations; questions about B's own documents would make it stronger.
 - Traces: a job's trace is separate from the request that queued it (found by the same document or run id); a streamed `/ask` answer's model spans end after their HTTP span; no sampling, so every request is traced while `TRACING=on`; spans are lost when Jaeger is restarted (memory storage).
 - Search: if arq gives up on an index job (500 runs), the sweep queues it again only after 2 × the worker lock (about 25 minutes at the defaults).

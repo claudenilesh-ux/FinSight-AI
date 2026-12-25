@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from ai.cache import clear_case_cache
+from analysis_cache import forget_analysis
 from audit import record_event
 from database.connection import DbSession
 from database.tables import CaseRow, DocumentRow, PageRow
@@ -179,7 +180,7 @@ def list_pages(case_id: UUID, document_id: UUID, session: DbSession) -> list[Pag
 
 
 # Delete one document and its pages. 204 means "done, nothing to send back".
-# The analysis is worked out on every request, so it stops using the file at once.
+# The next analysis sees another document list, so it stops using the file at once.
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Response:
     # Check the case first, then the document, so the error says what is missing.
@@ -200,4 +201,6 @@ def delete_document(case_id: UUID, document_id: UUID, session: DbSession) -> Res
     # Spec 11b: cached answers may hold the deleted file's text, so the case's cached
     # answers go too. Other cases' answers stay.
     clear_case_cache(str(case_id))
+    # Spec 15a: and so does the saved analysis, which holds its figures.
+    forget_analysis(case_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

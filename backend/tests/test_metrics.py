@@ -4,7 +4,10 @@
 
 import asyncio
 import logging
+import os
 import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -311,3 +314,32 @@ def test_a_taken_port_gives_one_warning_and_no_error(caplog):
     finally:
         taken.close()
     assert f"worker metrics: port {port} not available" in caplog.text
+
+
+# ---------- Several API processes (spec 15a, R3) ----------
+
+# One API process: it counts some requests and ends.
+COUNT_IN_A_PROCESS = """
+import sys
+from observability import metrics
+for number in range(int(sys.argv[1])):
+    metrics.count_request("GET", "/version", 200, 0.02)
+"""
+
+
+def test_the_page_adds_up_all_processes(tmp_path, monkeypatch):
+    environment = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(tmp_path)}
+    for requests in ["3", "4"]:
+        command = [sys.executable, "-c", COUNT_IN_A_PROCESS, requests]
+        subprocess.run(command, cwd=BACKEND, env=environment, check=True)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    monkeypatch.setattr(metrics, "queue_collector", metrics.QueueDepthCollector(lambda: 5))
+
+    lines = metrics.metrics_page()[0].decode().splitlines()
+
+    counted = 'finsight_http_requests_total{method="GET",route="/version",status="2xx"} 7.0'
+    assert counted in lines
+    # The histogram too: all 7 requests took 0.02 s, so the 0.025 s bucket holds them.
+    bucket = 'finsight_http_request_seconds_bucket{le="0.025",method="GET",route="/version"} 7.0'
+    assert bucket in lines
+    assert "finsight_queue_depth 5.0" in lines

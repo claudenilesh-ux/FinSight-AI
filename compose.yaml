@@ -132,6 +132,8 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       # Empty, not missing, so no .env value can fill it in.
       LLM_PROMPTS_FOLDER: ""
+      # Keep a case's calculated ratios until a document changes (spec 15a): on or off.
+      ANALYSIS_CACHE: ${ANALYSIS_CACHE:-on}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -145,6 +147,8 @@ services:
     profiles: ["app"]
     environment:
       <<: *backend-environment
+      # How many API processes answer requests, 1 to 4 (spec 15a).
+      API_PROCESSES: ${API_PROCESSES:-2}
       # The rate limits (spec 14a). "-" and not ":-": an empty value means no limit.
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE-300}
       RATE_LIMIT_UPLOADS_PER_MINUTE: ${RATE_LIMIT_UPLOADS_PER_MINUTE-60}

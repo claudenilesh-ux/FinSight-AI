@@ -48,6 +48,9 @@ os.environ["TRACING"] = ""
 # OCR for scanned pages always on (spec 03a, R6), so .env cannot switch it off.
 # Tests of OCR=off set it for themselves.
 os.environ["OCR"] = "on"
+# No saved analysis (spec 15a, R10): many tests change saved rows by hand.
+# test_analysis_cache.py switches it on.
+os.environ["ANALYSIS_CACHE"] = "off"
 # No rate limits (spec 14a, R14): the tests send many requests from one address.
 # Tests of the limits set them for themselves.
 os.environ["RATE_LIMIT_PER_MINUTE"] = ""

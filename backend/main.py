@@ -35,6 +35,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from ai.settings import read_settings, warn_if_prompts_folder_changed
+from analysis_cache import cache_is_on
 
 # Imported by name, so tests can replace main.database_is_reachable.
 from database.connection import DATABASE_DOWN_ERRORS, database_is_reachable
@@ -60,8 +61,9 @@ from routes.trends import router as trends_router
 # Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
 # stops the API at start with a clear message, instead of failing later in a request.
 read_settings()
-# The same for the rate limits (spec 14a).
+# The same for the rate limits (spec 14a) and the saved analysis (spec 15a).
 check_rate_limit_settings()
+cache_is_on()
 
 
 # Show the info lines of the ai package (one line per model call, spec 03 R7) in the

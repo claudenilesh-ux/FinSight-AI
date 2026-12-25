@@ -9,16 +9,19 @@
 # ids would copy private data into the metrics store.
 
 import logging
+import os
 
 from prometheus_client import (
     CONTENT_TYPE_PLAIN_0_0_4,
     REGISTRY,
+    CollectorRegistry,
     Counter,
     Histogram,
     generate_latest,
     start_http_server,
 )
 from prometheus_client.core import GaugeMetricFamily
+from prometheus_client.multiprocess import MultiProcessCollector
 
 from ai.pricing import cost_of
 
@@ -251,9 +254,27 @@ def watch_queue_depth(read_depth) -> None:
 # ---------- Serving the metrics ----------
 
 
+# start_api.py sets this when the API runs as several processes (spec 15a, R3). Each
+# process then writes its counters into this folder.
+PROCESSES_FOLDER_KEY = "PROMETHEUS_MULTIPROC_DIR"
+
+
+# The counters of all API processes added up, and the queue depth.
+def registry_of_all_processes(folder: str) -> CollectorRegistry:
+    registry = CollectorRegistry()
+    MultiProcessCollector(registry, path=folder)
+    if queue_collector is not None:
+        registry.register(queue_collector)
+    return registry
+
+
 def metrics_page() -> tuple[bytes, str]:
     """The text Prometheus reads, and its content type (format 0.0.4, read everywhere)."""
-    return generate_latest(REGISTRY), CONTENT_TYPE_PLAIN_0_0_4
+    folder = os.environ.get(PROCESSES_FOLDER_KEY, "")
+    registry = REGISTRY
+    if folder != "":
+        registry = registry_of_all_processes(folder)
+    return generate_latest(registry), CONTENT_TYPE_PLAIN_0_0_4
 
 
 def start_worker_metrics_server(port: int) -> bool:

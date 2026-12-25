@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
+from analysis_cache import fingerprint_of, saved_or_new
 from audit import record_event
 from calculations.loan import loan_payments
 from calculations.ratios import analyse
@@ -78,12 +79,15 @@ def get_case(case_id: UUID, session: DbSession) -> CaseRow:
 UNFINISHED = ("queued", "processing")
 
 
-# The documents of one case (id, filename and status), oldest upload first.
+# The documents of one case (id, filename, status and when its pages were saved), oldest
+# upload first.
 # The analysis reads this list once and decides everything from it. Reading the
 # statuses twice could miss a document that turns "ready" in between (review R-7).
 def list_case_documents(session: DbSession, case_id: UUID) -> list:
     query = (
-        select(DocumentRow.id, DocumentRow.filename, DocumentRow.status)
+        select(
+            DocumentRow.id, DocumentRow.filename, DocumentRow.status, DocumentRow.processed_at
+        )
         .where(DocumentRow.case_id == case_id)
         .order_by(DocumentRow.uploaded_at, DocumentRow.id)
     )
@@ -129,16 +133,17 @@ class CasePages:
     documents_failed: int
 
 
-# Read the case's documents once, and keep the pages that may be used: ready documents
-# of this company only. The analysis and the trends both use this, so excluded documents
-# and other cases' documents never count (hard rule 5).
-def usable_case_pages(session: DbSession, case: CaseRow) -> CasePages:
+# Keep the pages that may be used: ready documents of this company only. `documents` is
+# the case's list from list_case_documents, read once by the caller. The analysis and the
+# trends both use this, so excluded documents and other cases' documents never count
+# (hard rule 5).
+def usable_case_pages(session: DbSession, case: CaseRow, documents: list) -> CasePages:
     # Sort the documents by status. Documents that are still being read, or that
     # failed, are left out but counted, so an analyst always knows a file is missing.
     ready_documents = []
     documents_processing = 0
     documents_failed = 0
-    for document in list_case_documents(session, case.id):
+    for document in documents:
         if document.status == "ready":
             ready_documents.append(document)
         elif document.status in UNFINISHED:
@@ -184,20 +189,31 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
     # Step 1: get the case. This stops with a 404 error if it does not exist.
     case = get_case(case_id, session)
 
-    # Step 2: work out what the new loan costs.
+    # Step 2: read the case's document list, once. Together with the case it says whether
+    # the saved analysis is still right (spec 15a). Only if not, work it out again.
+    documents = list_case_documents(session, case_id)
+
+    def work_out() -> Analysis:
+        return work_out_analysis(session, case, documents)
+
+    return saved_or_new(case_id, fingerprint_of(case, documents), work_out)
+
+
+# Read the pages and calculate everything.
+def work_out_analysis(session: DbSession, case: CaseRow, documents: list) -> Analysis:
+    # Step 3: work out what the new loan costs.
     new_loan = loan_payments(
         case.requested_amount, case.currency, case.loan_months, case.interest_rate
     )
 
-    # Steps 3 and 4: read the case's documents once, and keep the usable pages.
-    case_pages = usable_case_pages(session, case)
+    # Step 4: keep the usable pages.
+    case_pages = usable_case_pages(session, case, documents)
 
     # Step 5: find the figures and calculate the ratios.
-    # We do this on every request, so the results are never out of date.
     analysis = analyse(case_pages.pages, new_loan, case_pages.checks)
 
     # Step 6: say how many documents are not included, and why:
-    # still being read, or failed. These counts come from the same list as step 3.
+    # still being read, or failed. These counts come from the list of step 2.
     analysis.documents_processing = case_pages.documents_processing
     analysis.documents_failed = case_pages.documents_failed
     return analysis
