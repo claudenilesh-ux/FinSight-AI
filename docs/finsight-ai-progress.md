@@ -1114,7 +1114,7 @@ Spec `specs/15c-reranker-in-docker.md`. One spec check.
 
 What it does, in plain words: the small free model that puts the best search results first can now be used in the Docker app too. One command downloads it into a Docker volume, one setting switches it on.
 
-Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can write to the model's folder, and the worker sees what the API saved); `DOCKER_RERANKER=lexical` gives scores; `cross_encoder` with no model answers in the normal order with `reranker_failed: true`; a wrong value stops the API with its message. **Open:** the download and a real sorted search in Docker on the Mac, with times and memory.
+Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can write to the model's folder, and the worker sees what the API saved); `DOCKER_RERANKER=lexical` gives scores; `cross_encoder` with no model answers in the normal order with `reranker_failed: true`; a wrong value stops the API with its message; the real download and search code worked with a tiny stand-in model, also after `down`. **Open:** the download and a real sorted search in Docker on the Mac, with times and memory.
 
 ## Known gaps
 - Search sorting in Docker (spec 15c): the real model has not run in Docker yet, so its time and memory there are unknown; each API process and the worker load their own copy; the first search of a process is slower.

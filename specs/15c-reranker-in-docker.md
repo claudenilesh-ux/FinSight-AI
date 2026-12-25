@@ -56,4 +56,4 @@ Another model, downloading by itself at start, the model inside the image, a war
 
 ## Result
 
-Built. In the real Docker app: smoke 12 of 12; `lexical` gives scores; `cross_encoder` without the model answers 200 in the normal order with `reranker_failed: true`; a wrong value stops the API with its message. R5, the real model, waits for the run on Nilesh's Mac: Hugging Face is blocked in the cloud container.
+Built. In the real Docker app: smoke 12 of 12; `lexical` gives scores; `cross_encoder` without the model answers 200 in the normal order with `reranker_failed: true`; a wrong value stops the API with its message. The build verifier ran the real download and search code against a stand-in for Hugging Face with a tiny model: it works as the normal user, stays after `down`, and a search needs no network. Its findings are fixed (the smoke check failed once the feature was switched on; two settings were missing in Docker or its guide). R5, the real model, and the memory number of R6 wait for the run on Nilesh's Mac: Hugging Face is blocked in the cloud container.

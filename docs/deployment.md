@@ -58,6 +58,7 @@ The containers do **not** read `.env` as a whole. They get only the keys listed 
 | `DOCKER_OLLAMA_URL` | `http://host.docker.internal:11434` | Ollama running on this computer, as the containers see it |
 | `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL` | `llama3.2:3b`, `nomic-embed-text` | the Ollama models |
 | `DOCKER_RERANKER` | `none` | `cross_encoder` puts the best search results first with a free local model (see below) |
+| `RERANKER_MODEL`, `RERANK_TIMEOUT_SECONDS` | empty, `10` | the sorting model (empty: the usual one; another one needs its own download) and the most seconds one sorting may take. The local start uses the same two keys |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | empty | needed for `gemini` |
 | `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_MINUTE`, `RATE_LIMIT_AI_PER_MINUTE` | `300`, `60`, `20` | the most requests one address may send in a minute; empty means no limit |
 | `API_PROCESSES` | `2` | how many API processes answer requests, 1 to 4; about one per CPU, each about 120 MB of memory |

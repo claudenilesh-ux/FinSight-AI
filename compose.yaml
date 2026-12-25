@@ -154,6 +154,7 @@ services:
       RERANKER: ${DOCKER_RERANKER:-none}
       RERANKER_MODEL: ${RERANKER_MODEL:-}
       RERANKER_CACHE_FOLDER: /models/reranker
+      RERANK_TIMEOUT_SECONDS: ${RERANK_TIMEOUT_SECONDS:-10}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

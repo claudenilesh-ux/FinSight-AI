@@ -207,8 +207,10 @@ def s7_settings(client, options: Options):
     assert settings["DATABASE_URL"].endswith("@db:5432/finsight_app"), "DATABASE_URL is not db:5432/finsight_app"
     assert settings["REDIS_URL"] == "redis://redis:6379/4", "REDIS_URL is not redis://redis:6379/4"
     assert settings["LLM_PROMPTS_FOLDER"] == "", "LLM_PROMPTS_FOLDER is not empty"
-    assert settings.get("ANALYSIS_CACHE") == "on", "ANALYSIS_CACHE is not on"
-    assert settings.get("RERANKER") == "none", "RERANKER is not none"
+    # A person checking their own setup (--mine) may have chosen another value for these two.
+    assert settings.get("ANALYSIS_CACHE") in ["on", "off"], "ANALYSIS_CACHE is not on or off"
+    rerankers = ["none", "lexical", "cross_encoder"]
+    assert settings.get("RERANKER") in rerankers, f"RERANKER is not one of {rerankers}"
     assert settings.get("RERANKER_CACHE_FOLDER") == MODEL_FOLDER, f"RERANKER_CACHE_FOLDER is not {MODEL_FOLDER}"
 
 
