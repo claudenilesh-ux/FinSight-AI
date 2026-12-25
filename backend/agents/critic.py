@@ -12,7 +12,14 @@
 # An empty list means the draft passes. A problem names only section titles, claim
 # numbers and ratio names, never a template or a document's text.
 
-from agents.claims import SECTION_TITLES, SECTIONS, Facts, check_section, render_claim
+from agents.claims import (
+    SECTION_TITLES,
+    SECTIONS,
+    Facts,
+    check_section,
+    placeholders_in,
+    render_claim,
+)
 from routes.memos import with_title
 
 SECTIONS_PROBLEM = "the memo needs the sections overview, ratios and document_findings once each"
@@ -46,13 +53,37 @@ def template_of(claim) -> str:
     return claim.template
 
 
+# What to write instead, for a refused document claim with a placeholder (Gemini retest,
+# 2026-12-25: the writer put {figure:x} in place of a risk's number and was refused three
+# times without learning that this section needs no placeholder).
+def placeholder_hint(i: int) -> str:
+    return f"claim {i} needs no placeholder: copy the risk's words and leave its numbers out"
+
+
+# The hints for the document claims that have a placeholder and a problem.
+def placeholder_hints(claims: list, problems: list[str]) -> list[str]:
+    hints = []
+    for i, claim in enumerate(claims, start=1):
+        if len(placeholders_in(template_of(claim))) == 0:
+            continue
+        for problem in problems:
+            if problem.startswith(f"claim {i} "):
+                hints.append(placeholder_hint(i))
+                break
+    return hints
+
+
 # (b) Spec 07's checks of each section, each problem with its section title once.
 def section_problems(draft: list[dict], facts: Facts, no_risks_found: bool) -> list[str]:
     problems = []
     for name in SECTIONS:
         title = SECTION_TITLES[name]
         claims = claims_of(draft, name)
-        for problem in check_section(name, claims, facts, "agent", no_risks_found):
+        found = check_section(name, claims, facts, "agent", no_risks_found)
+        if name == "document_findings":
+            # First, so that the cut of a long problem list never loses them.
+            found = placeholder_hints(claims, found) + found
+        for problem in found:
             problems.append(with_title(title, problem))
     return problems
 

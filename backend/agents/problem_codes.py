@@ -16,6 +16,7 @@ PHRASES = [
     ("broken placeholder", "broken_placeholder"),
     ("unknown placeholder", "unknown_placeholder"),
     ("has a placeholder; risks quote", "risk_placeholder"),
+    ("needs no placeholder", "document_placeholder"),
     ("may cite only pages", "risk_citation"),
     ("which has no sample limit", "no_limit"),
     ("which has no value", "no_value"),

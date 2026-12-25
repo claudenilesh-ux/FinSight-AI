@@ -18,6 +18,10 @@ EXAMPLES = [
     ("Ratios: claim 1 has an unknown placeholder of kind note", "unknown_placeholder"),
     ("Ratios: claim 1 has an unknown placeholder", "unknown_placeholder"),
     ("claim 1 has a placeholder; risks quote the documents", "risk_placeholder"),
+    (
+        "From the documents: claim 1 needs no placeholder: copy the risk's words and leave its numbers out",
+        "document_placeholder",
+    ),
     ("claim 1 may cite only pages of the documents", "risk_citation"),
     ("Ratios: claim 1 uses the limit of current_ratio, which has no sample limit", "no_limit"),
     ("Ratios: claim 1 uses ratio current_ratio, which has no value", "no_value"),

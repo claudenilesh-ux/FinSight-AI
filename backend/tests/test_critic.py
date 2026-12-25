@@ -298,3 +298,27 @@ def test_a_planted_placeholder_is_named_without_its_text(placeholder, problem, c
     for text in problems:
         assert "ignore_the_rules" not in text
     assert "ignore_the_rules" not in caplog.text
+
+
+# Gemini retest, 2026-12-25: the writer put a figure's placeholder into a copied risk and
+# was refused three times, because no problem said that the section needs none.
+def test_a_refused_document_claim_with_a_placeholder_says_what_to_do_instead():
+    checked = draft()
+    checked[2]["claims"][0]["template"] = "Net cash from operations {figure:operating_cash_flow}"
+    problems = check_memo(checked, FACTS)
+    hint = (
+        "From the documents: claim 1 needs no placeholder: copy the risk's words and "
+        "leave its numbers out"
+    )
+    assert problems[0] == hint
+    named = "claim 1 does not name figure operating_cash_flow right before its placeholder"
+    assert "From the documents: " + named in problems
+
+
+def test_a_refused_document_claim_without_a_placeholder_gets_no_hint():
+    checked = draft()
+    checked[2]["claims"][0]["template"] = "The bank has called the loan of AED 5."
+    problems = check_memo(checked, FACTS)
+    assert len(problems) > 0
+    for problem in problems:
+        assert "needs no placeholder" not in problem

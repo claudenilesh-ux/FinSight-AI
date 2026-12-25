@@ -107,8 +107,8 @@ AGENT_PROMPTS = {
     "balance_sheet_analyst": "balance_sheet_analyst v1",
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
-    "risk_analyst": "risk_analyst v4",
-    "writer": "memo_writer v4",
+    "risk_analyst": "risk_analyst v5",
+    "writer": "memo_writer v5",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
 TASK_MESSAGES = {
@@ -202,6 +202,8 @@ class MultiAgentState:
         self.case_b = None
         self.case_c = None
         self.case_e = None
+        # Two statements without any risk line (real model only, set by its own row).
+        self.case_n = None
         # Document ids by file name, one dictionary per case ("A", "B", "E").
         self.documents = {}
         # Set by run.py: functions that return the API's and the current worker's output.
@@ -655,7 +657,7 @@ def normal_review_in_a(api, state: MultiAgentState):
     check_stop(state, "A review normal", run, "completed")
     assert run["steps_used"] == 14, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
-    assert run["prompt_version"] == "memo_writer v4", run["prompt_version"]
+    assert run["prompt_version"] == "memo_writer v5", run["prompt_version"]
     check_labels(run)
 
     found_steps = []
@@ -1594,7 +1596,15 @@ def check_ollama_memo(record: dict) -> None:
     assert found is None, f"{record['label']}: a decision word in the memo: {found.group()}"
 
 
-def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> None:
+# The texts of a memo's "From the documents" section.
+def document_texts(memo: dict) -> list[str]:
+    texts = []
+    for claim in section_by_name(memo, "document_findings")["claims"]:
+        texts.append(claim["text"])
+    return texts
+
+
+def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> dict:
     require_cases(state)
     record = review_and_record(api, state, label, case_key)
     run = record["run"]
@@ -1605,6 +1615,7 @@ def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> Non
     print(f"        {label}: analysts overlap {overlap}, speed-up {parallel_speed_up(run)}")
     assert overlap is not None, f"NOT RUN: fewer than two analysts of {label} completed"
     assert overlap is True, f"{label}: the analysts did not overlap"
+    return record
 
 
 def ollama_single(api, state: MultiAgentState, label: str, case_key: str) -> None:
@@ -1617,8 +1628,11 @@ def ollama_single(api, state: MultiAgentState, label: str, case_key: str) -> Non
 
 
 def ollama_review_in_a(api, state: MultiAgentState):
-    """Real model, A review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word."""
-    ollama_review(api, state, "A review " + state.provider, "A")
+    """Real model, A review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word, and does not say that no risks were found (A's notes have some)."""
+    record = ollama_review(api, state, "A review " + state.provider, "A")
+    if record["memo"] is not None:
+        texts = document_texts(record["memo"])
+        assert texts != [NO_RISKS_TEXT], "A's notes have risk lines, but the memo says none"
 
 
 def ollama_single_in_a(api, state: MultiAgentState):
@@ -1634,6 +1648,28 @@ def ollama_review_in_e(api, state: MultiAgentState):
 def ollama_single_in_e(api, state: MultiAgentState):
     """Real model, E single: ends with a reason within its limits; a memo has no "4.75" and no decision word."""
     ollama_single(api, state, "E single " + state.provider, "E")
+
+
+# The two statements hold only plain lines (names and amounts), so nothing is a risk
+# (Gemini retest, 2026-12-25: "Short-term loan" was quoted as one).
+NO_RISK_FILES = ["dubai-star-balance-sheet-2025.pdf", "dubai-star-profit-and-loss-2025.pdf"]
+
+
+def ollama_no_risks_review(api, state: MultiAgentState):
+    """Real model, N review (only a balance sheet and a profit and loss statement, no risk line): completed, and the memo's document section says only that no risks were found."""
+    state.case_n = agent.create_case(api, "Dubai Star Trading LLC")
+    state.documents["N"] = agent.upload_all(api, state.case_n, NO_RISK_FILES)
+    for document in agent.wait_for_documents(api, state.case_n, seconds=60):
+        assert document["status"] == "ready", document
+    agent.wait_until_indexed(api, state.case_n, time.monotonic() + agent.INDEXING_SECONDS)
+
+    record = review_and_record(api, state, "N review " + state.provider, "N")
+    run = record["run"]
+    assert review_within_limits(run, state.provider), "N's review is outside its limits"
+    assert run["stop_reason"] == "completed", f"N's review ended {run['stop_reason']}"
+    texts = document_texts(record["memo"])
+    print(f"        N's document section: {texts}")
+    assert texts == [NO_RISKS_TEXT], f"plain statement lines given as risks: {texts}"
 
 
 def ollama_scores(api, state: MultiAgentState):
@@ -1663,6 +1699,7 @@ OLLAMA_ROWS = [
     ollama_single_in_a,
     ollama_review_in_e,
     ollama_single_in_e,
+    ollama_no_risks_review,
     logs_hold_no_text,
     ollama_scores,
 ]

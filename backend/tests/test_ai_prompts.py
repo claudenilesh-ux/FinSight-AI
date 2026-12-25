@@ -242,8 +242,8 @@ REVIEW_PROMPT_VERSIONS = {
     "balance_sheet_analyst": 1,
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
-    "risk_analyst": 4,
-    "memo_writer": 4,
+    "risk_analyst": 5,
+    "memo_writer": 5,
 }
 
 
@@ -255,12 +255,21 @@ def test_review_prompt_is_its_current_version(name):
     assert prompt.text.split("\n")[0] == f"# {name} v{version}"
 
 
-def test_risk_analyst_still_allows_an_empty_list_and_asks_for_a_quote():
+# Gemini retest, 2026-12-25: v4 made it quote "Short-term loan 180,000" as a risk.
+def test_risk_analyst_knows_what_is_not_a_risk():
     text = review_prompt_text("risk_analyst")
-    assert "submit an empty list only when none of the pages you read has such a line" in text
-    assert "the memo then says that no risks were found" in text
+    assert "a plain statement line is not a risk" in text
+    assert "no risk is a correct and complete answer" in text
+    assert '{"tool": "submit_risks", "arguments": {"claims": []}}' in text
+    # Real risks must still get through.
+    assert "receivables are overdue" in text
+    assert "quote at least one such line when any page you read has one" in text
     assert "never send an empty list in place of a quote that was refused" in text
     assert load_prompt("risk_analyst", 1).label == "risk_analyst v1"
+
+
+def test_the_writer_is_told_to_use_no_placeholder_in_document_findings():
+    assert "use no placeholder there" in review_prompt_text("memo_writer")
 
 
 def test_memo_writer_v1_is_still_readable():
@@ -515,8 +524,8 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 4
-    assert versions["risk_analyst"] == 4
+    assert versions["memo_writer"] == 5
+    assert versions["risk_analyst"] == 5
     for name, version in versions.items():
         assert load_prompt(name).version == version
 

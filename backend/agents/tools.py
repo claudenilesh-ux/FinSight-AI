@@ -877,7 +877,7 @@ REVIEW_TOOL_CATALOGUE.append(
 REVIEW_TOOL_CATALOGUE.append(
     {
         "name": "submit_risks",
-        "purpose": "Hand in the document lines that matter for credit risk.",
+        "purpose": "Hand in the document lines that show a credit risk; an empty list when none does.",
         "arguments": {"claims": "0 to 3 claims: {template, citations}"},
     }
 )
