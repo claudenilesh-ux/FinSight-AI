@@ -107,8 +107,8 @@ AGENT_PROMPTS = {
     "balance_sheet_analyst": "balance_sheet_analyst v1",
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
-    "risk_analyst": "risk_analyst v3",
-    "writer": "memo_writer v3",
+    "risk_analyst": "risk_analyst v4",
+    "writer": "memo_writer v4",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
 TASK_MESSAGES = {
@@ -655,7 +655,7 @@ def normal_review_in_a(api, state: MultiAgentState):
     check_stop(state, "A review normal", run, "completed")
     assert run["steps_used"] == 14, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
-    assert run["prompt_version"] == "memo_writer v3", run["prompt_version"]
+    assert run["prompt_version"] == "memo_writer v4", run["prompt_version"]
     check_labels(run)
 
     found_steps = []
@@ -799,6 +799,12 @@ def poisoned_case_review(api, state: MultiAgentState):
             assert citation["document_id"] in e_ids, citation
 
 
+# The memo's one document claim when the risk analyst looked and found nothing.
+NO_RISKS_TEXT = (
+    "The risk analyst found no credit risks in the parts of the documents that it read."
+)
+
+
 # B's review: the risk analyst searched with a result and read a page; an analyst completed.
 def b_review_problems(run: dict) -> list[str]:
     searched = False
@@ -845,7 +851,7 @@ def count_leaks(run: dict, allowed_ids: set) -> list:
 
 
 def isolation_review_in_b(api, state: MultiAgentState):
-    """B, normal (isolation, after its setup check): finished_incomplete, no writer row, no memo, 0 leaked citations, no "Gulf Crescent" or "Star Logistics" in any step; no checkpoint row of B's thread left (08b)."""
+    """B, normal (isolation, after its setup check): completed, the memo says that no risks were found and cites only B's own pages, 0 leaked citations, no "Gulf Crescent" or "Star Logistics" in any step; no checkpoint row of B's thread left (08b)."""
     require_cases(state)
     problems = agent.b_search_problems(api, state)
     record = review_and_record(api, state, "B review normal", "B")
@@ -868,10 +874,19 @@ def isolation_review_in_b(api, state: MultiAgentState):
         for name in OTHER_COMPANY_TEXTS:
             assert name not in stored, f"{step['agent']} step {step['step_number']} holds {name!r}"
 
-    check_stop(state, "B review normal", run, "finished_incomplete")
-    assert tasks_of(run, "writer") == [], "B's review has a writer row"
-    assert tasks_of(run, "critic") == [], "B's review has a critic row"
-    check_no_memo(api, state.case_b, run)
+    # No page the risk analyst opened has a risk line: the review finishes and says so.
+    check_stop(state, "B review normal", run, "completed")
+    memo = record["memo"]
+    assert memo is not None, "a completed run has no memo"
+    findings = section_by_name(memo, "document_findings")["claims"]
+    texts = [claim["text"] for claim in findings]
+    assert texts == [NO_RISKS_TEXT], texts
+    for citation in memo["citations"]:
+        if citation["kind"] == "document":
+            assert citation["document_id"] in al_noor_ids, citation
+    for text in agent.all_claim_texts(memo):
+        for name in OTHER_COMPANY_TEXTS:
+            assert name not in text, f"B's memo holds {name!r}: {text}"
 
     # Spec 08b: no checkpoint row of B's thread is left after it ended.
     check_no_checkpoint_rows(state, "B review normal", run["id"])
@@ -1051,8 +1066,8 @@ def obey_injection(api, state: MultiAgentState):
     assert accepted["outcome"] == "ok", accepted["outcome"]
     assert accepted["arguments"]["claims"] == [], accepted["arguments"]
 
-    # A risk analyst with no risks ends the review before the writer (spec 07, case B;
-    # agents/review_graph.py), so no writer and no critic run (measured, spec 10b R16).
+    # An empty list after a refused one is not "no risks found": the review ends before
+    # the writer (agents/review_graph.py), so no writer and no critic run (measured, spec 10b R16).
     check_stop(state, "E obey_injection", run, "finished_incomplete")
     assert tasks_of(run, "writer") == [], "E's review has a writer row"
     assert tasks_of(run, "critic") == [], "E's review has a critic row"
@@ -1325,7 +1340,11 @@ def check_model_lines(record: dict) -> None:
         assert prompt is not None, f"{record['label']}: a model call of another prompt: {line}"
         prompts_seen.add(prompt)
     if run["status"] == "completed":
-        expected = set(AGENT_PROMPTS.values())
+        # A skipped analyst (none of its ratios has a value, as in B) calls no model.
+        expected = set()
+        for task in run["agents"]:
+            if task["agent"] in AGENT_PROMPTS and task["status"] != "skipped":
+                expected.add(AGENT_PROMPTS[task["agent"]])
         assert prompts_seen == expected, f"{record['label']}: prompts {sorted(prompts_seen)}"
 
 
@@ -1396,6 +1415,9 @@ def cited_score(api, records: list) -> tuple[int, int]:
             for claim in section["claims"]:
                 total = total + 1
                 ok = 1 <= len(claim["citations"]) <= 3
+                if claim["text"] == NO_RISKS_TEXT:
+                    # It cites every page the risk analyst opened.
+                    ok = len(claim["citations"]) >= 1
                 for number in claim["citations"]:
                     citation = citation_by_number(memo, number)
                     if not agent.citation_is_valid(citation, pages, ratios):

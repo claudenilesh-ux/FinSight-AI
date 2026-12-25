@@ -47,11 +47,12 @@ def template_of(claim) -> str:
 
 
 # (b) Spec 07's checks of each section, each problem with its section title once.
-def section_problems(draft: list[dict], facts: Facts) -> list[str]:
+def section_problems(draft: list[dict], facts: Facts, no_risks_found: bool) -> list[str]:
     problems = []
     for name in SECTIONS:
         title = SECTION_TITLES[name]
-        for problem in check_section(name, claims_of(draft, name), facts, "agent"):
+        claims = claims_of(draft, name)
+        for problem in check_section(name, claims, facts, "agent", no_risks_found):
             problems.append(with_title(title, problem))
     return problems
 
@@ -100,10 +101,12 @@ def repeat_problems(draft: list[dict], facts: Facts) -> list[str]:
 #   draft  the writer's sections: [{"section": ..., "claims": [...]}, ...]
 #   facts  the current analysis and the pages any agent of this run read (only of
 #          documents still in this case)
-def check_memo(draft: list[dict], facts: Facts) -> list[str]:
+#   no_risks_found  True when the risk analyst looked and found nothing: only then may
+#                   "From the documents" say so
+def check_memo(draft: list[dict], facts: Facts, no_risks_found: bool = False) -> list[str]:
     if not has_each_section_once(draft):
         return [SECTIONS_PROBLEM]
-    problems = section_problems(draft, facts)
+    problems = section_problems(draft, facts, no_risks_found)
     problems = problems + coverage_problems(draft, facts)
     problems = problems + repeat_problems(draft, facts)
     return problems

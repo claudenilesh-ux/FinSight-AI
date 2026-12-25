@@ -149,6 +149,15 @@ def findings_for_writer(state: dict) -> list[dict]:
     return entries
 
 
+# The sections the writer must write. When the risk analyst found no risks, Python writes
+# "From the documents" itself (review_loop.with_no_risks_section).
+def sections_for_writer(state: dict) -> list[str]:
+    needed = list(SECTIONS)
+    if len(state.get("pages_without_risks", [])) > 0:
+        needed.remove("document_findings")
+    return needed
+
+
 # The writer's last draft as it sees it (changed after the PR 10 review, 2026-12-22): the
 # critic's problems name claims by number ("Overview: claim 2 ..."), so from round 2 the
 # writer gets the draft they refer to. Its sections stay in the draft's own order, so the
@@ -158,8 +167,11 @@ def previous_draft_for_writer(state: dict) -> list[dict]:
     draft = state.get("draft")
     if draft is None:
         return []
+    needed = sections_for_writer(state)
     sections = []
     for section in draft:
+        if section["section"] not in needed:
+            continue
         sections.append(
             {"section": section["section"], "claims": claims_for_writer(section["claims"])}
         )
@@ -232,6 +244,6 @@ def build_writer_data(state: dict, case: dict) -> dict:
         "critic_problems": problems[:MOST_PROBLEMS_FOR_WRITER],
         # Empty in round 1; the draft the problems refer to in rounds 2 and 3.
         "previous_draft": previous_draft_for_writer(state),
-        "sections_needed": list(SECTIONS),
+        "sections_needed": sections_for_writer(state),
     }
     return fit_writer_data(data)

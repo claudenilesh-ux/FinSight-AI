@@ -16,7 +16,15 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import func, select
 
-from agents.claims import SECTION_TITLES, SECTIONS, Facts, check_section, render_memo
+from agents.claims import (
+    SECTION_TITLES,
+    SECTIONS,
+    Facts,
+    check_section,
+    no_risks_not_allowed,
+    render_memo,
+    says_no_risks,
+)
 from audit import record_event
 from database.connection import DbSession
 from database.tables import CaseRow, MemoApprovalRow, MemoRow, PageRow
@@ -129,6 +137,19 @@ def person_problems(sections: list, facts: Facts) -> list[str]:
         for problem in check_section(section.section, section.claims, facts, "person"):
             problems.append(with_title(title, problem))
     return problems
+
+
+# A person may keep the review's "no risks" claim exactly as it is, but not write it or
+# change its pages: it says what the risk analyst did.
+#   before    the memo's sections as saved
+#   sections  the edited sections
+def new_no_risks_problems(before: list, sections: list[SectionIn]) -> list[str]:
+    for section in sections:
+        if not says_no_risks(section.section, section.claims):
+            continue
+        if section.model_dump(mode="json") not in before:
+            return [with_title(SECTION_TITLES[section.section], no_risks_not_allowed(1))]
+    return []
 
 
 # ---------- Building the answer ----------
@@ -330,6 +351,7 @@ def edit_memo(case_id: UUID, memo_id: UUID, edit: MemoEdit, session: DbSession) 
     # The same checks as the agent's drafts, as a person (R10). Nothing is saved on a problem.
     facts = facts_for_person(session, case)
     problems = person_problems(sections, facts)
+    problems = problems + new_no_risks_problems(memo.sections, sections)
     if len(problems) > 0:
         raise checks_failed(status.HTTP_422_UNPROCESSABLE_CONTENT, problems)
 

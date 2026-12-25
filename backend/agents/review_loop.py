@@ -31,7 +31,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from agents.claims import SECTIONS, Facts
+from agents.claims import SECTIONS, Facts, no_risks_section
 from agents.critic import check_memo
 from agents.problem_codes import problem_codes, summary_problems
 from agents.review_agents import (
@@ -127,6 +127,11 @@ class AgentEnd:
     pages_read: list = field(default_factory=list)  # [[document_id, page], ...]
     draft: list | None = None  # the writer's sections (as JSON), else None
     problems: list = field(default_factory=list)  # the critic's problems, else []
+    # The risk analyst: True when at least one submit_risks was refused on the way
+    risks_refused: bool = False
+    # The pages it opened with get_page, [[document_id, page], ...]: fewer than
+    # pages_read, which also has pages seen only as a search result
+    pages_opened: list = field(default_factory=list)
 
 
 @dataclass
@@ -145,6 +150,7 @@ class Execution:
     tokens_in: int = 0
     tokens_out: int = 0
     claims: list = field(default_factory=list)
+    risks_refused: bool = False  # a submit_risks was refused (see AgentEnd)
 
 
 # ---------- Building an agent's context and limits ----------
@@ -224,9 +230,10 @@ def nothing_left_stop(run_limits: RunLimits) -> str | None:
 
 
 # The pages the agent read in this execution, as plain JSON pairs for the state.
-def pages_read_of(context: RunContext) -> list:
+#   places  (document_id, page) pairs: context.read_pages or context.opened_pages
+def pages_as_json(places) -> list:
     pages = []
-    for document_id, page in context.read_pages:
+    for document_id, page in places:
         pages.append([str(document_id), page])
     return pages
 
@@ -370,6 +377,21 @@ def step_data(ex: Execution, context: RunContext, needs_review: list) -> dict:
     return build_risk_data(context, needs_review, steps_left, ex.history, ex.last_result)
 
 
+# The gateway's check of the agent's next action. It also remembers a submit_risks that
+# was refused here for its shape: the model may then send an empty list in its place, and
+# that must not look like "no risks found".
+def check_and_remember(ex: Execution):
+    check_action = check_action_for(ex.agent)
+
+    def check(action: ReviewAction) -> list[str]:
+        problems = check_action(action)
+        if action.tool == "submit_risks" and len(problems) > 0:
+            ex.risks_refused = True
+        return problems
+
+    return check
+
+
 # Asks the model for the next action. Returns the gateway's result, or the stop reason
 # when the model could not give a usable action.
 def ask_for_action(ex: Execution, context, provider, needs_review, step_number, started):
@@ -381,7 +403,7 @@ def ask_for_action(ex: Execution, context, provider, needs_review, step_number, 
             review_action_model(AGENT_TOOLS[ex.agent]),
             case_id=str(context.case_id),
             trace_id=ex.trace_id,
-            check=check_action_for(ex.agent),
+            check=check_and_remember(ex),
             provider=provider,
             check_result=ANSWER_CHECK_FAILED,
             token_budget=ex.limits.tokens_left(tokens),
@@ -475,6 +497,8 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
     )
     record_step(ex, step, result.model, result.prompt_version)
     ex.last_result = outcome.result
+    if action.tool == "submit_risks" and outcome.outcome == "refused":
+        ex.risks_refused = True
 
     # Accepted findings or risks end the agent. Its claims are the checked arguments.
     if action.tool in SUBMIT_TOOLS and outcome.outcome == "ok":
@@ -549,7 +573,13 @@ def run_tool_agent(
     claims = []
     if reason == "completed":
         claims = ex.claims
-    return AgentEnd(reason=reason, claims=claims, pages_read=pages_read_of(context))
+    return AgentEnd(
+        reason=reason,
+        claims=claims,
+        pages_read=pages_as_json(context.read_pages),
+        risks_refused=ex.risks_refused,
+        pages_opened=pages_as_json(context.opened_pages),
+    )
 
 
 # ---------- The writer (R11) ----------
@@ -569,8 +599,24 @@ def section_names_of(draft: list) -> list:
     return names
 
 
+# When the risk analyst found no risks, Python writes "From the documents" and drops
+# whatever the writer put there. Else the draft stays as it is.
+def with_no_risks_section(draft: list, state: dict) -> list:
+    pages = state.get("pages_without_risks", [])
+    if len(pages) == 0:
+        return draft
+    sections = []
+    for section in draft:
+        if section["section"] != "document_findings":
+            sections.append(section)
+    sections.append(no_risks_section(pages))
+    return sections
+
+
 # The writer's one model call of this execution. Returns the draft, or a stop reason.
-def ask_for_draft(ex: Execution, data: dict, context: RunContext, provider, round_number):
+def ask_for_draft(
+    ex: Execution, data: dict, context: RunContext, provider, round_number, state: dict
+):
     started = time.monotonic()
     try:
         result = generate(
@@ -607,6 +653,7 @@ def ask_for_draft(ex: Execution, data: dict, context: RunContext, provider, roun
     draft = []
     for section in result.output.sections:
         draft.append(section.model_dump(mode="json"))
+    draft = with_no_risks_section(draft, state)
     # The full draft is in the state and in the critic's check, not in the step.
     step = StepRecord(
         step_number=1,
@@ -670,7 +717,7 @@ def run_writer(
         reason = run_limits.budget_stop(now(), 0)
         if reason is None:
             data = build_writer_data(state, writer_case(context))
-            answer = ask_for_draft(ex, data, context, provider, data["round"])
+            answer = ask_for_draft(ex, data, context, provider, data["round"], state)
             if isinstance(answer, str):
                 reason = answer
             else:
@@ -761,7 +808,11 @@ def run_critic(
     problems = []
     try:
         started = time.monotonic()
-        problems = check_memo(state.get("draft") or [], critic_facts(case_id, state))
+        problems = check_memo(
+            state.get("draft") or [],
+            critic_facts(case_id, state),
+            len(state.get("pages_without_risks", [])) > 0,
+        )
         passed = len(problems) == 0
         outcome = "refused"
         if passed:

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from agents.claims import NO_RISKS_TEMPLATE, no_risks_section
 from database.connection import engine
 from database.tables import CaseRow, MemoApprovalRow, MemoRow
 from main import app
@@ -562,3 +563,39 @@ def test_approve_with_a_malformed_hash_is_422(memo_case, bad_hash):
     url = memo_url(memo_case["case_id"], memo_case["memo_id"])
     response = client.post(f"{url}/approve", json=decision(1, None, bad_hash))
     assert response.status_code == 422, response.text
+
+
+# ---------- "No risks found" (2026-12-25) ----------
+
+
+# The edit of a memo whose "From the documents" is the review's "no risks" claim.
+def no_risks_edit(document_id) -> dict:
+    body = edit_body(document_id)
+    body["sections"][2] = no_risks_section([[document_id, 1]])
+    return body
+
+
+def test_a_person_may_keep_the_no_risks_claim(memo_case):
+    body = no_risks_edit(memo_case["document_id"])
+    with Session(engine) as session:
+        session.get(MemoRow, memo_case["memo_id"]).sections = body["sections"]
+        session.commit()
+    memo = get_memo(memo_case["case_id"], memo_case["memo_id"])
+    assert memo["problems"] == []
+    assert memo["can_approve"] is True
+    url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    response = client.put(url, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["sections"][2]["claims"][0]["text"] == NO_RISKS_TEMPLATE
+
+
+# A memo with a real risk cannot be edited into "no risks found".
+def test_a_person_may_not_write_the_no_risks_claim(memo_case):
+    url = memo_url(memo_case["case_id"], memo_case["memo_id"])
+    response = client.put(url, json=no_risks_edit(memo_case["document_id"]))
+    assert response.status_code == 422
+    assert response.json()["detail"]["problems"] == [
+        "From the documents: claim 1 says that no risks were found; "
+        "only a review that found none may"
+    ]
+    assert memo_row(memo_case["memo_id"]).version == 1

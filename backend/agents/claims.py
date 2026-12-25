@@ -57,6 +57,13 @@ SECTION_TITLES = {
     "document_findings": "From the documents",
 }
 
+# The one claim of "From the documents" when the risk analyst looked and found nothing.
+# Python writes it (never a model), citing every page the risk analyst opened. It speaks
+# only of what was read (a long page is cut), and the ratios may still need review.
+NO_RISKS_TEMPLATE = (
+    "The risk analyst found no credit risks in the parts of the documents that it read."
+)
+
 MOST_CLAIMS_PER_SECTION = 4
 MOST_TEMPLATE_CHARACTERS = 300
 MOST_CITATIONS_PER_CLAIM = 3
@@ -818,6 +825,48 @@ def guard_problems(i: int, text: str) -> list[str]:
     return problems
 
 
+# ---------- "No risks found" ----------
+
+
+# The section Python writes when the risk analyst found no risks.
+#   pages_read  the pages it opened: [[document_id, page], ...]
+def no_risks_section(pages_read: list) -> dict:
+    citations = []
+    for document_id, page in pages_read:
+        citations.append({"document_id": str(document_id), "page": page})
+    claim = {"template": NO_RISKS_TEMPLATE, "citations": citations}
+    return {"section": "document_findings", "claims": [claim]}
+
+
+# True when the section holds only the "no risks" claim.
+def says_no_risks(section: str, claims: list) -> bool:
+    if section != "document_findings" or len(claims) != 1:
+        return False
+    return to_claim(claims[0]).template == NO_RISKS_TEMPLATE
+
+
+# The checks of the "no risks" claim: it cites at least one page, only pages, and each
+# one may be cited. It may cite more than MOST_CITATIONS_PER_CLAIM: every page read.
+def no_risks_claim_problems(claim: ClaimIn, facts: Facts, source: str) -> list[str]:
+    if len(claim.citations) == 0:
+        return ["claim 1 has no citation"]
+    if not only_document_citations(claim):
+        return ["claim 1 may cite only pages of the documents"]
+    return page_citation_problems(1, claim, facts, source)
+
+
+def no_risks_not_allowed(i: int) -> str:
+    return f"claim {i} says that no risks were found; only a review that found none may"
+
+
+# The sentence anywhere else than alone in its own section, or in a run that did not
+# find "no risks".
+def no_risks_words_problems(i: int, template: str) -> list[str]:
+    if template.strip() == NO_RISKS_TEMPLATE:
+        return [no_risks_not_allowed(i)]
+    return []
+
+
 # Every problem of one claim, in the order of the spec.
 def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
     template = claim.template
@@ -838,16 +887,24 @@ def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[st
     problems = problems + page_citation_problems(i, claim, facts, source)
     problems = problems + support_problems(i, claim, facts, source)
     problems = problems + guard_problems(i, render_claim(template, facts))
+    problems = problems + no_risks_words_problems(i, template)
     return problems
 
 
 # Every problem of one section's claims; an empty list means the section passes.
 # source is "agent" (the run's drafts) or "person" (an analyst's edit).
-def check_section(section: str, claims: list, facts: Facts, source: str) -> list[str]:
+# no_risks_found is True only for a review whose risk analyst looked and found nothing:
+# only then may an agent's draft say so. A saved memo that says so was checked before.
+def check_section(
+    section: str, claims: list, facts: Facts, source: str, no_risks_found: bool = False
+) -> list[str]:
     if section not in SECTIONS:
         raise ValueError("Unknown memo section.")
     if source not in SOURCES:
         raise ValueError("Unknown claim source.")
+
+    if says_no_risks(section, claims) and (no_risks_found or source == "person"):
+        return no_risks_claim_problems(to_claim(claims[0]), facts, source)
 
     problems = []
     if len(claims) < 1 or len(claims) > MOST_CLAIMS_PER_SECTION:

@@ -41,6 +41,10 @@ EXAMPLES = [
     ("From the documents: claim 1 cites a page that is not in this case", "page_not_in_case"),
     ("From the documents: claim 1 is not supported by its cited pages", "unsupported"),
     ("Overview: claim 1 says something its sources do not support", "unsupported"),
+    (
+        "From the documents: claim 1 says that no risks were found; only a review that found none may",
+        "no_risks_claim",
+    ),
     ("Overview: claim 1 states a credit decision (approve)", "decision"),
     ("From the documents: claim 1 repeats an instruction from a document", "instruction"),
     ("From the documents: claim 1 shows a personal identifier (iban)", "personal_data"),
