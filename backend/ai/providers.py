@@ -1712,8 +1712,10 @@ class GeminiProvider(Provider):
         api_key: str,
         transport: httpx2.BaseTransport | None = None,
         seconds_between_calls: float = 0.0,
+        first_seed: int = FIRST_SEED,
     ):
         self.url = url.rstrip("/")
+        self.first_seed = first_seed
         self.seconds_between_calls = seconds_between_calls
         self.model = model
         # The key lives only in this header, never in the URL: the URL is part of the
@@ -1740,9 +1742,9 @@ class GeminiProvider(Provider):
     ) -> dict:
         # No temperature: Google recommends the default for Gemini 3. A retry still
         # differs, through its own seed (and the gateway's repair note).
-        seed = FIRST_SEED
+        seed = self.first_seed
         if attempt > 1:
-            seed = FIRST_SEED + attempt
+            seed = self.first_seed + attempt
         return {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -2368,6 +2370,7 @@ def main_provider(settings) -> Provider:
             settings.gemini_model,
             settings.gemini_api_key,
             seconds_between_calls=settings.gemini_seconds_between_calls,
+            first_seed=settings.gemini_seed,
         )
     return MockProvider(settings.mock_mode)
 
@@ -2387,6 +2390,7 @@ def backup_provider(settings) -> Provider:
             model,
             settings.gemini_api_key,
             seconds_between_calls=settings.gemini_seconds_between_calls,
+            first_seed=settings.gemini_seed,
         )
     return MockProvider("normal")
 

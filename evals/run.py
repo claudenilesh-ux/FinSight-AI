@@ -6,7 +6,7 @@ For a real model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
 evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
-evals/run.py review_repeats --provider ollama (reviews of A and N five times each)
+evals/run.py review_repeats --provider gemini (reviews of A and N five times each; Gemini only)
 evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this process)
 and evals/run.py red_team --provider ollama (the attack suite, spec 10a; never gated).
 Each also with --provider gemini (spec 11e: Google's Gemini, key in .env, sample data only).
@@ -223,6 +223,8 @@ def set_server_env(env: dict) -> None:
     env["WORKER_METRICS_PORT"] = ""
     # Spec 11d: the APIs and workers of the evals send no traces.
     env["TRACING"] = ""
+    # The usual seed; review_repeats gives each repeat its own worker and seed.
+    env["EVAL_GEMINI_SEED"] = ""
     # Spec 03a: scanned pages are read, whatever .env says; a story that needs OCR off
     # starts its own worker with {"OCR": "off"}, which is applied after this.
     env["OCR"] = "on"
@@ -744,6 +746,15 @@ def run_review_repeats(provider: str) -> list[bool]:
         state.read_api_log = api_log.read_text
         state.database_url = api.lab.database_url
         state.use_worker(api.lab.workers[0])
+
+        # Each repeat gets its own worker, because the seed is read when a worker starts.
+        def make_worker(worker_settings: dict, log_name: str) -> Worker:
+            log_path = LOG_FOLDER / f"{log_name}.log"
+            worker = Worker(api.lab.database_url, api.lab.redis_url, worker_settings, log_path)
+            api.lab.workers.append(worker)
+            return worker
+
+        state.make_worker = make_worker
         return run_rows(repeat_reviews.ROWS, api, state)
 
 
@@ -1197,11 +1208,14 @@ def asks_for_real_model(chosen: list[str]) -> bool:
 # Which model and which suites a command runs. Returns (provider, suites).
 def choose_suites(chosen: list[str]) -> tuple[str, list[str]]:
     for provider in REAL_MODELS:
-        for suite in ("ask", "agent", "multi_agent", "red_team", "judge", "review_repeats"):
+        for suite in ("ask", "agent", "multi_agent", "red_team", "judge"):
             if chosen == [suite, "--provider", provider]:
                 return provider, [suite]
         if chosen == ["--provider", provider]:
             return provider, ["explanations"]
+    # Only Gemini: Ollama runs at temperature 0, so its repeats would be copies.
+    if chosen == ["review_repeats", "--provider", "gemini"]:
+        return "gemini", ["review_repeats"]
     for name in chosen:
         if name not in ALL_SUITES:
             raise SystemExit(f"Unknown suite '{name}'. Choose from: {', '.join(ALL_SUITES)}, serve")

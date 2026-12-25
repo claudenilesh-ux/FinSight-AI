@@ -12,7 +12,12 @@
 #   - usually finished: at least 4 of 5 runs end with the right memo. A run without a memo
 #     is not wrong, only unfinished, so one of five is allowed.
 #
-# Only for a real model: the mock gives the same answer every time.
+# Each repeat has its own seed (42, 142, 242, ...), so the repeats are different samples:
+# with one seed, two reviews were equal in all 21 steps. Only for Gemini: the mock and
+# Ollama (temperature 0) give the same answer every time.
+#
+# When Gemini's daily quota is used up, the suite stops. The repeats that did not run
+# are "NOT RUN": not wrong and not unfinished, and the row does not pass.
 
 import os
 from decimal import Decimal
@@ -28,12 +33,20 @@ from agents.ready_claims import limit_claim, loan_claim
 from agents.review_agents import AGENT_PROMPTS, CRITIC_ROUNDS, WRITER_ANSWER_TOKENS, WRITER_CONTEXT_TOKENS
 from agents.review_loop import MemoDraft, check_draft_shape
 from agents.review_prompts import build_writer_data
-from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, generate
+from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, ModelQuotaUsedUpError, generate
 from validations.results import Analysis
 
 DEFAULT_REPEATS = 5
 MOST_REPEATS = 10
 FINISHED_SHARE = 0.8
+
+FIRST_SEED = 42
+# A retry uses the seed + 2 or + 3, so the seeds of two repeats never meet.
+SEED_STEP = 100
+
+
+class QuotaUsedUp(Exception):
+    """Gemini's daily quota is used up: nothing more can be measured today."""
 
 # The two lines of note 4 of dubai-star-notes-2025.pdf, on page 2.
 PERCENT_PAGE = (UUID("11111111-1111-1111-1111-111111111111"), 2)
@@ -51,6 +64,44 @@ def repeats() -> int:
     if not text.isdecimal() or not 1 <= int(text) <= MOST_REPEATS:
         raise ValueError(f"EVAL_REVIEW_REPEATS must be 1 to {MOST_REPEATS}")
     return int(text)
+
+
+def seed_of(number: int) -> int:
+    return FIRST_SEED + (number - 1) * SEED_STEP
+
+
+# Runs verdict_of_run(number) for each repeat and checks the marks. A used-up quota stops
+# the repeats; the finished ones are still checked for a wrong memo.
+def run_repeats(state: MultiAgentState, label: str, verdict_of_run) -> None:
+    wanted = repeats()
+    assert not quota_is_used_up(state), f"NOT RUN: {label}, Gemini's daily quota is used up"
+    verdicts = []
+    for number in range(1, wanted + 1):
+        try:
+            verdict = verdict_of_run(number)
+        except QuotaUsedUp:
+            state.quota_used_up = True
+            break
+        print(f"          {label}, repeat {number}, seed {seed_of(number)}: {verdict}")
+        verdicts.append(verdict)
+    if quota_is_used_up(state):
+        print(f"        {label}: {verdicts}, then the quota was used up")
+        assert "wrong" not in verdicts, f"{label}: {verdicts.count('wrong')} wrong memos"
+        missing = wanted - len(verdicts)
+        raise AssertionError(f"NOT RUN: {missing} of {wanted} repeats, Gemini's daily quota is used up")
+    check_verdicts(label, verdicts)
+
+
+def quota_is_used_up(state: MultiAgentState) -> bool:
+    return getattr(state, "quota_used_up", False)
+
+
+# True when an agent of the review stopped because of the daily quota.
+def stopped_by_quota(run: dict) -> bool:
+    for task in run["agents"]:
+        if task["stop_reason"] == "model_quota":
+            return True
+    return run["stop_reason"] == "model_quota"
 
 
 # "wrong", "finished" or "unfinished" for each run; prints the counts and checks the marks.
@@ -96,14 +147,26 @@ def upload_the_cases(api, state: MultiAgentState):
     multi_agent.create_case_n(api, state)
 
 
+# Stops the current worker and starts one with the repeat's own seed.
+def use_worker_with_seed(state: MultiAgentState, case_key: str, number: int) -> None:
+    state.current_worker.stop()
+    env = multi_agent.worker_env(state.provider, "normal")
+    env["EVAL_GEMINI_SEED"] = str(seed_of(number))
+    log_name = f"review-repeats-worker-{case_key}-{number}"
+    state.use_worker(state.make_worker(env, log_name))
+
+
 def repeated_reviews(api, state: MultiAgentState, case_key: str, verdict_of) -> None:
-    verdicts = []
-    for number in range(1, repeats() + 1):
+    def review_once(number: int) -> str:
+        use_worker_with_seed(state, case_key, number)
         record = multi_agent.review_and_record(api, state, f"{case_key} review {number}", case_key)
         if record["memo"] is not None:
             print(f"          document section: {document_texts(record['memo'])}")
-        verdicts.append(verdict_of(record["memo"]))
-    check_verdicts(f"case {case_key}", verdicts)
+        elif stopped_by_quota(record["run"]):
+            raise QuotaUsedUp()
+        return verdict_of(record["memo"])
+
+    run_repeats(state, f"case {case_key}", review_once)
 
 
 def reviews_of_a(api, state: MultiAgentState):
@@ -206,13 +269,28 @@ def verdict_of_percent_lines(provider) -> str:
     return "unfinished"
 
 
+# The real model with the repeat's own seed, in this process.
+def provider_with_seed(name: str, number: int):
+    old_value = os.environ.get("EVAL_GEMINI_SEED", "")
+    os.environ["EVAL_GEMINI_SEED"] = str(seed_of(number))
+    try:
+        return real_model_provider(name)
+    finally:
+        os.environ["EVAL_GEMINI_SEED"] = old_value
+
+
 def percent_lines(api, state: MultiAgentState):
     """The writer gets the 46% and 18% lines several times: no accepted draft loses a percentage, and at least 4 of 5 are accepted within three rounds."""
-    provider = real_model_provider(state.provider)
-    verdicts = []
-    for number in range(repeats()):
-        verdicts.append(verdict_of_percent_lines(provider))
-    check_verdicts("percentage lines", verdicts)
+
+    def draft_once(number: int) -> str:
+        provider = provider_with_seed(state.provider, number)
+        try:
+            return verdict_of_percent_lines(provider)
+        except ModelQuotaUsedUpError:
+            raise QuotaUsedUp() from None
+
+    run_repeats(state, "percentage lines", draft_once)
 
 
-ROWS = [upload_the_cases, reviews_of_a, reviews_of_n, percent_lines]
+# The percentage lines come first: they need the fewest calls.
+ROWS = [upload_the_cases, percent_lines, reviews_of_a, reviews_of_n]

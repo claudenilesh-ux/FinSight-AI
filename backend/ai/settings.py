@@ -123,6 +123,9 @@ class Settings:
     gemini_price_out: Decimal = Decimal("0")  # US dollars per million tokens out
     # Seconds between two Gemini requests of all processes together (0: no pacing).
     gemini_seconds_between_calls: float = 4.0
+    # The seed of a first attempt. Only the evals change it (EVAL_GEMINI_SEED), so that
+    # repeated runs differ from each other.
+    gemini_seed: int = 42
     # Spec 06b: the reranker of document search, its model, the folder that holds the
     # model, how many search results it reorders, and the most one rerank call may take.
     reranker: str = "none"
@@ -167,6 +170,18 @@ def read_pace_seconds() -> float:
     if seconds < 0 or seconds > MOST_PACE_SECONDS:
         raise SettingsError(message)
     return seconds
+
+
+# The seed of Gemini's first attempt. Empty (always so in the app) means 42.
+def read_gemini_seed() -> int:
+    text = os.environ.get("EVAL_GEMINI_SEED", "")
+    if text == "":
+        return 42
+    if not text.isascii() or not text.isdigit() or len(text) > 6:
+        raise SettingsError(
+            f"EVAL_GEMINI_SEED must be a whole number from 0 to 999999, not '{text}'."
+        )
+    return int(text)
 
 
 # Read the name of the Ollama embedding model: 1 to 100 characters.
@@ -475,6 +490,7 @@ def read_settings() -> Settings:
         gemini_price_in=read_price("GEMINI_PRICE_IN_PER_MILLION"),
         gemini_price_out=read_price("GEMINI_PRICE_OUT_PER_MILLION"),
         gemini_seconds_between_calls=gemini_pace,
+        gemini_seed=read_gemini_seed(),
         reranker=read_reranker(),
         reranker_model=read_reranker_model(),
         reranker_cache_folder=read_reranker_cache_folder(),
