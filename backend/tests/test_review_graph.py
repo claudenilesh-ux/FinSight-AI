@@ -247,7 +247,7 @@ def test_the_normal_review_of_case_a(clock, case_a):
     run = run_row(run_id)
     assert run["status"] == "completed"
     assert run["steps_used"] == 14
-    assert run["prompt_version"] == "memo_writer v6"
+    assert run["prompt_version"] == "memo_writer v7"
     assert run["model"] == "mock"
     steps = steps_of(run_id)
     tokens = 0
@@ -260,7 +260,7 @@ def test_the_normal_review_of_case_a(clock, case_a):
     for task in tasks:
         assert task["execution"] == 1
         assert task["status"] == "completed"
-    assert task_of(run_id, "writer")["prompt_version"] == "memo_writer v6"
+    assert task_of(run_id, "writer")["prompt_version"] == "memo_writer v7"
     assert task_of(run_id, "critic")["prompt_version"] is None
     assert tools_of(steps_of(run_id, "critic")) == ["check_memo"]
     assert steps_of(run_id, "critic")[0]["summary"] == {"round": 1, "passed": True, "problems": []}
@@ -486,7 +486,7 @@ def test_the_runs_prompt_version_is_always_the_writers(clock, case_a, monkeypatc
     for number in range(20):
         run_id, state = review(case_a["case_id"], RandomDelayProvider())
         assert state["stop_reason"] == "completed"
-        assert run_row(run_id)["prompt_version"] == "memo_writer v6"
+        assert run_row(run_id)["prompt_version"] == "memo_writer v7"
 
 
 # ---------- The critic loop (R10, R11, the worked runs) ----------

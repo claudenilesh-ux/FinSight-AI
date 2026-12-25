@@ -854,10 +854,17 @@ For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minu
 
 **Open a page before "no risks", and keep "60 days" (Gemini rerun, 2026-12-25).** With v5 Gemini listed no plain statement line, but the no-risk review still ended `finished_incomplete`: it searched once, opened no page and submitted an empty list. And a memo said "More than days past due": the writer may not write a digit, so it left the "60" out.
 - An empty `submit_risks` from an agent that saw pages with text in a search but opened none is sent back with those pages (`open_these_pages`; outcome `tool_error`, log code `no_page_opened`). It is no refused risk and no repeated call, so the same empty list is accepted after a page was opened. The rule that only an opened page proves "no risks" is unchanged.
-- `backend/agents/durations.py`: Python writes a length of time of an accepted risk in words ("sixty days") before the writer sees it, only when the cited page has the same line. The critic refuses a document claim that lost such a number (`lost_number`) or gives one its page does not give in the same words (`wrong_duration`), also for ranges, "90+ days" and compounds (PR 53 review).
+- `backend/agents/page_numbers.py`: Python writes a length of time of an accepted risk in words ("sixty days") before the writer sees it, only when the cited page has the same line. The critic refuses a document claim that lost such a number (`lost_number`) or gives one its page does not give in the same words (`wrong_duration`), also for ranges, "90+ days" and compounds (PR 53 review).
 - `risk_analyst` v6 and `memo_writer` v6 say both. New real-model eval row for B: its overdue receivables are in the memo, with their number of days.
 - Known gaps: only 1 to 20, 30, 40 ... 90 days, weeks, months or years are written in words; "45 days", a range and other numbers in the middle of a line ("owe 46% of") still have to be left out. The single memo agent does not get this. **Whether Gemini now passes is known only after the Mac rerun.**
-- Tests: `test_durations.py`, `test_review_no_risks.py`, `test_review_tools.py`, `test_problem_codes.py`.
+- Tests: `test_page_numbers.py`, `test_review_no_risks.py`, `test_review_tools.py`, `test_problem_codes.py`.
+
+**Percentages stay in the memo (Gemini rerun, 2026-12-25).** That rerun passed 9 of 9: the no-risk review completed and B's memo said "More than sixty days past due". But A's memo said "The five largest customers owe % of the amounts due", and no check saw it.
+- `backend/agents/page_numbers.py` (before: `durations.py`) now also writes a percentage of an accepted risk in words ("forty-six percent", "seven point five percent"), and lengths of time up to 999 ("forty-five days"), only when the whole line is on the cited page.
+- The number word rule of spec 10a (R7b) lets such a number pass only in a line copied from a page, when the cited page has it between the same words. It still refuses a percentage in a line that names a ratio or a figure of the engine ("Net profit margin is 25%", "Revenue grew by five percent"), every multiple and every spelled amount of money.
+- The critic also refuses a line that lost a percentage, an amount after a currency or a multiple ("owe % of", "a line of AED from", "at least times"). `memo_writer` v7 shows both cases. Log codes `lost_number` and `wrong_number` (before: `wrong_duration`).
+- The real-model review rows of A, B and E now fail on such a cut sentence.
+- Known gaps, seen in the same run and not changed: the single memo agent used a plain line ("Revenue") as its finding, and once stopped with `no_progress` after five refused drafts; in E the risk analyst opened only one page and missed the management letter; ranges, amounts and percentages next to an engine name are left out of the memo, not written. **Whether Gemini now keeps the percentages is known only after the Mac rerun.**
 
 ## Traces in Jaeger
 

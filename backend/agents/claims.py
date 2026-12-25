@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
 
+from agents.page_numbers import in_words, number_problem, without_page_numbers
 from ai.explanations import describe_limit, describe_result, format_amount, with_unit
 from ai.pii import personal_identifiers
 from ai.words import (
@@ -477,8 +478,12 @@ def is_about_a_number(claim: ClaimIn) -> bool:
 # "five percent", "AED five million"), or any spelled number in a claim about a number
 # ("{ratio:debt_service_coverage} has stayed above its limit for five years"). A plain
 # count with no numeric context passes: "The warehouse lease runs for five years."
-def number_word_problems(i: int, claim: ClaimIn) -> list[str]:
+# In a line copied from a page, a length of time or a percentage that the page gives in
+# the same words passes too ("owe forty-six percent of", agents/page_numbers.py).
+def number_word_problems(i: int, claim: ClaimIn, facts: Facts) -> list[str]:
     template = claim.template
+    if is_document_line(claim):
+        template = without_page_numbers(template, cited_text(claim, facts.allowed_pages))
     if len(numeric_number_words(template)) > 0:
         return [f"claim {i} {NUMBER_WORD_PROBLEM}"]
     if len(number_words_in(template)) > 0 and is_about_a_number(claim):
@@ -718,13 +723,45 @@ def only_document_citations(claim: ClaimIn) -> bool:
     return True
 
 
-# The content words of the claim's cited pages (only pages the claim may cite).
-def cited_page_words(claim: ClaimIn, facts: Facts) -> list[str]:
+# True for a line copied from a page: no placeholder, and only pages cited.
+def is_document_line(claim: ClaimIn) -> bool:
+    return len(placeholders_in(claim.template)) == 0 and only_document_citations(claim)
+
+
+# The text of the claim's cited pages (only pages the claim may cite), joined.
+#   pages  {(document_id, page): text}
+def cited_text(claim: ClaimIn, pages: dict) -> str:
     page_texts = []
     for page in cited_pages(claim):
-        if page in facts.allowed_pages:
-            page_texts.append(facts.allowed_pages[page])
-    return content_words("\n".join(page_texts))
+        if page in pages:
+            page_texts.append(pages[page])
+    return "\n".join(page_texts)
+
+
+# The content words of the claim's cited pages.
+def cited_page_words(claim: ClaimIn, facts: Facts) -> list[str]:
+    return content_words(cited_text(claim, facts.allowed_pages))
+
+
+# The accepted risks of a review (as JSON) with their lengths of time and percentages in
+# words, for the writer. Returns new claims.
+def risks_in_words(claims: list[dict], pages: dict) -> list[dict]:
+    changed = []
+    for claim in claims:
+        template = in_words(claim["template"], cited_text(to_claim(claim), pages))
+        changed.append({"template": template, "citations": claim["citations"]})
+    return changed
+
+
+# The critic's problems with the numbers of the document claims, at most one per claim.
+def page_number_problems(claims: list, pages: dict) -> list[str]:
+    problems = []
+    for i, item in enumerate(claims, start=1):
+        claim = to_claim(item)
+        problem = number_problem(claim.template, cited_text(claim, pages))
+        if problem is not None:
+            problems.append(f"claim {i} {problem}")
+    return problems
 
 
 # Every word of a ratio or figure label, and MEMO_WORDS.
@@ -737,10 +774,12 @@ def words_without_a_page() -> list[str]:
     return words
 
 
-# Spec 06's rule for a line from a page: at least half of its words are on the pages.
+# Spec 06's rule for a line from a page: at least half of its words are on the pages. A
+# number that Python wrote in words is on the page in digits, so it does not count.
 def line_is_supported(claim: ClaimIn, facts: Facts) -> bool:
     page_words = cited_page_words(claim, facts)
-    claim_words = content_words(claim.template)
+    page_text = cited_text(claim, facts.allowed_pages)
+    claim_words = content_words(without_page_numbers(claim.template, page_text))
     found = 0
     for word in claim_words:
         if has_same_word(word, page_words):
@@ -873,7 +912,7 @@ def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[st
     problems = []
     problems = problems + length_problems(i, template)
     problems = problems + digit_problems(i, template)
-    problems = problems + number_word_problems(i, claim)
+    problems = problems + number_word_problems(i, claim, facts)
     problems = problems + broken_placeholder_problems(i, template)
     problems = problems + unknown_placeholder_problems(i, template)
     problems = problems + missing_value_problems(i, template, facts)

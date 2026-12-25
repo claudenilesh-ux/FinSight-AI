@@ -243,7 +243,7 @@ REVIEW_PROMPT_VERSIONS = {
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
     "risk_analyst": 6,
-    "memo_writer": 6,
+    "memo_writer": 7,
 }
 
 
@@ -278,6 +278,7 @@ def test_the_prompts_say_open_a_page_and_keep_number_words():
     assert "always open at least one page with get_page before submit_risks" in risk
     writer = review_prompt_text("memo_writer")
     assert "keep a number written in words" in writer
+    assert "never \"owe % of\"" in writer
 
 
 def test_memo_writer_v1_is_still_readable():
@@ -532,7 +533,7 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 6
+    assert versions["memo_writer"] == 7
     assert versions["risk_analyst"] == 6
     for name, version in versions.items():
         assert load_prompt(name).version == version

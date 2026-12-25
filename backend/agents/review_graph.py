@@ -32,8 +32,7 @@ import langsmith
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
-from agents.claims import SECTIONS
-from agents.durations import risks_in_words
+from agents.claims import SECTIONS, risks_in_words
 from agents.review_agents import AGENT_LIMITS, ANALYST_RATIOS, ANALYSTS
 from agents.review_loop import (
     AgentEnd,
@@ -272,7 +271,7 @@ class ReviewNodes:
             lease=self.lease,
         )
         update = {
-            # "60 days" becomes "sixty days": the writer may not write a digit.
+            # "60 days" becomes "sixty days", "46%" "forty-six percent": the writer may not write a digit.
             "risks": risks_in_words(end.claims, context.read_pages),
             "agent_ends": {agent: end.reason},
             "pages_read": {agent: end.pages_read},

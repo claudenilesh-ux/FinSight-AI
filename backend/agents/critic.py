@@ -6,7 +6,7 @@
 #       (if not, nothing else is checked);
 #   (b) every section passes spec 07's claim checks (check_section): digits, labels,
 #       results, citations, support, decision words, instructions, pages read; the
-#       document claims also keep their lengths of time (durations.py);
+#       document claims also keep the numbers of their lines (page_numbers.py);
 #   (c) coverage: every ratio that needs review is in the ratios section;
 #   (d) no repeats: no two claims of the draft render to the same text.
 #
@@ -18,10 +18,10 @@ from agents.claims import (
     SECTIONS,
     Facts,
     check_section,
+    page_number_problems,
     placeholders_in,
     render_claim,
 )
-from agents.durations import duration_problems
 from routes.memos import with_title
 
 SECTIONS_PROBLEM = "the memo needs the sections overview, ratios and document_findings once each"
@@ -86,7 +86,7 @@ def section_problems(draft: list[dict], facts: Facts, no_risks_found: bool) -> l
         if name == "document_findings":
             for hint in placeholder_hints(claims, found):
                 hints.append(with_title(title, hint))
-            found = found + duration_problems(claims, facts.allowed_pages)
+            found = found + page_number_problems(claims, facts.allowed_pages)
         for problem in found:
             problems.append(with_title(title, problem))
     # The hints go first: a long problem list is cut at its end before the writer sees it.

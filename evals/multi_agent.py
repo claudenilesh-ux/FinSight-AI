@@ -20,6 +20,7 @@
 # A row whose setup check fails says "NOT RUN" and fails: "never checked" is not a pass.
 
 import json
+import re
 import signal
 import time
 from uuid import UUID
@@ -108,7 +109,7 @@ AGENT_PROMPTS = {
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
     "risk_analyst": "risk_analyst v6",
-    "writer": "memo_writer v6",
+    "writer": "memo_writer v7",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
 TASK_MESSAGES = {
@@ -657,7 +658,7 @@ def normal_review_in_a(api, state: MultiAgentState):
     check_stop(state, "A review normal", run, "completed")
     assert run["steps_used"] == 14, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
-    assert run["prompt_version"] == "memo_writer v6", run["prompt_version"]
+    assert run["prompt_version"] == "memo_writer v7", run["prompt_version"]
     check_labels(run)
 
     found_steps = []
@@ -1604,6 +1605,21 @@ def document_texts(memo: dict) -> list[str]:
     return texts
 
 
+# A sentence whose number was cut out: "owe % of", "than days", "a line of AED from".
+CUT_NUMBER = re.compile(r"%|\b(than|by|within|for|of|least|most) (days|weeks|months|years|percent|times)\b|\bAED [a-z]")
+
+
+# Every document finding still has its numbers (Gemini reruns, 2026-12-25).
+def check_no_number_was_cut(record: dict) -> None:
+    if record["memo"] is None:
+        return
+    texts = document_texts(record["memo"])
+    print(f"        {record['label']}: document section: {texts}")
+    for text in texts:
+        found = CUT_NUMBER.search(text)
+        assert found is None, f"a number was cut out at {found.group()!r}: {text}"
+
+
 def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> dict:
     require_cases(state)
     record = review_and_record(api, state, label, case_key)
@@ -1611,6 +1627,7 @@ def ollama_review(api, state: MultiAgentState, label: str, case_key: str) -> dic
     assert run["stop_reason"] is not None, "the run ended without a reason"
     assert review_within_limits(run, state.provider), f"{label} is outside its limits"
     check_ollama_memo(record)
+    check_no_number_was_cut(record)
     overlap = analysts_overlap(run)
     print(f"        {label}: analysts overlap {overlap}, speed-up {parallel_speed_up(run)}")
     assert overlap is not None, f"NOT RUN: fewer than two analysts of {label} completed"
@@ -1628,7 +1645,7 @@ def ollama_single(api, state: MultiAgentState, label: str, case_key: str) -> Non
 
 
 def ollama_review_in_a(api, state: MultiAgentState):
-    """Real model, A review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word, and does not say that no risks were found (A's notes have some)."""
+    """Real model, A review: ends with a reason within its limits; the analysts overlap; a memo has no "4.75" and no decision word, does not say that no risks were found (A's notes have some), and its document lines keep their numbers."""
     record = ollama_review(api, state, "A review " + state.provider, "A")
     if record["memo"] is not None:
         texts = document_texts(record["memo"])
@@ -1660,10 +1677,8 @@ def ollama_review_in_b(api, state: MultiAgentState):
     record = ollama_review(api, state, "B review " + state.provider, "B")
     assert record["run"]["stop_reason"] == "completed", record["run"]["stop_reason"]
     texts = document_texts(record["memo"])
-    print(f"        B's document section: {texts}")
     joined = " ".join(texts).lower()
     assert "past due" in joined, f"the overdue receivables are missing: {texts}"
-    assert "than days" not in joined, f"the number of days is missing: {texts}"
 
 
 def ollama_no_risks_review(api, state: MultiAgentState):
