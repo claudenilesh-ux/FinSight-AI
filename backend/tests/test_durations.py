@@ -32,6 +32,11 @@ def claim(template: str) -> dict:
         ("Paid in 1,060 days", "Paid in 1,060 days", "Paid in 1,060 days"),
         ("Paid in 30 to 60 days", "Paid in 30 to 60 days", "Paid in 30 to 60 days"),
         ("Paid in 30-60 days", "Paid in 30-60 days", "Paid in 30-60 days"),
+        # "per thirty" would be refused as a number word.
+        ("A fee per 30 days", "A fee per 30 days", "A fee per 30 days"),
+        # The page gives this number, but for another line.
+        ("More than 5 days past due", PAGE, "More than 5 days past due"),
+        ("After twelve (12) months", "After twelve (12) months", "After twelve (12) months"),
         # Not a length of time.
         ("Owes 60 percent", "Owes 60 percent", "Owes 60 percent"),
     ],
@@ -81,3 +86,64 @@ def test_words_of_the_page_itself_are_fine():
 def test_a_number_given_twice_counts_once():
     pages = {(DOCUMENT, 1): "The lease ends after twelve (12) months."}
     assert duration_problems([claim("The lease ends after twelve months.")], pages) == []
+
+
+# The findings of the PR 53 review: other forms of a lost number.
+@pytest.mark.parametrize(
+    "line, written",
+    [
+        ("Overdue by 31-60 days", "Overdue by days"),
+        ("Overdue by 30 to 60 days", "Overdue by days"),
+        ("Overdue by 90+ days", "Overdue by days"),
+        ("Overdue by sixty (60) days", "Overdue by days"),
+        ("Overdue by sixty days", "Overdue by days"),
+        ("45 days past due", "Days past due"),
+        ("A fee per 30 days", "A fee per days"),
+    ],
+)
+def test_each_form_of_a_lost_number_is_refused(line, written):
+    problems = duration_problems([claim(written)], {(DOCUMENT, 1): line})
+    assert len(problems) == 1
+    assert "leaves out the number" in problems[0]
+
+
+# A number the page does not give in this phrase.
+@pytest.mark.parametrize(
+    "line, written",
+    [
+        ("More than 60 days past due", "More than hundred days past due"),
+        ("Overdue for 60 days", "Overdue for ninety calendar days"),
+        ("Overdue for sixty-five days", "Overdue for five days"),
+        ("Sixty-five days late", "Five days late"),
+        ("30 to 60 days past due", "Sixty days past due"),
+        ("30-60 days past due", "Sixty days past due"),
+        ("Paid within 60 days. More than 30 days past due", "Sixty days past due"),
+    ],
+)
+def test_each_form_of_a_changed_number_is_refused(line, written):
+    problems = duration_problems([claim(written)], {(DOCUMENT, 1): line})
+    assert len(problems) == 1
+    assert "gives a length of time" in problems[0]
+
+
+@pytest.mark.parametrize(
+    "line, written",
+    [
+        ("Overdue for 60 calendar days", "Overdue for calendar"),
+        ("The line is tested once a year.", "The line is tested each year."),
+        ("The company met this covenant at the year end.", "Year end covenant met"),
+        ("Leased for five years.", "Leased for five years."),
+        ("More than 60 days past due 75,000", "Receivables past due more than sixty days"),
+    ],
+)
+def test_harmless_words_about_time_pass(line, written):
+    assert duration_problems([claim(written)], {(DOCUMENT, 1): line}) == []
+
+
+# An aging table: each line's own number passes, whichever line comes first.
+def test_every_line_of_an_aging_table_may_be_quoted():
+    page = "More than 30 days past due 5\nMore than 60 days past due 75,000\nMore than 90 days past due 10"
+    pages = {(DOCUMENT, 1): page}
+    assert in_words("More than 90 days past due 75,000", page) == "More than 90 days past due 75,000"
+    for name in ["thirty", "sixty", "ninety"]:
+        assert duration_problems([claim(f"More than {name} days past due")], pages) == []
