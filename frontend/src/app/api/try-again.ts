@@ -1,5 +1,6 @@
 // The API answers 503 ("not available now") when something it needs is down, such as the
-// database. "detail" then holds a sentence for the user: "... Please try again in a minute."
+// database, and 429 ("too many requests") when this visitor sent too many (spec 14a).
+// "detail" then holds a sentence for the user: "... Please try again in a minute."
 
 import { HttpErrorResponse } from '@angular/common/http';
 
@@ -17,9 +18,12 @@ function readBody(body: unknown): { detail?: unknown } | null {
   }
 }
 
-// The sentence of a 503 answer, or null for every other error.
+// The sentence of a 503 or 429 answer, or null for every other error.
 export function tryAgainMessage(error: unknown): string | null {
-  if (!(error instanceof HttpErrorResponse) || error.status !== 503) {
+  if (!(error instanceof HttpErrorResponse)) {
+    return null;
+  }
+  if (error.status !== 503 && error.status !== 429) {
     return null;
   }
   // ?. is safe when there is no error body.

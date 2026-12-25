@@ -32,6 +32,8 @@ const SAVED: CreditCase = {
 const DOCUMENTS = `/api/cases/${SAVED.id}/documents`;
 const GRAPH = `/api/cases/${SAVED.id}/graph`;
 const HISTORY = `/api/cases/${SAVED.id}/audit-events?limit=50&offset=0`;
+// How long a test waits for the code of a tab, in ms. Less than the 5 s a test may take.
+const LONGEST_WAIT = 4000;
 // The list asks for 21 cases to know if there is an older page, and shows 20.
 const FIRST_PAGE = '/api/cases?limit=21&offset=0';
 const SECOND_PAGE = '/api/cases?limit=21&offset=20';
@@ -216,9 +218,11 @@ describe('App', () => {
   }
 
   // The History panel's code is downloaded a moment after its tab opens, and only then does
-  // it ask for the history. Wait until the panel is on the page (at most 50 turns).
+  // it ask for the history. Wait until the panel is on the page. The limit is a time and not
+  // a number of turns: on a busy computer 50 turns can pass before the code has arrived.
   async function renderHistory() {
-    for (let turn = 0; turn < 50; turn++) {
+    const end = Date.now() + LONGEST_WAIT;
+    while (Date.now() < end) {
       await render();
       if (page.querySelector('#panel-history section.history') !== null) {
         return;
@@ -229,7 +233,8 @@ describe('App', () => {
 
   // The same for the Knowledge graph panel: wait until it asks for the graph, then answer.
   async function answerGraph(graph: CaseGraph) {
-    for (let turn = 0; turn < 50; turn++) {
+    const end = Date.now() + LONGEST_WAIT;
+    while (Date.now() < end) {
       await render();
       const [request] = http.match(GRAPH);
       if (request !== undefined) {

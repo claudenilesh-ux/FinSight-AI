@@ -27,4 +27,6 @@ USER finsight
 
 EXPOSE 8000
 # No access log: it would print each search question in its URL (spec 12a).
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# No proxy headers: uvicorn would believe X-Forwarded-For by its own rules. The rate
+# limit reads that header itself, only from TRUSTED_PROXIES (spec 14a).
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-proxy-headers"]

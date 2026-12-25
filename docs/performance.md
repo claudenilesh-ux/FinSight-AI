@@ -10,7 +10,7 @@ python deploy/perf.py            # full run, under a minute here
 python deploy/perf.py --quick    # the smaller run CI uses after the smoke checks
 ```
 
-It creates its own cases in the smoke project (named "Al Noor Foods LLC", like the sample's company, so the ownership check keeps the sample in use); they stay in the smoke database until its `down -v`. Without `--mine` it only loads the smoke project's addresses (18080 and 18001). With `--mine` (for example `--mine --web http://127.0.0.1:8080 --api http://127.0.0.1:8001`) it runs against your own Docker app and adds cases to your data: 11 per full run, 5 per `--quick` run.
+It creates its own cases in the smoke project (named "Al Noor Foods LLC", like the sample's company, so the ownership check keeps the sample in use); they stay in the smoke database until its `down -v`. Without `--mine` it only loads the smoke project's addresses (18080 and 18001). The smoke project must run with `RATE_LIMIT_PER_MINUTE=100000` (as in `docs/deployment.md`), or the rate limit (spec 14a) refuses most of the requests and they count as errors; the same goes for your own app with `--mine`. With `--mine` (for example `--mine --web http://127.0.0.1:8080 --api http://127.0.0.1:8001`) it runs against your own Docker app and adds cases to your data: 11 per full run, 5 per `--quick` run.
 
 ## What it measures
 

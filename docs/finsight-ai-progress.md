@@ -41,6 +41,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations, retrieval (Precision, Recall, MRR) and answers (routing, citation accuracy, abstention, faithfulness, injection), the agent and the multi-agent review; scores saved and gated in CI (spec 09a); an LLM judge of memo quality with a gold set and bias tests (spec 09b), measured on the mock only so far; a red-team suite of 46 attacks with severity scores against a mock model that obeys every attack (spec 10a), with hidden-text, submit-guard and trace checks (spec 10b) |
 | Observability and tracing | 🔴 Pending |
 | Audit logging | 🟢 Done without login: append-only `audit_events` per case (database trigger refuses changes), History tab (spec 02b); views are not logged |
+| API rate limits | ✅ Implemented: per address and minute in Redis, stricter for uploads and AI requests, safe from made-up addresses (spec 14a) |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
 | Cloud deployment | 🔴 Pending |
 
@@ -1019,7 +1020,7 @@ Spec `specs/ui-02-knowledge-graph-screen.md`, quick path. **Verified** in the cl
 
 | Check | Result | Evidence |
 |---|---|---|
-| Web tests | 273 passed | the linked boxes equal the answers of spec 13b's Evals table for Dubai Star, and hand-worked sets for Al Noor |
+| Web tests | 275 passed (with spec 14a merged in) | the linked boxes equal the answers of spec 13b's Evals table for Dubai Star, and hand-worked sets for Al Noor |
 | Browser | Passed | 1,440, 1,280, 900, 768 and 375 px without page overflow; all 39 lines of Al Noor end within 1 px of the middle of their boxes; dark theme; a page opens with the focus on it, Escape gives the focus to "Documents" |
 | Independent check | 1 Medium, 4 Low, all fixed | a file deleted in another window, and a message that stayed; the GitHub review found 2 more, both fixed |
 
@@ -1073,8 +1074,17 @@ What it does, in plain words:
 
 Evidence (cloud container, 2026-12-24): full backend suite 5,297 passed; `alembic check` clean on `finsight_test`; `evals/tests` 384 passed; end_to_end eval 12 of 12 (new stories A1 to A3); web 213 passed; verifier's real-app run: every action recorded once, refused actions (404, 409, 413, 422, 503) wrote nothing, UPDATE and DELETE on the table refused, History tab at 1280 and 375 px in both themes.
 
+## API rate limits
+
+Spec `specs/14a-api-rate-limits.md`. One spec check (14 findings applied; the serious ones: uvicorn itself believes `X-Forwarded-For` from 127.0.0.1, and the smoke check could not tell visitors apart).
+
+What it does, in plain words: each address may send 300 requests a minute, 60 uploads and 20 AI requests. Above that the API answers 429 before it reads the body. Counts are in Redis; without Redis nothing is limited.
+
+Evidence (cloud container, 2026-12-25): 73 new API tests with the real Redis, one of them against a real uvicorn; 238 web tests. In the real Docker app the smoke check S9 passes: 20 AI requests with 20 made-up addresses, then 429, while another container is still answered. Its first run failed and found a real problem: for up to 10 s after a start nginx was not yet known, so all visitors shared one count (now 1 s). 9 MB uploads above the limit get a clean 429. With Redis frozen the first request took 0.5 s and the next ones 2 to 4 ms, all answered. The build verifier found no way around the limit on a real server; its two small findings (one log line per waiting request, a few untested lines) are fixed. `deploy/perf.py` full run: 4 of 4 within budget.
+
 ## Known gaps
 - Knowledge graph tab (spec ui-02): between about 1,240 and 1,400 px of window width the two longest figure names are cut with "…" (the whole name is in the tooltip and the panel); the tab does not refresh by itself while files are being read ("Load again" does); the older screenshots in `docs/screenshots/` were taken before this tab existed.
+- Rate limits (spec 14a): fixed one-minute windows, so up to twice the limit can pass around the change of a minute; people behind one office address share a limit; an attack from many addresses is not stopped; search counts as a normal request although it uses the embedding model; more than 60 files chosen at once must be chosen again for the rest.
 - OCR (spec 03a): a page of pure noise takes about 30 s of OCR and up to about 400 MB per pool process; the file's deadline keeps reading to about 80 to 85 s at worst, inside the default 120 s job timeout, but a `JOB_TIMEOUT_SECONDS` below about 90 s can still time out such a scan. English only; no deskew, rotation fixing or handwriting; a searchable scan's own text layer is used as it is, never checked against its picture; Tesseract writes "Error opening data file …" to the worker's stderr when its data cannot be loaded.
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
 - Performance (spec 12c): measured only with the mock model, one small one-page sample and one case per scenario; search indexing time after an upload is not measured; the numbers come from one cloud container, so CI checks only loose budgets.

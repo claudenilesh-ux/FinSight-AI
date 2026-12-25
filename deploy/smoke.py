@@ -1,14 +1,14 @@
-# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7; spec 03a, S8).
+# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7; spec 03a, S8; spec 14a, S9).
 #
 # Start the app in its own project first (never the "finsight" one), for example:
 #   FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 \
-#   FINSIGHT_API_PORT=18001 docker compose -p finsight-smoke --profile app up -d --build --wait
+#   FINSIGHT_API_PORT=18001 RATE_LIMIT_PER_MINUTE=100000 docker compose -p finsight-smoke --profile app up -d --build --wait
 # then:
 #   python deploy/smoke.py
 # A person checking their own setup on the default ports:
 #   python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001
 #
-# It prints "pass" or "FAIL" for each check and "smoke: N of 7"; it exits 1 on any failure.
+# It prints "pass" or "FAIL" for each check and "smoke: N of 9"; it exits 1 on any failure.
 
 import argparse
 import subprocess
@@ -32,6 +32,7 @@ NOT_A_PDF = "The file is not a PDF."
 TOO_BIG = "The file is larger than 10 MB."
 TEN_MIB = 10 * 1024 * 1024
 WAIT_SECONDS = 60
+NO_SUCH_CASE = "00000000-0000-4000-8000-000000000000"
 
 
 class Options:
@@ -211,6 +212,42 @@ def s8_ocr_available(client, options: Options):
     exec_in(options, "worker", command)
 
 
+# Runs inside the worker container: the same AI request from another address.
+ASK_FROM_WORKER = """
+import urllib.error, urllib.request
+request = urllib.request.Request('http://web:8080{path}', data=b'{{}}', method='POST')
+try:
+    print(urllib.request.urlopen(request, timeout=10).status)
+except urllib.error.HTTPError as error:
+    print(error.code)
+"""
+
+
+# Spec 14a: one visitor's AI requests are limited, a made-up address does not help, and
+# another visitor is not affected (so nginx passes on each visitor's real address).
+# The case does not exist, so an accepted request gets 404 and no model is called.
+def s9_rate_limit(client, options: Options):
+    text = container_environment(options, "api").get("RATE_LIMIT_AI_PER_MINUTE", "")
+    assert text != "", "the AI rate limit is switched off"
+    limit = int(text)
+    path = f"/api/cases/{NO_SUCH_CASE}/agent-runs"
+    refused = None
+    # The minute can change once on the way, and the count then starts again.
+    for number in range(2 * limit + 1):
+        made_up = {"X-Forwarded-For": f"203.0.113.{number % 250 + 1}"}
+        response = client.post(options.web + path, headers=made_up)
+        if response.status_code == 429:
+            refused = response
+            break
+        assert response.status_code == 404, response.status_code
+    assert refused is not None, f"{2 * limit + 1} AI requests were all accepted"
+    assert 1 <= int(refused.headers["retry-after"]) <= 60, refused.headers
+    other_visitor = exec_in(options, "worker", ["python", "-c", ASK_FROM_WORKER.format(path=path)])
+    assert other_visitor != "429", "another visitor was refused too"
+    general = client.get(options.web + "/api/cases?limit=1")
+    assert general.status_code == 200, f"a normal request got {general.status_code}"
+
+
 CHECKS = [
     ("S1 health through the API and the web", s1_health),
     ("S2 upload a statement and read current_ratio 1.10", s2_upload_and_ratios),
@@ -220,6 +257,7 @@ CHECKS = [
     ("S6 normal users and no .env file in the images", s6_users_and_no_env_files),
     ("S7 the app's own database, queue and settings", s7_settings),
     ("S8 the worker can read scanned pages (OCR)", s8_ocr_available),
+    ("S9 the AI rate limit counts each visitor", s9_rate_limit),
 ]
 
 

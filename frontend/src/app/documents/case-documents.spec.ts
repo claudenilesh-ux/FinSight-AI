@@ -838,6 +838,17 @@ describe('CaseDocuments', () => {
     );
   });
 
+  it('says to try again in a minute after too many requests (429)', async () => {
+    const detail = 'Too many requests. Please try again in a minute.';
+    http
+      .expectOne({ method: 'GET', url: LIST })
+      .flush({ detail }, { status: 429, statusText: 'Too Many Requests' });
+    await render();
+    expect(page.querySelector('section.documents [role=alert]')!.textContent).toBe(
+      `Documents could not be loaded. ${detail}`,
+    );
+  });
+
   it('does not poll when every file is ready or failed', async () => {
     vi.useFakeTimers();
     await reply(LIST, [DOCUMENT, FAILED]);

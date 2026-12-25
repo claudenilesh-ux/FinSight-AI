@@ -143,7 +143,14 @@ services:
   api:
     build: ./backend
     profiles: ["app"]
-    environment: *backend-environment
+    environment:
+      <<: *backend-environment
+      # The rate limits (spec 14a). "-" and not ":-": an empty value means no limit.
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE-300}
+      RATE_LIMIT_UPLOADS_PER_MINUTE: ${RATE_LIMIT_UPLOADS_PER_MINUTE-60}
+      RATE_LIMIT_AI_PER_MINUTE: ${RATE_LIMIT_AI_PER_MINUTE-20}
+      # nginx (the web service) tells the API each visitor's address.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-web}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
