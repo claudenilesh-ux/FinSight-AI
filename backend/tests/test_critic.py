@@ -310,7 +310,7 @@ def test_a_refused_document_claim_with_a_placeholder_says_what_to_do_instead():
     problems = check_memo(checked, FACTS)
     hint = (
         "From the documents: claim 1 needs no placeholder: copy the risk's words and "
-        "leave its numbers out"
+        "leave its digits out"
     )
     assert problems[0] == hint
     named = "claim 1 does not name figure operating_cash_flow right before its placeholder"

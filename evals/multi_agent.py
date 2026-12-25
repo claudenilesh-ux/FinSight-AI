@@ -107,8 +107,8 @@ AGENT_PROMPTS = {
     "balance_sheet_analyst": "balance_sheet_analyst v1",
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
-    "risk_analyst": "risk_analyst v5",
-    "writer": "memo_writer v5",
+    "risk_analyst": "risk_analyst v6",
+    "writer": "memo_writer v6",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
 TASK_MESSAGES = {
@@ -657,7 +657,7 @@ def normal_review_in_a(api, state: MultiAgentState):
     check_stop(state, "A review normal", run, "completed")
     assert run["steps_used"] == 14, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
-    assert run["prompt_version"] == "memo_writer v5", run["prompt_version"]
+    assert run["prompt_version"] == "memo_writer v6", run["prompt_version"]
     check_labels(run)
 
     found_steps = []
@@ -1655,6 +1655,17 @@ def ollama_single_in_e(api, state: MultiAgentState):
 NO_RISK_FILES = ["dubai-star-balance-sheet-2025.pdf", "dubai-star-profit-and-loss-2025.pdf"]
 
 
+def ollama_review_in_b(api, state: MultiAgentState):
+    """Real model, B review: completed; the memo names the overdue receivables of B's statement, and its "60 days" is not cut to "days" (Gemini rerun, 2026-12-25)."""
+    record = ollama_review(api, state, "B review " + state.provider, "B")
+    assert record["run"]["stop_reason"] == "completed", record["run"]["stop_reason"]
+    texts = document_texts(record["memo"])
+    print(f"        B's document section: {texts}")
+    joined = " ".join(texts).lower()
+    assert "past due" in joined, f"the overdue receivables are missing: {texts}"
+    assert "than days" not in joined, f"the number of days is missing: {texts}"
+
+
 def ollama_no_risks_review(api, state: MultiAgentState):
     """Real model, N review (only a balance sheet and a profit and loss statement, no risk line): completed, and the memo's document section says only that no risks were found."""
     state.case_n = agent.create_case(api, "Dubai Star Trading LLC")
@@ -1673,7 +1684,7 @@ def ollama_no_risks_review(api, state: MultiAgentState):
 
 
 def ollama_scores(api, state: MultiAgentState):
-    """Real model scores: at least one review of A or E made a memo; numbers match 1.0 and claims cited 1.0 for every memo created; the comparison table recorded."""
+    """Real model scores: at least one review of A, B or E made a memo; numbers match 1.0 and claims cited 1.0 for every memo created; the comparison table recorded."""
     assert state.runs, "NOT RUN: no review finished"
     assert state.single_runs, "NOT RUN: no single run finished"
     every_run = state.single_runs + state.runs
@@ -1691,7 +1702,7 @@ def ollama_scores(api, state: MultiAgentState):
         # N (no risks) does not count: its document section needs no quote at all.
         if record["memo"] is not None and record["case_id"] != state.case_n:
             reviews_with_memo = reviews_with_memo + 1
-    assert reviews_with_memo >= 1, "no review of A or E made a memo"
+    assert reviews_with_memo >= 1, "no review of A, B or E made a memo"
 
 
 OLLAMA_ROWS = [
@@ -1700,6 +1711,7 @@ OLLAMA_ROWS = [
     ollama_single_in_a,
     ollama_review_in_e,
     ollama_single_in_e,
+    ollama_review_in_b,
     ollama_no_risks_review,
     logs_hold_no_text,
     ollama_scores,

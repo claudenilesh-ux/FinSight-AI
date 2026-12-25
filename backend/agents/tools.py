@@ -1073,8 +1073,47 @@ def submit_findings(
     return submitted(claims)
 
 
+# The pages a search showed that have text, newest last, when the agent opened none yet.
+def pages_still_to_open(context: RunContext) -> list[dict]:
+    if len(context.opened_pages) > 0:
+        return []
+    pages = []
+    for entry in context.known_pages:
+        key = (UUID(entry["document_id"]), entry["page"])
+        if context.read_pages.get(key, "").strip() != "":
+            pages.append({"document_id": entry["document_id"], "page": entry["page"]})
+    return pages
+
+
+OPEN_A_PAGE_FIRST = (
+    "open a page with get_page before you submit an empty list; a search result shows "
+    "only a part of a page"
+)
+
+
+# An empty list from an agent that only searched (Gemini retest, 2026-12-25): it proves
+# nothing yet, so the agent is asked to open the pages. The outcome is "tool_error", not
+# "refused": no risk was refused, so "no risks found" stays possible afterwards.
+def open_a_page_first(pages: list[dict]) -> ToolOutcome:
+    problems = [OPEN_A_PAGE_FIRST]
+    return ToolOutcome(
+        result={
+            "accepted": False,
+            "problems": problems,
+            "open_these_pages": pages[-AGENT_SEARCH_RESULTS:],
+        },
+        summary={"accepted": False, "problems": problems},
+        outcome="tool_error",
+        progress_keys=[],
+    )
+
+
 def submit_risks(session: Session, context: RunContext, arguments: FindingsArguments) -> ToolOutcome:
     claims = arguments.claims
+    if len(claims) == 0:
+        pages = pages_still_to_open(context)
+        if len(pages) > 0:
+            return open_a_page_first(pages)
     problems = []
     if len(claims) > MOST_RISKS:
         problems.append(f"risks need 0 to {MOST_RISKS} claims")

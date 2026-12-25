@@ -242,8 +242,8 @@ REVIEW_PROMPT_VERSIONS = {
     "balance_sheet_analyst": 1,
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
-    "risk_analyst": 5,
-    "memo_writer": 5,
+    "risk_analyst": 6,
+    "memo_writer": 6,
 }
 
 
@@ -270,6 +270,14 @@ def test_risk_analyst_knows_what_is_not_a_risk():
 
 def test_the_writer_is_told_to_use_no_placeholder_in_document_findings():
     assert "use no placeholder there" in review_prompt_text("memo_writer")
+
+
+# Gemini rerun, 2026-12-25: it never opened a page, and "60 days" became "days".
+def test_the_prompts_say_open_a_page_and_keep_number_words():
+    risk = review_prompt_text("risk_analyst")
+    assert "always open at least one page with get_page before submit_risks" in risk
+    writer = review_prompt_text("memo_writer")
+    assert "keep a number written in words" in writer
 
 
 def test_memo_writer_v1_is_still_readable():
@@ -524,8 +532,8 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 5
-    assert versions["risk_analyst"] == 5
+    assert versions["memo_writer"] == 6
+    assert versions["risk_analyst"] == 6
     for name, version in versions.items():
         assert load_prompt(name).version == version
 

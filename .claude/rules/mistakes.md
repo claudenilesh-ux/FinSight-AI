@@ -4,6 +4,7 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **When a rule makes a model leave something out ("no digits"), check what the sentence says without it; and when a safety rule needs a step first (open a page), let the tool say so instead of ending the run.** "More than 60 days past due" became "More than days past due", and a review ended because Gemini searched but never opened a page. Found by the Mac's Gemini rerun (2026-12-25).
 - **A script that stops the app must start it again after every signal: trap HUP and PIPE too (a lost SSH connection), not only INT and TERM, and test it by breaking the connection.** A restore whose connection was lost left the app stopped, and `compose start` also failed once the finished `migrate` container was gone (`up` works). Found by the build verifier and the online check (2026-12-25).
 - **Run every command of a guide exactly as it is written.** Docker refused all commands with only `--profile online`, because those services depend on ones of another profile. Found by the build verifier (2026-12-25).
 - **Check safety headers on error answers too, not only on a signed-in 200.** Caddy's "401" had none of them. Found by the build verifier (2026-12-25).

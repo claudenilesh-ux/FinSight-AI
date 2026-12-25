@@ -6,11 +6,13 @@ incomplete. The other agents are the mock; a script answers for the risk analyst
 
 import json
 
-import pytest
+from sqlalchemy.orm import Session
 
 from agents.claims import NO_RISKS_TEMPLATE
 from agents.review_graph import pages_without_risks_of
 from ai.providers import MockProvider, ProviderAnswer, read_data_from_prompt
+from database.connection import engine
+from database.tables import PageRow
 from test_agent_loop import case_a  # noqa: F401 (fixtures)
 from test_review_graph import memos_of, review
 from test_review_loop import (  # noqa: F401 (fixtures)
@@ -162,10 +164,49 @@ def test_a_refusal_before_a_crash_still_counts(clock, case_a):  # noqa: F811
 
 
 # A search shows pages, but only get_page opens one.
-@pytest.mark.parametrize("answers", [[NO_RISKS], [SEARCH, NO_RISKS]])
-def test_an_empty_list_without_an_opened_page_is_not_no_risks(clock, case_a, answers):  # noqa: F811
-    run_id, state = review(case_a["case_id"], RiskScriptProvider(answers))
+def test_an_empty_list_without_an_opened_page_is_not_no_risks(clock, case_a):  # noqa: F811
+    run_id, state = review(case_a["case_id"], RiskScriptProvider([NO_RISKS]))
     assert_incomplete(run_id, state)
+
+
+# What Gemini did (Mac rerun, 2026-12-25): search, then an empty list. The agent is asked
+# to open a page, and the same empty list is then no repeated call and no refused risk.
+def test_an_empty_list_after_a_search_only_is_sent_back(clock, case_a):  # noqa: F811
+    provider = RiskScriptProvider([SEARCH, NO_RISKS, read(case_a["trading"]), NO_RISKS])
+    run_id, state = review(case_a["case_id"], provider)
+    steps = steps_of(run_id, "risk_analyst")
+    outcomes = []
+    for step in steps:
+        outcomes.append(step["outcome"])
+    assert outcomes == ["ok", "tool_error", "ok", "ok"]
+    assert state["stop_reason"] == "completed"
+    assert state["pages_without_risks"] == [[str(case_a["trading"]), 1]]
+    assert NO_RISKS_TEMPLATE in json.dumps(memos_of(run_id)[0])
+
+
+# It never opens a page: the agent stops, and no memo says "no risks".
+def test_an_agent_that_never_opens_a_page_stops(clock, case_a):  # noqa: F811
+    answers = [SEARCH, NO_RISKS, NO_RISKS, NO_RISKS]
+    run_id, state = review(case_a["case_id"], RiskScriptProvider(answers))
+    assert state["stop_reason"] == "agent_stopped"
+    assert task_of(run_id, "risk_analyst")["stop_reason"] == "no_progress"
+    assert state["pages_without_risks"] == []
+    assert memos_of(run_id) == []
+
+
+# A real risk found after being sent back still reaches the memo, with its "60" in words.
+def test_a_risk_with_a_length_of_time_keeps_its_number(clock, case_a):  # noqa: F811
+    line = "More than 60 days past due"
+    document_id = case_a["trading"]
+    with Session(engine) as session:
+        page = session.get(PageRow, (document_id, 1))
+        page.text = page.text + "\n" + line + " 75,000"
+        session.commit()
+    answers = [SEARCH, NO_RISKS, read(document_id), risk(document_id, line)]
+    run_id, state = review(case_a["case_id"], RiskScriptProvider(answers))
+    assert state["stop_reason"] == "completed"
+    claims = memos_of(run_id)[0][2]["claims"]
+    assert claims[0]["template"] == "More than sixty days past due"
 
 
 def test_a_stopped_risk_analyst_is_not_no_risks(clock, case_a):  # noqa: F811

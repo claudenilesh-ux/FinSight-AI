@@ -852,6 +852,13 @@ For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minu
 - One review stopped at `critic_rounds`: the writer put `{figure:operating_cash_flow}` into a copied risk three times. The critic now also says what to do instead ("needs no placeholder: copy the risk's words and leave its numbers out"), and so does `memo_writer` v5.
 - New real-model eval row N (those two files): the memo must say that no risks were found; A's memo must not. **Whether Gemini now passes it is known only after the Mac rerun**: the mock follows a script and does not read these rules.
 
+**Open a page before "no risks", and keep "60 days" (Gemini rerun, 2026-12-25).** With v5 Gemini listed no plain statement line, but the no-risk review still ended `finished_incomplete`: it searched once, opened no page and submitted an empty list. And a memo said "More than days past due": the writer may not write a digit, so it left the "60" out.
+- An empty `submit_risks` from an agent that saw pages with text in a search but opened none is sent back with those pages (`open_these_pages`; outcome `tool_error`, log code `no_page_opened`). It is no refused risk and no repeated call, so the same empty list is accepted after a page was opened. The rule that only an opened page proves "no risks" is unchanged.
+- `backend/agents/durations.py`: Python writes a length of time of an accepted risk in words ("sixty days") before the writer sees it, only when the cited page gives the same one. The critic refuses a document claim that lost such a number (`lost_number`) or gives one its page does not (`wrong_duration`).
+- `risk_analyst` v6 and `memo_writer` v6 say both. New real-model eval row for B: its overdue receivables are in the memo, with their number of days.
+- Known gaps: only 1 to 20, 30, 40 ... 90 days, weeks, months or years are written in words; "45 days", a range and other numbers in the middle of a line ("owe 46% of") still have to be left out. The single memo agent does not get this. **Whether Gemini now passes is known only after the Mac rerun.**
+- Tests: `test_durations.py`, `test_review_no_risks.py`, `test_review_tools.py`, `test_problem_codes.py`.
+
 ## Traces in Jaeger
 
 Spec `specs/11d-tracing.md` (roadmap Phase 11: "OpenTelemetry tracing"). Faster process (two spec checks). **Implemented, not Verified** until its verifier and pull request.

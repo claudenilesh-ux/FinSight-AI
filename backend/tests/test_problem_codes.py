@@ -1,10 +1,16 @@
 # The fixed problem codes in agent step log lines (Gemini real runs, 2026-12-23).
 
+import uuid
+
 import pytest
 
 from agents.claims import DIGIT_PROBLEM, NUMBER_WORD_PROBLEM
 from agents.critic import SECTIONS_PROBLEM
+from agents.durations import duration_problems
 from agents.problem_codes import PHRASES, problem_code, problem_codes, summary_problems
+from agents.tools import OPEN_A_PAGE_FIRST
+
+DOCUMENT = uuid.UUID("11111111-1111-1111-1111-111111111111")
 
 # One real problem text for each code, as the checks write it.
 EXAMPLES = [
@@ -18,8 +24,11 @@ EXAMPLES = [
     ("Ratios: claim 1 has an unknown placeholder of kind note", "unknown_placeholder"),
     ("Ratios: claim 1 has an unknown placeholder", "unknown_placeholder"),
     ("claim 1 has a placeholder; risks quote the documents", "risk_placeholder"),
+    (OPEN_A_PAGE_FIRST, "no_page_opened"),
+    ("From the documents: claim 1 leaves out the number of a length of time", "lost_number"),
+    ("claim 1 gives a length of time that its cited pages do not", "wrong_duration"),
     (
-        "From the documents: claim 1 needs no placeholder: copy the risk's words and leave its numbers out",
+        "From the documents: claim 1 needs no placeholder: copy the risk's words and leave its digits out",
         "document_placeholder",
     ),
     ("claim 1 may cite only pages of the documents", "risk_citation"),
@@ -71,6 +80,16 @@ def test_every_code_has_an_example():
         example_codes.add(code)
     for _phrase, code in PHRASES:
         assert code in example_codes, code
+
+
+def test_the_problems_of_the_gemini_rerun_have_codes():
+    assert problem_code(OPEN_A_PAGE_FIRST) == "no_page_opened"
+    pages = {(DOCUMENT, 1): "More than 60 days past due"}
+    codes = []
+    for template in ["More than days past due", "More than ninety days past due"]:
+        claim = {"template": template, "citations": [{"document_id": DOCUMENT, "page": 1}]}
+        codes.append(problem_codes(duration_problems([claim], pages)))
+    assert codes == ["lost_number:1", "wrong_duration:1"]
 
 
 def test_an_unknown_problem_is_other():

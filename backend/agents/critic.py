@@ -5,7 +5,8 @@
 #   (a) the draft has the sections overview, ratios and document_findings once each
 #       (if not, nothing else is checked);
 #   (b) every section passes spec 07's claim checks (check_section): digits, labels,
-#       results, citations, support, decision words, instructions, pages read;
+#       results, citations, support, decision words, instructions, pages read; the
+#       document claims also keep their lengths of time (durations.py);
 #   (c) coverage: every ratio that needs review is in the ratios section;
 #   (d) no repeats: no two claims of the draft render to the same text.
 #
@@ -20,6 +21,7 @@ from agents.claims import (
     placeholders_in,
     render_claim,
 )
+from agents.durations import duration_problems
 from routes.memos import with_title
 
 SECTIONS_PROBLEM = "the memo needs the sections overview, ratios and document_findings once each"
@@ -57,7 +59,7 @@ def template_of(claim) -> str:
 # 2026-12-25: the writer put {figure:x} in place of a risk's number and was refused three
 # times without learning that this section needs no placeholder).
 def placeholder_hint(i: int) -> str:
-    return f"claim {i} needs no placeholder: copy the risk's words and leave its numbers out"
+    return f"claim {i} needs no placeholder: copy the risk's words and leave its digits out"
 
 
 # The hints for the document claims that have a placeholder and a problem.
@@ -84,6 +86,7 @@ def section_problems(draft: list[dict], facts: Facts, no_risks_found: bool) -> l
         if name == "document_findings":
             for hint in placeholder_hints(claims, found):
                 hints.append(with_title(title, hint))
+            found = found + duration_problems(claims, facts.allowed_pages)
         for problem in found:
             problems.append(with_title(title, problem))
     # The hints go first: a long problem list is cut at its end before the writer sees it.
