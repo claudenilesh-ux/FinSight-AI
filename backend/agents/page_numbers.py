@@ -70,8 +70,10 @@ JOINING_WORDS = ["to", "and", "or", "+", "point"]
 TOKEN = re.compile(r"per\s+cent\b|[a-z]+|\d+(?:[.,]\d+)*|\+|%")
 # A percentage in digits: at most 100, with at most two decimals.
 PERCENTAGE = re.compile(r"(\d{1,3})(?:\.(\d{1,2}))?")
-# The signs before a negative number: "-5%", "(5%)".
-NEGATIVE_SIGNS = ["-", "\u2212", "\u2013", "("]
+# The signs before a negative number: "-5%".
+MINUS_SIGNS = ["-", "\u2212", "\u2013"]
+# Between two numbers, these show that they are not one range.
+RANGE_ENDS = ["\n", ".", ";", ":"]
 # The number given twice in "twelve (12) months".
 NUMBER_IN_BRACKETS = re.compile(r"([a-z]+)(\s*\((\d{1,3})\))")
 # The one given with its unit in "ten percent (10%)" or "sixty days (60 days)".
@@ -196,34 +198,68 @@ def lower_letter(match) -> str:
     return match.group().lower()
 
 
-# True when the number at `position` is the second part of a longer one: the 60 of
-# "30-60 days", "30 to 60 days" or "30 days to 60 days".
-def is_second_part(tokens: list[Token], position: int) -> bool:
-    before = position - 1
-    if before >= 1 and tokens[before].text in JOINING_WORDS:
-        before = before - 1
-    if before >= 1 and tokens[before].text in UNITS:
-        before = before - 1
-    return before >= 0 and is_number(tokens[before].text)
+# The unit of the number that starts at `position`, or None.
+def unit_after(tokens: list[Token], position: int) -> str | None:
+    for token in tokens[position : position + MOST_NUMBER_TOKENS + 1]:
+        if token.text in UNITS:
+            return token.text
+        if not is_number(token.text):
+            return None
+    return None
 
 
-# True when another number follows the unit at `position`: the 5 of "5%-10%", of "5% to
-# 10%" and of a table row "5% 10%".
-def is_first_part(words: list[str], position: int) -> bool:
-    after = position + 1
-    if after < len(words) - 1 and words[after] in JOINING_WORDS:
-        after = after + 1
-    if after >= len(words) - 1 or not is_number(words[after]):
+# True when two numbers make one range: "30-60 days", "30 to 60 days", "5%-10%", and also
+# a table row "5% 10%". Not "30 days and 5%" (two units), and not two sentences or lines.
+#   first, second  the positions of the last word of one number and the first of the next
+def is_range(text: str, tokens: list[Token], first: int, second: int) -> bool:
+    gap = text[tokens[first].end : tokens[second].start]
+    for sign in RANGE_ENDS:
+        if sign in gap:
+            return False
+    between = tokens[first + 1 : second]
+    if len(between) > 0 and between[0].text in UNITS:
+        if between[0].text != unit_after(tokens, second):
+            return False
+        between = between[1:]
+    if len(between) == 0:
+        return True
+    return len(between) == 1 and between[0].text in JOINING_WORDS
+
+
+# True when the number at `position` is the second part of a range: the 60 of "30-60 days".
+def is_second_part(text: str, tokens: list[Token], position: int) -> bool:
+    for before in range(position - 1, max(position - 4, -1), -1):
+        if is_number(tokens[before].text):
+            return is_range(text, tokens, before, position)
+    return False
+
+
+# True when the unit at `position` ends the first part of a range: the 5% of "5%-10%".
+def is_first_part(text: str, tokens: list[Token], position: int) -> bool:
+    if position < 1 or not is_number(tokens[position - 1].text):
         return False
-    return words[after + 1] in UNITS
+    for after in range(position + 1, min(position + 3, len(tokens))):
+        if is_number(tokens[after].text):
+            if unit_after(tokens, after) is None:
+                return False
+            return is_range(text, tokens, position - 1, after)
+    return False
 
 
-# True when the number has a sign or a bracket before it, also with spaces between.
-def is_negative(text: str, token: Token) -> bool:
-    position = token.start - 1
-    while position >= 0 and text[position].isspace():
-        position = position - 1
-    return position >= 0 and text[position] in NEGATIVE_SIGNS
+# True when the percentage at `position` has a minus sign before it, also with spaces
+# between, or stands alone in brackets: "-5%", "- 5%", "(5%)". A dash that starts a line
+# is the mark of a list. A length of time is never negative.
+def is_negative(text: str, tokens: list[Token], position: int) -> bool:
+    unit = tokens[position + 1]
+    if unit.text != PERCENT:
+        return False
+    line_start = text.rfind("\n", 0, tokens[position].start) + 1
+    before = text[line_start : tokens[position].start].rstrip()
+    if before.endswith("("):
+        return text[unit.end :].lstrip().startswith(")")
+    if before == "" or before[-1] not in MINUS_SIGNS:
+        return False
+    return before[:-1].strip() != ""
 
 
 # The name of the number at `position` when it is a whole length of time or a percentage
@@ -232,12 +268,9 @@ def name_of_number(text: str, tokens: list[Token], position: int) -> str | None:
     number = tokens[position].text
     if not number[0].isdigit() or position + 1 >= len(tokens):
         return None
-    if is_second_part(tokens, position) or is_negative(text, tokens[position]):
+    if is_second_part(text, tokens, position) or is_first_part(text, tokens, position + 1):
         return None
-    following = []
-    for token in tokens[position + 1 : position + 5]:
-        following.append(token.text)
-    if is_first_part(following, 0):
+    if is_negative(text, tokens, position):
         return None
     unit = tokens[position + 1].text
     if unit == PERCENT:
@@ -320,6 +353,12 @@ def in_words(line: str, page_text: str) -> str:
     return text + line[done:]
 
 
+# True for an amount in digits right before a number in words: "75,000" and "sixty" of two
+# table rows are not one number.
+def is_other_number(before: str, word: str) -> bool:
+    return before[0].isdigit() and word in NUMBER_WORDS + CONTEXT_ONLY_NUMBER_WORDS
+
+
 # Where the number that belongs to the unit at `position` starts, or None when the unit
 # has none: "for two hundred days" gives the position of "two". One other word may stand
 # between them ("ninety calendar days").
@@ -334,6 +373,8 @@ def number_start(words: list[str], position: int) -> int | None:
         before = words[start - 1]
         joins = before in JOINING_WORDS and start > 1 and is_number(words[start - 2])
         if not is_number(before) and not joins:
+            break
+        if is_other_number(before, words[start]):
             break
         start = start - 1
     return start
@@ -455,16 +496,42 @@ NAMES_TO_100 = names_up_to(100)
 NAMES_TO_999 = names_up_to(999)
 
 
-# True when the whole line is on the page, word for word, and does not start or end inside
-# a longer number ("five percent" of "five percent to ten percent").
-def is_whole_on_page(words: list[str], page: list[str]) -> bool:
-    for place in places_of(words, page):
-        after = place + len(words)
-        starts_inside = place > 0 and is_number(page[place]) and is_number(page[place - 1])
-        ends_inside = page[after - 1] in UNITS and is_first_part(page, after - 1)
-        if not starts_inside and not ends_inside:
-            return True
+# The tokens of the page without the numbers that stay in digits and have no unit, and
+# without the currency before them. The writer must leave exactly those out: "The 5 largest
+# customers owe 46% of it" becomes "The largest customers owe forty-six percent of it".
+def without_other_digits(tokens: list[Token]) -> list[Token]:
+    kept = []
+    for position, token in enumerate(tokens):
+        if token.text[0].isdigit() and unit_after(tokens, position) is None:
+            if len(kept) > 0 and kept[-1].text in CURRENCIES:
+                kept.pop()
+            continue
+        kept.append(token)
+    return kept
+
+
+# True when the whole line is in these tokens of the page, word for word, and does not
+# start or end inside a longer number ("five percent" of "five percent to ten percent").
+def is_whole_in(words: list[str], page_text: str, page: list[Token]) -> bool:
+    page_words = []
+    for token in page:
+        page_words.append(token.text)
+    for place in places_of(words, page_words):
+        last = place + len(words) - 1
+        if page_words[last] in UNITS and is_first_part(page_text, page, last):
+            continue
+        if place > 0 and is_number(page_words[place]) and is_number(page_words[place - 1]):
+            if not is_other_number(page_words[place - 1], page_words[place]):
+                continue
+        return True
     return False
+
+
+def is_whole_on_page(words: list[str], page_text: str) -> bool:
+    page = tokens_in_words(page_text)
+    if is_whole_in(words, page_text, page):
+        return True
+    return is_whole_in(words, page_text, without_other_digits(page))
 
 
 # The line without the lengths of time and percentages that Python can check, so the
@@ -474,7 +541,7 @@ def is_whole_on_page(words: list[str], page: list[str]) -> bool:
 # stays.
 def without_page_numbers(line: str, page_text: str) -> str:
     words = words_of(line)
-    if not is_whole_on_page(words, words_of(page_text)):
+    if not is_whole_on_page(words, page_text):
         return line
     tokens = tokens_in_words(line)
     no_percentages = names_an_engine_value(line)

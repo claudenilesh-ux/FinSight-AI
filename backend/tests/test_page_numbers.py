@@ -1,6 +1,7 @@
 """Numbers in a copied risk line (Gemini retests, 2026-12-25): "More than 60 days past due"
 reached the memo as "More than days past due", and "owe 46% of" as "owe % of"."""
 
+import time
 import uuid
 
 import pytest
@@ -53,6 +54,12 @@ def claim(template: str) -> dict:
         ("Sales grew (5%) then", "Sales grew (5%) then", "Sales grew (5%) then"),
         ("Owes 30-60%", "Owes 30-60%", "Owes 30-60%"),
         ("Sales grew 250%", "Sales grew 250%", "Sales grew 250%"),
+        # The second review of PR 54: brackets, list marks, two units, two rows.
+        ("Terms (30 days) were extended", "Terms (30 days) were extended", "Terms (thirty days) were extended"),
+        ("60 days past due", "In stock 75,000\n60 days past due", "Sixty days past due"),
+        ("46% is owed", "A list\n- 46% is owed", "Forty-six percent is owed"),
+        ("Due in 30 days and 5% is kept", "Due in 30 days and 5% is kept", "Due in thirty days and five percent is kept"),
+        ("Paid in 60 days. 10% is late", "Paid in 60 days. 10% is late", "Paid in sixty days. ten percent is late"),
         ("Owes 5%-10% of it", "Owes 5%-10% of it", "Owes 5%-10% of it"),
         ("Owes 5% to 10% of it", "Owes 5% to 10% of it", "Owes 5% to 10% of it"),
         ("It fell - 5% then", "It fell - 5% then", "It fell - 5% then"),
@@ -139,6 +146,7 @@ def test_every_number_python_writes_passes_the_checks(number):
         ("Interest of five percent", "Interest of 5%-10% a year"),
         ("Interest of five percent", "Interest of 5% to 10% a year"),
         ("Interest of five percent", "Interest of five percent to ten percent a year"),
+        ("Customer A owes twelve percent", "Customer A owes 46%, or 5. Customer B owes 12%"),
         ("The rate changed five percent in winter", "The rate changed - 5% in winter"),
         ("It covers two times the balance.", "It covers 2 times the balance."),
         # One checked percentage does not let another number through.
@@ -276,16 +284,21 @@ def test_a_very_long_number_on_the_page_is_no_error(ending):
     assert page_number_problems([claim("They wait.")], {(DOCUMENT, 1): page}) == []
 
 
-# The usual form of a contract: the number twice, with its unit.
+# Among them the usual form of a contract: the number twice, with its unit.
 @pytest.mark.parametrize(
     "template, page",
     [
         ("The deposit is ten percent of the price", "The deposit is ten percent (10%) of the price"),
         ("Paid after forty-five days at most", "Paid after forty-five days (45 days) at most"),
         ("Paid after forty-five days at most", "Paid after forty-five (45) days at most"),
+        # Another number of the line, which the writer must leave out.
+        ("The largest customers owe forty-six percent of it", "The 5 largest customers owe 46% of it"),
+        ("It keeps and charges three percent a year", "It keeps AED 5,000 and charges 3% a year"),
+        ("Sixty days past due", "In stock 75,000\n60 days past due 10"),
+        ("Terms (thirty days) were extended", "Terms (30 days) were extended"),
     ],
 )
-def test_a_number_repeated_in_brackets_passes(template, page):
+def test_a_correct_copy_passes_every_check(template, page):
     assert section_problems(template, page) == []
     assert page_number_problems([claim(template)], {(DOCUMENT, 1): page}) == []
 
@@ -294,3 +307,12 @@ def test_a_number_repeated_in_brackets_passes(template, page):
 @pytest.mark.parametrize("page", ["All amounts in AED\n2025 2024", "All amounts in AED 2025", "All amounts in AED 000"])
 def test_a_currency_heading_is_no_lost_amount(page):
     assert page_number_problems([claim("All amounts in AED")], {(DOCUMENT, 1): page}) == []
+
+
+# A page made to be slow: every number once looked ahead to the end of the page.
+def test_a_page_full_of_numbers_is_checked_quickly():
+    page = "5 " * 50000 + "days"
+    started = time.monotonic()
+    assert section_problems("They wait.", page + " They wait.") == []
+    assert page_number_problems([claim("They wait.")], {(DOCUMENT, 1): page}) == []
+    assert time.monotonic() - started < 10
