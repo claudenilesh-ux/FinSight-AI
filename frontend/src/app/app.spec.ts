@@ -10,7 +10,8 @@ import {
   TestBed,
 } from '@angular/core/testing';
 import { App } from './app';
-import { CreditCase } from './api/cases-api';
+import { CaseGraph, CreditCase } from './api/cases-api';
+import { AL_NOOR } from './graph/sample-graphs';
 
 // The API's answer when its database is down.
 const DOWN = { detail: 'The database is not available right now. Please try again in a minute.' };
@@ -29,7 +30,10 @@ const SAVED: CreditCase = {
 };
 
 const DOCUMENTS = `/api/cases/${SAVED.id}/documents`;
+const GRAPH = `/api/cases/${SAVED.id}/graph`;
 const HISTORY = `/api/cases/${SAVED.id}/audit-events?limit=50&offset=0`;
+// How long a test waits for the code of a tab, in ms. Less than the 5 s a test may take.
+const LONGEST_WAIT = 4000;
 // The list asks for 21 cases to know if there is an older page, and shows 20.
 const FIRST_PAGE = '/api/cases?limit=21&offset=0';
 const SECOND_PAGE = '/api/cases?limit=21&offset=20';
@@ -214,15 +218,32 @@ describe('App', () => {
   }
 
   // The History panel's code is downloaded a moment after its tab opens, and only then does
-  // it ask for the history. Wait until the panel is on the page (at most 50 turns).
+  // it ask for the history. Wait until the panel is on the page. The limit is a time and not
+  // a number of turns: on a busy computer 50 turns can pass before the code has arrived.
   async function renderHistory() {
-    for (let turn = 0; turn < 50; turn++) {
+    const end = Date.now() + LONGEST_WAIT;
+    while (Date.now() < end) {
       await render();
       if (page.querySelector('#panel-history section.history') !== null) {
         return;
       }
     }
     throw new Error('The History panel was not shown.');
+  }
+
+  // The same for the Knowledge graph panel: wait until it asks for the graph, then answer.
+  async function answerGraph(graph: CaseGraph) {
+    const end = Date.now() + LONGEST_WAIT;
+    while (Date.now() < end) {
+      await render();
+      const [request] = http.match(GRAPH);
+      if (request !== undefined) {
+        request.flush(graph);
+        await render();
+        return;
+      }
+    }
+    throw new Error('The Knowledge graph panel did not ask for the graph.');
   }
 
   it('shows one part of the case at a time, by click and by arrow key', async () => {
@@ -237,6 +258,10 @@ describe('App', () => {
     // History is the last tab. After it comes the first one again.
     const right = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true });
     page.querySelector('#tab-memo')!.dispatchEvent(right);
+    fixture.detectChanges();
+    expect(openPanels()).toEqual(['panel-graph']);
+    await answerGraph(AL_NOOR);
+    page.querySelector('#tab-graph')!.dispatchEvent(right);
     fixture.detectChanges();
     expect(openPanels()).toEqual(['panel-history']);
     await renderHistory();
@@ -278,6 +303,49 @@ describe('App', () => {
     await render();
     expect(page.querySelector('#panel-history')!.textContent).toContain(
       'Nothing has happened in this case yet.',
+    );
+  });
+
+  it('loads the knowledge graph when its tab opens, and opens a page on the first tab', async () => {
+    const statement = {
+      id: 'doc-1',
+      case_id: SAVED.id,
+      filename: '1-balance-sheet.pdf',
+      size_bytes: 2000,
+      page_count: 1,
+      pages_without_text: [],
+      pages_with_hidden_text: [],
+      pages_read_by_ocr: [],
+      pages_without_ocr: [],
+      uploaded_at: '2026-12-21T05:40:00Z',
+      status: 'ready',
+      error: null,
+      processed_at: '2026-12-21T05:40:03Z',
+      tries: 1,
+    };
+    http.expectOne(FIRST_PAGE).flush([SAVED]);
+    await render();
+    http.expectOne(DOCUMENTS).flush([statement]);
+    await render();
+    // The results of the first tab are not part of this test.
+    http.expectOne(`/api/cases/${SAVED.id}/analysis`).flush(null, UNAVAILABLE);
+    http.expectOne(`/api/cases/${SAVED.id}/trends`).flush(null, UNAVAILABLE);
+    // Closed: no request yet.
+    http.expectNone(GRAPH);
+
+    click('Knowledge graph');
+    await answerGraph(AL_NOOR);
+    const panel = page.querySelector('#panel-graph')!;
+    panel.querySelector<HTMLButtonElement>('[data-box="page:doc-1:1"]')!.click();
+    fixture.detectChanges();
+    panel.querySelector<HTMLButtonElement>('.groups button.link')!.click();
+    await render();
+    const pages = [{ page_number: 1, text: 'Total current assets 880,000' }];
+    http.expectOne(`${DOCUMENTS}/doc-1/pages`).flush(pages);
+    await render();
+    expect(openPanels()).toEqual(['panel-analysis']);
+    expect(page.querySelector('#panel-analysis .source')!.textContent).toContain(
+      'Total current assets 880,000',
     );
   });
 
@@ -480,13 +548,14 @@ describe('App, when the code of a part cannot be downloaded', () => {
     fixture.detectChanges();
     http.expectOne(DOCUMENTS).flush([]);
     const parts = await fixture.getDeferBlocks();
-    expect(parts.length).toBe(4);
+    expect(parts.length).toBe(5);
     for (const part of parts) {
       await part.render(DeferBlockState.Error);
     }
 
     expect(page.querySelector('#panel-ask')!.textContent).toContain('could not be loaded');
     expect(page.querySelector('#panel-memo')!.textContent).toContain('could not be loaded');
+    expect(page.querySelector('#panel-graph')!.textContent).toContain('could not be loaded');
     expect(page.querySelector('#panel-history')!.textContent).toContain('could not be loaded');
     expect(page.querySelector('.load-failed-window')).toBeNull();
 
