@@ -82,7 +82,7 @@ The profile `online` adds two parts: `https` (Caddy: a secure address and one sh
 What you need:
 
 - a Linux server with Docker and its compose plugin, 2 CPUs, 4 GB of memory and 40 GB of disk, with ports 80 and 443 open to everyone and all other ports closed except SSH,
-- a web address (such as `demo.example.com`) whose DNS record points at the server.
+- a web address (such as `demo.example.com`) whose DNS record (type A) points at the server. Do not add an AAAA (IPv6) record: Docker can hide the addresses of IPv6 visitors, and they would then share one rate limit.
 
 Steps on the server:
 
@@ -97,14 +97,14 @@ Open `https://demo.example.com`. The browser asks for the user (`demo`) and the 
 
 - `SITE_ADDRESS` is only the host name: no `https://`, port or path. The certificate is free and renews itself.
 - `DEMO_PASSWORD` has 12 to 72 characters. Put it in single quotes when it has spaces, quotes, `$` or `#`: `DEMO_PASSWORD='two words $5'`.
-- **Always give both profiles**, for `up` and for `down`. With `--profile app` alone, `down` leaves `https` and `backup` running.
-- The page does not open? `docker compose --profile online logs https` shows why. Most often the web address does not point at the server yet; Caddy tries again by itself.
+- **Always give both profiles**, in every command. With `--profile app` alone, `down` leaves `https` and `backup` running, and with `--profile online` alone Docker refuses the command.
+- The page does not open? `docker compose --profile app --profile online logs https` shows why. Most often the web address does not point at the server yet; Caddy tries again by itself.
 - To change the password, edit `.env` and run the `up` command again.
-- To update: `git pull`, then the `up` command again, then `docker compose --profile online restart https backup` (Docker does not notice changes in the files these two read).
+- To update: `git pull`, then the `up` command again, then `docker compose --profile app --profile online restart https backup` (Docker does not notice changes in the files these two read).
 
 ### Backups
 
-A backup is made at the first start and then every 24 hours, in `backups/` (`finsight_app-20261225-103000.dump`, UTC time). The newest 14 are kept. `docker compose --profile online ps backup` says `unhealthy` when backups have stopped, and `docker compose --profile online logs backup` says why.
+A backup is made at the first start and then every 24 hours, in `backups/` (`finsight_app-20261225-103000.dump`, UTC time). The newest 14 are kept. `docker compose --profile app --profile online ps backup` says `unhealthy` when backups have stopped, and `docker compose --profile app --profile online logs backup` says why.
 
 **Copy them to another computer now and then**: backups on the server are lost together with the server. The files belong to root, so on your own computer:
 
@@ -120,7 +120,7 @@ To bring one back:
 sh deploy/online/restore.sh backups/finsight_app-20261225-103000.dump
 ```
 
-It loads the backup next to the current database and changes the two only when that worked. The app is away for a short time. The old database is kept, and the last line says how to remove it.
+It loads the backup next to the current database and changes the two only when that worked. The app is away for a short time, and starts again also when the restore fails or your connection breaks. The file must be in the backup folder. The old database is kept, and the last line says how to remove it.
 
 ### What it does not do
 

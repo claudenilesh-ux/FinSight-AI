@@ -15,6 +15,7 @@
 import base64
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -36,6 +37,8 @@ NEEDED_SETTINGS = {
     "SITE_ADDRESS": "localhost",
     "ONLINE_HTTP_PORT": "18081",
     "ONLINE_HTTPS_PORT": "18443",
+    # Never the folder with your own backups: O9 renames files in it.
+    "BACKUP_FOLDER": "/tmp/finsight-backups",
 }
 
 
@@ -128,6 +131,9 @@ BAD_SETTINGS = [
     ("SITE_ADDRESS", "demo.example.com:8443", "only a host name"),
     ("SITE_ADDRESS", "demo.example.com/x", "only a host name"),
     ("SITE_ADDRESS", "a.com b.com", "only a host name"),
+    ("SITE_ADDRESS", "localhost.", "only a host name"),
+    ("SITE_ADDRESS", "demo..com", "only a host name"),
+    ("SITE_ADDRESS", "203.0.113.5", "only a host name"),
     ("DEMO_PASSWORD", "", "Set DEMO_PASSWORD in .env"),
     ("DEMO_PASSWORD", "eleven char", "at least 12 characters"),
     ("DEMO_PASSWORD", "x" * 73, "at most 72 characters"),
@@ -182,12 +188,16 @@ def o5_rate_limit_counts_visitors(visitor, stranger):
 
 
 def o6_safety_headers(visitor, stranger):
-    headers = visitor.get(HTTPS_CODE + "/").headers
-    assert headers["strict-transport-security"] == "max-age=2592000", headers
-    assert headers["x-content-type-options"] == "nosniff", headers
-    assert headers["x-frame-options"] == "DENY", headers
-    assert headers["referrer-policy"] == "same-origin", headers
-    assert "server" not in headers, headers
+    # Also on the answer that asks for the password.
+    for person, code in [(visitor, 200), (stranger, 401)]:
+        answer = person.get(HTTPS_CODE + "/")
+        headers = answer.headers
+        assert answer.status_code == code, answer.status_code
+        assert headers["strict-transport-security"] == "max-age=2592000", headers
+        assert headers["x-content-type-options"] == "nosniff", headers
+        assert headers["x-frame-options"] == "DENY", headers
+        assert headers["referrer-policy"] == "same-origin", headers
+        assert "server" not in headers, headers
 
     for site, expected in [("cross-site", 403), ("same-site", 403), ("same-origin", 201), ("none", 201)]:
         answer = visitor.post(
@@ -288,6 +298,21 @@ def restore(name: str) -> subprocess.CompletedProcess:
     )
 
 
+# Starts a restore and breaks the connection to it, as when an SSH session is lost.
+def restore_with_a_lost_connection(name: str) -> None:
+    process = subprocess.Popen(
+        ["sh", RESTORE, name], text=True, start_new_session=True, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    for line in process.stdout:
+        if "loading it into a new database" in line:
+            break
+    process.stdout.close()
+    os.killpg(process.pid, signal.SIGHUP)
+    process.wait(timeout=120)
+    assert process.returncode == 1, process.returncode
+
+
 # Waits until the app answers again, and gives the names of all companies.
 def companies_after_restart(visitor) -> list[str]:
     deadline = time.monotonic() + 60
@@ -321,6 +346,9 @@ def o9_restore(visitor, stranger):
     assert damaged.returncode != 0, "a cut-off file was accepted"
     assert lost_name in companies_after_restart(visitor), "a case is gone"
 
+    restore_with_a_lost_connection(name)
+    assert lost_name in companies_after_restart(visitor), "a case is gone"
+
     # An update of the tables that fails changes nothing either, and the app runs again.
     # (An unknown version in the backup's own alembic_version table makes it fail.)
     good_version = run_sql("SELECT version_num FROM alembic_version")
@@ -334,6 +362,8 @@ def o9_restore(visitor, stranger):
 
     # The real one. The leftover of the failed restore is in the way, and must not matter.
     compose(["exec", "-T", "backup", "mv", f"/backups/older-{name}", f"/backups/{name}"])
+    # "docker system prune" removes this finished container; the app must start without it.
+    compose(["rm", "-f", "migrate"])
     done = restore(name)
     assert done.returncode == 0, done.stderr[-500:]
     assert f"project {PROJECT}" in done.stdout, done.stdout

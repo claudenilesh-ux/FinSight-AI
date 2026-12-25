@@ -12,13 +12,19 @@ SITE_ADDRESS="${SITE_ADDRESS:-}"
 DEMO_USER="${DEMO_USER:-demo}"
 DEMO_PASSWORD="${DEMO_PASSWORD:-}"
 
-# In these patterns, [!...] means "any character that is not one of these".
-case "$SITE_ADDRESS" in
-    "") stop "Set SITE_ADDRESS in .env to your web address, such as demo.example.com." ;;
-    *[!A-Za-z0-9.-]* | .* | -*)
-        stop "SITE_ADDRESS must be only a host name, such as demo.example.com (no http://, port or path)." ;;
-esac
+if [ -z "$SITE_ADDRESS" ]; then
+    stop "Set SITE_ADDRESS in .env to your web address, such as demo.example.com."
+fi
+# Two or more parts with dots between them; each part starts and ends with a letter or a
+# digit, and the last one has only letters (or is a coded one, xn--...).
+PART='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
+one_line=$(printf '%s' "$SITE_ADDRESS" | tr '\n' ' ')
+if [ "$SITE_ADDRESS" != "localhost" ] &&
+    ! echo "$one_line" | grep -qE "^($PART\.)+([A-Za-z]{2,}|xn--[A-Za-z0-9-]*[A-Za-z0-9])\$"; then
+    stop "SITE_ADDRESS must be only a host name, such as demo.example.com (no http://, port or path)."
+fi
 
+# In this pattern, [!...] means "any character that is not one of these".
 case "$DEMO_USER" in
     *[!A-Za-z0-9._-]*) stop "DEMO_USER may have only letters, digits, '.', '_' and '-'." ;;
 esac

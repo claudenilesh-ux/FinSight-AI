@@ -5,6 +5,17 @@
 	# No remote control of Caddy, and no attempt to install its test certificate.
 	admin off
 	skip_install_trust
+	# The log never holds an address or a header of a request: a search question is part of
+	# its address (spec 12a).
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
 	servers {
 		protocols h1 h2
 	}
@@ -19,7 +30,13 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "same-origin"
-		-Server
+	}
+	# On its own line: removing a header happens at the very end, and it would take the
+	# block above with it, which a "401 wrong password" answer never reaches.
+	header -Server
+	handle_errors {
+		header -Server
+		respond "{err.status_code} {err.status_text}"
 	}
 
 	# Every address needs the shared password. Caddy gets only its hash.

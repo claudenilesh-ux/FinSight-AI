@@ -135,7 +135,7 @@ def test_a_failed_backup_keeps_the_old_ones_and_gets_no_name(backups, broken):
     backups.write_program(broken, FAILING_DUMP if broken == "pg_dump" else "exit 1\n")
     output = backups.run_for_a_moment()
     assert output.count("FAILED") == 1, output
-    assert backups.names() == sorted(kept + ["unfinished.part"])
+    assert backups.names() == sorted(kept)
     assert backups.healthy().returncode == 1
 
 

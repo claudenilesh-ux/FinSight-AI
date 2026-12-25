@@ -58,21 +58,25 @@ is_newer_than() {
 }
 
 # Writes to unfinished.part first. The file gets its real name only when it is complete,
-# so a half-written file never looks like a backup. The next try writes over it.
+# so a half-written file never looks like a backup. After a failure it is removed: the
+# database is often on the same disk and needs the space.
 make_backup() {
     name="finsight_app-$(date -u +%Y%m%d-%H%M%S).dump"
-    part="$FOLDER/unfinished.part"
+    part="${FOLDER:?}/unfinished.part"
     if ! pg_dump --format=custom --dbname=finsight_app --file="$part"; then
         echo "backup: FAILED, pg_dump did not finish" >&2
+        rm -f "$part"
         return 1
     fi
     # Read all of it once. (pg_restore --list reads only the start of the file.)
     if ! pg_restore --file=/dev/null "$part"; then
         echo "backup: FAILED, the new file cannot be read" >&2
+        rm -f "$part"
         return 1
     fi
     if ! mv "$part" "$FOLDER/$name"; then
         echo "backup: FAILED, the file could not get its name" >&2
+        rm -f "$part"
         return 1
     fi
     echo "backup: saved $name"

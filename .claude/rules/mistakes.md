@@ -4,6 +4,10 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **A script that stops the app must start it again after every signal: trap HUP and PIPE too (a lost SSH connection), not only INT and TERM, and test it by breaking the connection.** A restore whose connection was lost left the app stopped, and `compose start` also failed once the finished `migrate` container was gone (`up` works). Found by the build verifier and the online check (2026-12-25).
+- **Run every command of a guide exactly as it is written.** Docker refused all commands with only `--profile online`, because those services depend on ones of another profile. Found by the build verifier (2026-12-25).
+- **Check safety headers on error answers too, not only on a signed-in 200.** Caddy's "401" had none of them. Found by the build verifier (2026-12-25).
+- **A test that renames or deletes files must refuse to run on a folder it was not given.** Without `BACKUP_FOLDER`, the online check would have renamed your own backups. Found by the build verifier (2026-12-25).
 - **A setting that names another container must work before that container exists: retry a failed name lookup soon, and never let a health check wait for one.** nginx starts only after the API is healthy; a failed lookup kept for 10 s made all visitors share one rate limit, and a slow one could have kept the API unhealthy. Found by the smoke check and the GitHub review (2026-12-25).
 - **Test address headers against a real uvicorn, not only TestClient: uvicorn itself believes `X-Forwarded-For` from 127.0.0.1.** Found by the spec verifier (2026-12-25).
 - **A refusal sent to a model must say what to use instead (from fixed lists or a worked example Python builds), not only what is wrong; and check a longer prompt against its worst-case size before adding to it.** "Says something its sources do not support" refused every Gemini overview for three rounds, and an agent_step v3 with examples left no history in the 9,000-character worst case. Found by the Mac's Gemini run and a test (2026-12-24).

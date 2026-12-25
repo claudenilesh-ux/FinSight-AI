@@ -9,11 +9,15 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
-if [ $# -ne 1 ]; then
-    echo "Usage: sh deploy/online/restore.sh backups/<file>.dump" >&2
-    exit 1
-fi
-FILE=$(basename "$1")
+FILE="${1:-}"
+FILE="${FILE#backups/}"
+case "$FILE" in
+    "" | */*)
+        echo "Usage: sh deploy/online/restore.sh backups/<file>.dump" >&2
+        echo "The file must be in the backup folder; no other folder can be given." >&2
+        exit 1
+        ;;
+esac
 OLD="finsight_before_$(date -u +%Y%m%d_%H%M%S)"
 
 compose() {
@@ -29,30 +33,49 @@ echo "restore: project ${COMPOSE_PROJECT_NAME:-finsight}, file $FILE"
 echo "restore: checking the whole file"
 step check "$FILE"
 
-# Only what runs now is stopped, and started again on every way out.
-RUNNING=""
-for service in api worker backup; do
-    if compose ps --services --status running | grep -qx "$service"; then
-        RUNNING="$RUNNING $service"
-    fi
-done
+# Runs on every way out, also after Ctrl-C or a lost connection: the app must run again.
+CHANGING=no
 start_again() {
     result=$?
+    # From here on nothing may stop this script half-way: no signal, and no message that
+    # cannot be shown because the terminal is gone.
     trap - EXIT
-    if [ -n "$RUNNING" ]; then
-        # No quotes: each name is one word of its own.
-        compose start $RUNNING || result=1
+    trap '' HUP INT TERM PIPE
+    set +e
+
+    # "up", not "start": it also works when Docker's old "migrate" container was removed.
+    # The output goes into a variable, because the terminal may be gone. A second Ctrl-C
+    # can still end one try, so there are three.
+    started=no
+    for try in 1 2 3; do
+        if output=$(compose up -d --no-build --no-deps --wait api worker backup 2>&1); then
+            started=yes
+            break
+        fi
+    done
+    if [ "$started" = "no" ]; then
+        result=1
+        echo "$output" >&2
+        echo "restore: the app did NOT start again. Run the usual start command:" >&2
+        echo "  docker compose --profile app --profile online up -d --wait" >&2
     fi
+
     if [ "$result" -ne 0 ]; then
         echo "restore: FAILED" >&2
+        if [ "$CHANGING" = "yes" ]; then
+            # Only the database knows how far the last step came.
+            found=$(compose exec -T db psql -U finsight -d postgres -Atc \
+                "SELECT 1 FROM pg_database WHERE datname = '$OLD'" < /dev/null)
+            if [ "$found" = "1" ]; then
+                echo "restore: but the backup IS in use now. The old database is $OLD." >&2
+            fi
+        fi
     fi
     exit "$result"
 }
 trap start_again EXIT
-trap 'exit 1' INT TERM
-if [ -n "$RUNNING" ]; then
-    compose stop $RUNNING
-fi
+trap 'exit 1' HUP INT TERM PIPE
+compose stop api worker backup
 
 echo "restore: loading it into a new database"
 step load "$FILE"
@@ -67,6 +90,7 @@ echo "restore: emptying the job queue and the saved results"
 compose exec -T redis redis-cli -n 4 flushdb < /dev/null
 
 echo "restore: changing places"
+CHANGING=yes
 step swap "$OLD"
 
 echo "restore: done. The old database is kept as $OLD. When you no longer need it:"
