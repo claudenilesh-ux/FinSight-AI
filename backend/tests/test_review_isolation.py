@@ -21,7 +21,6 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import agents.review_loop
-from agents.claims import NO_RISKS_TEMPLATE
 from agents.review_agents import GRAPH_STEP_LIMIT
 from agents.review_checkpoints import WrongThread, open_checkpointer
 from agents.review_graph import (
@@ -99,15 +98,19 @@ def test_bs_review_never_touches_the_other_companys_document(clock, case_b):  # 
             completed.append(task["agent"])
     assert len(completed) >= 1
 
-    # None of the pages it opened has a risk line, so the memo says so, citing only B's
-    # own page (the user's request of 2026-12-25; before, the review ended incomplete).
+    # The page it opened has no risk line, but B's cash flow statement has overdue
+    # receivables: the empty list was sent back, and the memo names them, citing only B's
+    # own page. The guarantee in the other company's notes is never shown.
+    lines_shown = risk_steps[2]
+    assert lines_shown["outcome"] == "tool_error"
+    assert lines_shown["summary"]["lines"] == 1
     assert state["stop_reason"] == "completed"
     findings = memo_sections_of(state)[2]["claims"]
     assert len(findings) == 1
-    assert findings[0]["template"] == NO_RISKS_TEMPLATE
+    assert findings[0]["template"] == "More than sixty days past due"
     cited = cited_document_ids(findings)
     assert len(cited) == 1
-    assert cited[0] in case_b["documents"].values()
+    assert cited[0] == case_b["documents"]["3-cash-flow.pdf"]
     assert cited[0] != notes_id
 
     for step in steps_of(run_id):

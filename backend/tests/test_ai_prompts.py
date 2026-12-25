@@ -243,7 +243,7 @@ REVIEW_PROMPT_VERSIONS = {
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
     "risk_analyst": 6,
-    "memo_writer": 7,
+    "memo_writer": 8,
 }
 
 
@@ -293,18 +293,12 @@ def test_the_writer_writes_only_the_sections_needed():
     assert "say nothing about risks" in text
 
 
-# The worked claims of memo_writer v3 (Gemini retest, 2026-12-24).
-# test_claims.py proves that each one passes the claim checks.
-WORKED_CLAIMS = [
-    "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}.",
-    "Debt service coverage is {ratio:debt_service_coverage}; the sample limit is "
-    "{limit:debt_service_coverage}, so the result is: {result:debt_service_coverage}.",
-]
-
-
-@pytest.mark.parametrize("template", WORKED_CLAIMS)
-def test_the_writer_prompt_shows_each_worked_claim(template):
-    assert template in load_prompt("memo_writer").text
+# From v8 the finished claims come as data (agents/ready_claims.py), not in the prompt.
+def test_the_writer_is_told_to_copy_the_ready_claims():
+    text = review_prompt_text("memo_writer")
+    assert "ready_claims holds finished claims for overview and ratios" in text
+    assert "copy the ones you need word for word" in text
+    assert "never write a limit or a result for it" in text
 
 
 def test_the_writer_prompt_lists_the_memo_words_and_names_refused_words():
@@ -533,7 +527,7 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 7
+    assert versions["memo_writer"] == 8
     assert versions["risk_analyst"] == 6
     for name, version in versions.items():
         assert load_prompt(name).version == version

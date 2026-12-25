@@ -7,7 +7,7 @@ import pytest
 from agents.claims import DIGIT_PROBLEM, NUMBER_WORD_PROBLEM, page_number_problems
 from agents.critic import SECTIONS_PROBLEM
 from agents.problem_codes import PHRASES, problem_code, problem_codes, summary_problems
-from agents.tools import OPEN_A_PAGE_FIRST
+from agents.tools import DOCUMENTS_UNREAD, OPEN_A_PAGE_FIRST, RISK_LINES_LEFT
 
 DOCUMENT = uuid.UUID("11111111-1111-1111-1111-111111111111")
 
@@ -24,6 +24,8 @@ EXAMPLES = [
     ("Ratios: claim 1 has an unknown placeholder", "unknown_placeholder"),
     ("claim 1 has a placeholder; risks quote the documents", "risk_placeholder"),
     (OPEN_A_PAGE_FIRST, "no_page_opened"),
+    (RISK_LINES_LEFT, "risk_lines_left"),
+    (DOCUMENTS_UNREAD, "document_unchecked"),
     ("From the documents: claim 1 leaves out a number of its cited page", "lost_number"),
     ("claim 1 gives a number that its cited pages do not", "wrong_number"),
     (

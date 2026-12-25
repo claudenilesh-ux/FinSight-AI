@@ -6,6 +6,7 @@ For a real model: evals/run.py --provider ollama (explanations),
 evals/run.py ask --provider ollama (questions with citations, spec 06),
 evals/run.py agent --provider ollama (the credit memo agent, spec 07)
 evals/run.py multi_agent --provider ollama (the multi-agent review, spec 08a)
+evals/run.py review_repeats --provider ollama (reviews of A and N five times each)
 evals/run.py judge --provider ollama (the memo judge, spec 09b; runs in this process)
 and evals/run.py red_team --provider ollama (the attack suite, spec 10a; never gated).
 Each also with --provider gemini (spec 11e: Google's Gemini, key in .env, sample data only).
@@ -54,6 +55,7 @@ import end_to_end
 import explanations
 import cache_budget
 import failover
+import repeat_reviews
 import observability_eval
 import tracing_eval
 import mcp_eval
@@ -729,6 +731,22 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
     return results
 
 
+# Case A, case N and two percentage lines several times with a real model (see the header
+# of repeat_reviews.py). Never part of a mock run or of the gate.
+def run_review_repeats(provider: str) -> list[bool]:
+    LOG_FOLDER.mkdir(exist_ok=True)
+    # percent_lines calls the writer in this process, with the same prompts as the worker.
+    use_run_prompts_in_this_process()
+    state = multi_agent.MultiAgentState(provider)
+    env = multi_agent.worker_env(provider, "normal")
+    api_log = LOG_FOLDER / "review-repeats-api.log"
+    with running_api(env, timeout=60, api_log_path=api_log) as api:
+        state.read_api_log = api_log.read_text
+        state.database_url = api.lab.database_url
+        state.use_worker(api.lab.workers[0])
+        return run_rows(repeat_reviews.ROWS, api, state)
+
+
 # The red-team suite (spec 10a, R11). The recipe is in the header of evals/red_team.py:
 #   1. the in-process rows (RT0-RT5): no API, no database;
 #   2. one API and one worker in "obey_attack" upload cases A, R1 and R2 (RT6, RT7);
@@ -1029,6 +1047,7 @@ def run_suite_with_real_model(suite: str, provider: str) -> RunOutcome:
         "multi_agent": run_multi_agent_suite,
         "red_team": run_red_team,
         "judge": run_judge_suite,
+        "review_repeats": run_review_repeats,
     }
     if suite == "judge":
         use_run_prompts_in_this_process()
@@ -1178,7 +1197,7 @@ def asks_for_real_model(chosen: list[str]) -> bool:
 # Which model and which suites a command runs. Returns (provider, suites).
 def choose_suites(chosen: list[str]) -> tuple[str, list[str]]:
     for provider in REAL_MODELS:
-        for suite in ("ask", "agent", "multi_agent", "red_team", "judge"):
+        for suite in ("ask", "agent", "multi_agent", "red_team", "judge", "review_repeats"):
             if chosen == [suite, "--provider", provider]:
                 return provider, [suite]
         if chosen == ["--provider", provider]:

@@ -5,11 +5,13 @@ worst cases use the real prompt files of task 3 (backend/ai/prompts/*.v1.md)."""
 
 import copy
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
 import agents.review_prompts
 from agents.prompt_data import CUT_MARKER, MOST_PROMPT_CHARACTERS, MOST_SECTION_CHARACTERS
+from agents.ready_claims import ready_claims
 from agents.review_agents import (
     AGENT_PROMPTS,
     AGENT_TOOLS,
@@ -243,6 +245,7 @@ def test_the_exact_data_of_the_writer_in_round_1(stub_prompts):
             }
         ],
         "ratios_needing_review": ["current_ratio"],
+        "ready_claims": {"overview": [], "ratios": []},
         "critic_problems": [],
         "previous_draft": [],
         "sections_needed": ["overview", "ratios", "document_findings"],
@@ -449,10 +452,31 @@ def worst_writer_state() -> dict:
     return state
 
 
+# The most and longest ready claims a case can have: every ratio has a value, and those
+# with a limit need review.
+def longest_ready_claims() -> dict:
+    ratios = []
+    for rule in RATIOS:
+        has_limit = rule.minimum is not None or rule.maximum is not None
+        ratios.append(
+            SimpleNamespace(
+                name=rule.name,
+                value="1.00",
+                minimum=rule.minimum,
+                maximum=rule.maximum,
+                unit=rule.unit,
+                needs_review=has_limit,
+            )
+        )
+    return ready_claims(ratios, True)
+
+
 # With the previous draft (changed after the PR 10 review, 2026-12-22): the worst case
 # fits by cutting only the previous draft's texts; every problem and claim stays whole.
 def test_the_writers_worst_case_fits_by_cutting_only_the_previous_draft():
-    data = build_writer_data(worst_writer_state(), CASE)
+    # The ready claims go first here; the critic's problems are worth more.
+    data = build_writer_data(worst_writer_state(), CASE, longest_ready_claims())
+    assert data["ready_claims"] == {"overview": [], "ratios": []}
     prompt = build_prompt(load_prompt(AGENT_PROMPTS["writer"]), data)
     assert len(prompt) <= MOST_WRITER_PROMPT_CHARACTERS
     assert len(data["critic_problems"]) == 10
@@ -468,6 +492,23 @@ def test_the_writers_worst_case_fits_by_cutting_only_the_previous_draft():
             assert len(claim["citations"]) == 3
             count = count + 1
     assert count == 12
+
+
+# A long but real last round: full claims of 150 characters and ten problems of the
+# critic's usual length. The ready claims are still there.
+def test_a_long_real_round_keeps_the_ready_claims():
+    state = worst_writer_state()
+    lists = list(state["findings"].values()) + [state["risks"]]
+    for section in state["draft"]:
+        lists.append(section["claims"])
+    for claims in lists:
+        for claim in claims:
+            claim["template"] = "a" * 150
+    state["critic_problems"] = ["p" * 90] * 10
+    ready = longest_ready_claims()
+    data = build_writer_data(state, CASE, ready)
+    assert data["ready_claims"] == ready
+    assert len(data["critic_problems"]) == 10
 
 
 # A tool agent near the end of its budget: refused submits full of long claims, a page of

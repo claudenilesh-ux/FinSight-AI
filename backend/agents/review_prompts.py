@@ -202,14 +202,18 @@ def writer_texts(data: dict) -> list[dict]:
 # (changed after the PR 10 review, 2026-12-22):
 #   (1) the longest text of the previous draft is cut (spec 07's cut_longest_text): its
 #       claims, numbers and citations stay, and the findings hold the same words;
-#   (2) the last critic problems go;
-#   (3) the longest claim text of the findings and the risks is cut.
+#   (2) the ready claims go (only in a very long prompt; the findings still help);
+#   (3) the last critic problems go;
+#   (4) the longest claim text of the findings and the risks is cut.
 def fit_writer_data(data: dict) -> dict:
     name = AGENT_PROMPTS["writer"]
     while prompt_length(name, data) > MOST_WRITER_PROMPT_CHARACTERS:
         over = prompt_length(name, data) - MOST_WRITER_PROMPT_CHARACTERS
         if not cut_longest_text({"results": previous_draft_texts(data)}, over):
             break
+
+    if prompt_length(name, data) > MOST_WRITER_PROMPT_CHARACTERS:
+        data["ready_claims"] = {"overview": [], "ratios": []}
 
     while (
         prompt_length(name, data) > MOST_WRITER_PROMPT_CHARACTERS
@@ -227,8 +231,11 @@ def fit_writer_data(data: dict) -> dict:
 # The writer's data for its next draft.
 #   state  the review's state (agents/review_graph.py, ReviewState)
 #   case   {"company_name", "currency", "has_loan_months"} of the run's case
-def build_writer_data(state: dict, case: dict) -> dict:
+#   claims_to_copy  ready_claims() of the case: overview and ratio claims that pass
+def build_writer_data(state: dict, case: dict, claims_to_copy: dict | None = None) -> dict:
     problems = list(state.get("critic_problems", []))
+    if claims_to_copy is None:
+        claims_to_copy = {"overview": [], "ratios": []}
     data = {
         "case": {
             "company_name": case["company_name"],
@@ -240,6 +247,8 @@ def build_writer_data(state: dict, case: dict) -> dict:
         "findings": findings_for_writer(state),
         "risks": claims_for_writer(state.get("risks", [])),
         "ratios_needing_review": list(state.get("needs_review", [])),
+        # Python's own sentences, no document text: they need no untrusted_text field.
+        "ready_claims": claims_to_copy,
         # Empty in round 1; the critic's problems (at most 10) in rounds 2 and 3.
         "critic_problems": problems[:MOST_PROBLEMS_FOR_WRITER],
         # Empty in round 1; the draft the problems refer to in rounds 2 and 3.

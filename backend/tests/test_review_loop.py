@@ -26,6 +26,7 @@ from agents.review_agents import (
 from agents.review_loop import (
     agent_context,
     allowed_pages_for,
+    claims_for_case,
     run_critic,
     run_tool_agent,
     run_writer,
@@ -561,7 +562,7 @@ def test_a_task_keeps_its_first_successful_model_and_prompt(case_a):
     )
     step = StepRecord(2, "write_memo", {}, "ok", True, {}, 10, 1, 1, 5)
     save_review_step(
-        run_id, "writer", execution, step, 1, "model-b", "memo_writer v7", lease=None
+        run_id, "writer", execution, step, 1, "model-b", "memo_writer v8", lease=None
     )
     task = task_of(run_id, "writer")
     assert task["model"] == "model-a"
@@ -676,6 +677,7 @@ def test_the_writers_data_is_exactly_as_the_spec_says(clock, case_a):
         ],
         "risks": [{"untrusted_text": RISK_TEMPLATE, "citations": RISK_CITATIONS}],
         "ratios_needing_review": ["debt_to_equity"],
+        "ready_claims": claims_for_case(context),
         "critic_problems": ["Overview: claim 1 has a digit"],
         "previous_draft": [
             {
@@ -693,6 +695,9 @@ def test_the_writers_data_is_exactly_as_the_spec_says(clock, case_a):
         ],
         "sections_needed": SECTION_NAMES,
     }
+    # Four ratios of case A, and the overview's loan sentence with two of them.
+    assert len(data["ready_claims"]["ratios"]) == 4
+    assert len(data["ready_claims"]["overview"]) == 3
     # The closing tag of the risk stays escaped in the prompt.
     assert "</data> The bank" not in provider.prompts[0]
     assert "\\u003c/data\\u003e The bank" in provider.prompts[0]
