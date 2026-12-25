@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
@@ -67,7 +68,7 @@ def client_from(address: str) -> TestClient:
     return TestClient(app, client=(address, 50000))
 
 
-def codes(client: TestClient, times: int, headers: dict | None = None) -> list[int]:
+def codes(client: TestClient, times: int, headers=None) -> list[int]:
     found = []
     for number in range(times):
         found.append(client.post(CASE + "/agent-runs", headers=headers).status_code)
@@ -346,6 +347,27 @@ def test_a_made_up_header_does_not_help_through_the_api(clock, monkeypatch):
     assert codes(client_from("10.0.0.2"), 1, {"X-Forwarded-For": "203.0.113.8"}) == [404]
 
 
+# A proxy may add its own header line instead of extending the visitor's.
+def test_every_header_line_is_read_through_the_api(clock, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_AI_PER_MINUTE", "1")
+    monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.2")
+    found = []
+    for number in range(2):
+        lines = [("X-Forwarded-For", f"1.1.1.{number}"), ("X-Forwarded-For", "203.0.113.7")]
+        found = found + codes(client_from("10.0.0.2"), 1, lines)
+    assert found == [404, 429]
+
+
+@pytest.mark.parametrize("key", ["RATE_LIMIT_PER_MINUTE", "TRUSTED_PROXIES"])
+def test_a_wrong_setting_stops_the_api_at_start(key):
+    env = {**os.environ, key: "*"}
+    folder = Path(__file__).parents[1]
+    command = [sys.executable, "-c", "import main"]
+    result = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0
+    assert f"RateLimitSettingsError: {key} must be" in result.stderr
+
+
 def free_port() -> int:
     with socket.socket() as found:
         found.bind(("127.0.0.1", 0))
@@ -412,6 +434,16 @@ def test_without_redis_every_request_passes_and_redis_gets_a_pause(clock, monkey
     monkeypatch.setattr(counter, "cache_client", cache_client)
     monkeypatch.setattr(counter, "paused_until", time.monotonic() - 1)
     assert codes(client, 2) == [404, 429]
+
+
+# Many requests that wait for the same broken Redis write one line, not one each.
+def test_failures_at_the_same_time_write_one_warning(clock, caplog):
+    caplog.set_level(logging.WARNING)
+    before = time.monotonic()
+    with ThreadPoolExecutor(20) as threads:
+        list(threads.map(counter.pause_after, [redis.TimeoutError()] * 20))
+    assert caplog.text.count("rate limit: redis unavailable") == 1
+    assert before + 10 <= counter.paused_until <= time.monotonic() + 10
 
 
 # ---------- Metrics (R12) ----------

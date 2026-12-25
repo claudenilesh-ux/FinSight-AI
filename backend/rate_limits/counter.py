@@ -8,6 +8,7 @@
 # app, so it must never be the reason the app stops.
 
 import logging
+import threading
 import time
 
 import redis
@@ -27,6 +28,8 @@ PAUSE_SECONDS = 10
 
 # Until when (time.monotonic) this process does not ask Redis.
 paused_until = 0.0
+# Requests run in several threads. With the lock, only the first failure starts the pause.
+pause_lock = threading.Lock()
 
 
 # Its own function, so a test can set the clock.
@@ -47,7 +50,11 @@ def add_request(group: str, visitor: str, minute: int) -> int:
 
 def pause_after(error: Exception) -> None:
     global paused_until
-    paused_until = time.monotonic() + PAUSE_SECONDS
+    with pause_lock:
+        # Another request that waited for the same Redis has already noted it.
+        if time.monotonic() < paused_until:
+            return
+        paused_until = time.monotonic() + PAUSE_SECONDS
     # Only the type: a message could hold the Redis address and its password.
     logger.warning(
         "rate limit: redis unavailable (%s), no limits for %s s", type(error).__name__, PAUSE_SECONDS
