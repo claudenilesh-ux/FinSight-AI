@@ -52,6 +52,9 @@ interface ListSource {
   list: CaseDocument[] | undefined;
 }
 
+// When another tab asks for a page of a file that is not in the list.
+export const PAGE_NOT_OPENED = 'That page could not be opened. Look for the file in the list.';
+
 @Component({
   imports: [CaseAnalysis],
   selector: 'app-case-documents',
@@ -449,6 +452,7 @@ export class CaseDocuments {
 
   // The user clicked a figure's source: open that PDF at the right page.
   protected showSource(figure: Figure, documents: CaseDocument[]) {
+    this.clearPageError();
     const opened = documents.find((item) => item.id === figure.document_id);
     this.rememberOpener();
     this.openedDocument.set(opened);
@@ -457,9 +461,36 @@ export class CaseDocuments {
     this.focusAfterRender.set('source');
   }
 
+  /** Another tab asks for a page (the knowledge graph): open that PDF at the page. */
+  openPage(documentId: string, pageNumber: number) {
+    this.clearPageError();
+    const list = this.documentList() ?? [];
+    const opened = list.find((item) => item.id === documentId);
+    if (opened === undefined) {
+      // The graph can be newer than this list, for example after an upload in another window.
+      // Only then load the list again: if that fails, the good list on the screen is lost.
+      this.documents.reload();
+      this.openedDocument.set(undefined);
+      this.error.set(PAGE_NOT_OPENED);
+      this.focusAfterRender.set('documents');
+      return;
+    }
+    // The button that was clicked is on a tab that is now hidden, so it cannot get the
+    // focus back. closeSource() then uses the heading of the list.
+    this.opener = undefined;
+    // The same PDF is still open, but its text failed to load: try again.
+    if (this.openedDocument()?.id === opened.id && this.pages.error()) {
+      this.pages.reload();
+    }
+    this.openedDocument.set(opened);
+    this.pageToShow.set(pageNumber);
+    this.focusAfterRender.set('source');
+  }
+
   // The user clicked a PDF in the list: show its text in the side panel. A second click
   // on the same PDF closes the panel again.
   protected openDocument(chosen: CaseDocument) {
+    this.clearPageError();
     if (this.openedDocument()?.id === chosen.id) {
       this.closeSource();
       return;
@@ -474,8 +505,20 @@ export class CaseDocuments {
   // Close the side panel and put the focus back on the button that opened it.
   protected closeSource() {
     this.openedDocument.set(undefined);
-    this.opener?.focus();
+    if (this.opener === undefined) {
+      this.focusAfterRender.set('documents');
+    } else {
+      this.opener.focus();
+    }
     this.opener = undefined;
+  }
+
+  // Clear the message of openPage(), so it never stays next to a page that did open.
+  // The problems of an upload stay: they are about other files.
+  private clearPageError() {
+    if (this.error() === PAGE_NOT_OPENED) {
+      this.error.set('');
+    }
   }
 
   // Remember which button opens the side panel. A button inside the panel does not count.

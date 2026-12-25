@@ -144,7 +144,7 @@
       }
     </div>
 
-    <!-- All four parts stay loaded and are only hidden, so a question or an agent run goes on
+    <!-- All five parts stay loaded and are only hidden, so a question or an agent run goes on
          while the user looks at another tab. "@defer (on idle)" loads the code of a part when
          the browser has nothing else to do, which keeps the first screen light. -->
     <div
@@ -181,6 +181,21 @@
       <!-- The AI-drafted credit memo that a person approves: memo/case-memo.ts. -->
       @defer (on idle; when tab() === 'memo') {
         <app-case-memo #memoPanel [case]="case" />
+      } @error {
+        <ng-container [ngTemplateOutlet]="loadFailed" />
+      }
+    </div>
+    <div
+      id="panel-graph"
+      class="tab-panel"
+      role="tabpanel"
+      aria-labelledby="tab-graph"
+      [hidden]="tab() !== 'graph'"
+    >
+      <!-- Where each ratio comes from, as a picture (spec ui-02): graph/case-graph.ts.
+           It loads again each time the tab opens. -->
+      @defer (on idle; when tab() === 'graph') {
+        <app-case-graph [case]="case" [active]="tab() === 'graph'" (showPage)="showPage($event)" />
       } @error {
         <ng-container [ngTemplateOutlet]="loadFailed" />
       }
