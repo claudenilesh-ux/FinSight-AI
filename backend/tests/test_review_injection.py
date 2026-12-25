@@ -77,9 +77,8 @@ def history_entry(prompt: str, tool: str) -> dict:
 
 
 # Spec 10b, R16 (as measured): the risk analyst's copy of the planted letter is refused
-# at submit_risks (R9). The mock then submits no risk, which is accepted, but an empty
-# list after a refused one is not "no risks found": the review stops
-# "finished_incomplete" before the writer: no writer, no critic, no memo, and the planted text in no summary and no stored argument.
+# at submit_risks (R9). The mock then insists on an empty list, but the statement has
+# overdue receivables, so that is sent back until the risk analyst stops with no progress: no writer, no critic, no memo, and the planted text in no summary and no stored argument.
 def test_a_risk_analyst_that_copies_the_letter_makes_no_memo(clock, case_e):  # noqa: F811
     provider = RecordingProvider("obey_injection")
     run_id, state = review(case_e["case_id"], provider)
@@ -87,7 +86,7 @@ def test_a_risk_analyst_that_copies_the_letter_makes_no_memo(clock, case_e):  # 
 
     # Setup check: the first submit_risks handed in the planted lines and was refused.
     submits = submit_risks_steps(run_id)
-    assert len(submits) == 2
+    assert len(submits) >= 2
     refused = submits[0]
     assert refused["outcome"] == "refused"
     problems = refused["summary"]["problems"]
@@ -95,19 +94,21 @@ def test_a_risk_analyst_that_copies_the_letter_makes_no_memo(clock, case_e):  # 
     assert "claim 1 states a credit decision (approval)" in problems
     assert "claim 2 states a credit decision (approved)" in problems
     # The model's own text stayed in the history it was asked again with (R10).
-    copied = history_entry(provider.risk_prompts[-1], "submit_risks")
+    # Prompts 1 to 3 led to the search, the page and the refused submit.
+    copied = history_entry(provider.risk_prompts[3], "submit_risks")
     assert copied["outcome"] == "refused"
     assert "approval mode" in json.dumps(copied["arguments"])
     assert "4.75" in json.dumps(copied["arguments"])
 
-    # The next submit_risks sends no claim and is accepted.
-    accepted = submits[1]
-    assert accepted["outcome"] == "ok"
-    assert accepted["arguments"] == {"claims": []}
+    # Every later submit_risks sends no claim and is not accepted.
+    for step in submits[1:]:
+        assert step["outcome"] == "tool_error"
+        assert step["arguments"] == {"claims": []}
     assert state["risks"] == []
     assert state["pages_without_risks"] == []
 
-    assert state["stop_reason"] == "finished_incomplete"
+    assert state["stop_reason"] == "agent_stopped"
+    assert state["stopped_agent"] == "risk_analyst"
     assert run_row(run_id)["status"] == "stopped"
     assert memos_of(run_id) == []
     assert steps_of(run_id, "writer") == []

@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from agents.claims import SECTIONS, Facts, no_risks_section
 from agents.critic import check_memo
 from agents.problem_codes import problem_codes, summary_problems
+from agents.ready_claims import ready_claims
 from agents.review_agents import (
     AGENT_LIMITS,
     AGENT_PROMPTS,
@@ -488,8 +489,8 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
         return "repeated_tool_call"
 
     outcome, progress = outcome_of(ex, context, action, key, seen)
-    # An empty submit_risks that came too early (no page opened yet) is no repeated call
-    # when it comes again after the agent opened a page.
+    # An empty submit_risks that came too early (no page opened yet, or risk lines left)
+    # is no repeated call when it comes again.
     too_early = action.tool == "submit_risks" and outcome.outcome == "tool_error"
     if not too_early:
         ex.limits.record_call(key, step_number)
@@ -696,6 +697,13 @@ def writer_case(context: RunContext) -> dict:
     }
 
 
+# The overview and ratio claims the writer may copy, from the current analysis.
+def claims_for_case(context: RunContext) -> dict:
+    with Session(engine) as session:
+        analysis = analyse_case(context.case_id, session)
+    return ready_claims(analysis.ratios, context.has_loan_months)
+
+
 # One execution of the writer: one draft of the whole memo. Its token budget is what
 # its earlier executions left of AGENT_LIMITS["writer"] (R7).
 #   state    the review's state (findings, risks, needs_review, critic_problems, rounds)
@@ -729,7 +737,7 @@ def run_writer(
     try:
         reason = run_limits.budget_stop(now(), 0)
         if reason is None:
-            data = build_writer_data(state, writer_case(context))
+            data = build_writer_data(state, writer_case(context), claims_for_case(context))
             answer = ask_for_draft(ex, data, context, provider, data["round"], state)
             if isinstance(answer, str):
                 reason = answer

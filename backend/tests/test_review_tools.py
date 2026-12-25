@@ -566,14 +566,24 @@ def test_two_unknown_placeholders_of_one_kind_give_one_problem_in_a_finding():
 LINE = "The bank holds a pledge over the warehouse stock."
 
 
-def test_no_risk_is_accepted():
+# These tests run without a database: the documents' risk lines are given.
+@pytest.fixture
+def no_risk_lines(monkeypatch):
+    monkeypatch.setattr(agents.tools, "risk_lines_of_case", no_lines)
+
+
+def no_lines(session, context) -> list:
+    return []
+
+
+def test_no_risk_is_accepted(no_risk_lines):
     outcome = risks([])
     assert outcome.outcome == "ok"
     assert outcome.result == {"accepted": True, "claims": 0}
 
 
 # Gemini rerun, 2026-12-25: it searched, opened nothing and submitted an empty list.
-def test_an_empty_list_needs_an_opened_page_first():
+def test_an_empty_list_needs_an_opened_page_first(no_risk_lines):
     context = risk_context()
     context.known_pages.append({"document_id": str(PAGE_ID), "filename": "a.pdf", "page": 1})
     outcome = risks([], context)
@@ -589,7 +599,7 @@ def test_an_empty_list_needs_an_opened_page_first():
 
 
 # Nothing with text to open: asking for it would never end well.
-def test_an_empty_list_is_accepted_when_no_page_has_text():
+def test_an_empty_list_is_accepted_when_no_page_has_text(no_risk_lines):
     context = risk_context()
     context.read_pages[(PAGE_ID, 1)] = " "
     context.known_pages.append({"document_id": str(PAGE_ID), "filename": "a.pdf", "page": 1})

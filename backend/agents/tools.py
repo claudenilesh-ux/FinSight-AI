@@ -53,6 +53,7 @@ from agents.claims import (
     unknown_placeholder_problem,
 )
 from agents.prompt_data import MOST_SECTION_CHARACTERS, cut_for_prompt, escaped_length
+from agents.ready_claims import limit_claim, loan_claim
 from agents.review_agents import (
     AGENT_TOOLS,
     MOST_FINDINGS,
@@ -60,6 +61,7 @@ from agents.review_agents import (
     MOST_TOOL_NAME_CHARACTERS,
     STATEMENT_LABELS,
 )
+from agents.risk_lines import MOST_LINES, risk_lines_of
 from ai.explanations import describe_limit, figures_used, format_amount, with_unit
 from ai.gateway import ModelOutputError, ModelUnavailableError
 from ai.providers import Embedder
@@ -75,6 +77,8 @@ AGENT_SEARCH_RESULTS = 4
 # The most characters of document text in one result, counted as in the prompt (R8).
 MOST_CHUNK_CHARACTERS = 600
 MOST_PAGE_CHARACTERS = 2000
+# A line shown by submit_risks: a claim holds at most 300 characters.
+MOST_RISK_LINE_CHARACTERS = 300
 # The most characters of a search query.
 MOST_QUERY_CHARACTERS = 200
 # A refused draft names at most this many problems.
@@ -655,24 +659,12 @@ def facts_for_run(session: Session, context: RunContext) -> Facts:
 # model's text. None for document_findings: its words must come from a page.
 def worked_example(section: str, context: RunContext) -> dict | None:
     if section == "overview":
-        template = "{case:company_name} asks for a loan of {case:requested_amount}."
-        if context.has_loan_months:
-            template = (
-                "{case:company_name} asks for a loan of {case:requested_amount} "
-                "over {case:loan_months}."
-            )
-        return {"template": template, "citations": [{"case": "loan_request"}]}
+        return loan_claim(context.has_loan_months)
     if section == "ratios":
         name = first_ratio_with_value_and_limit(context.known_ratios)
         if name is None:
             return None
-        label = " ".join(label_words(name))
-        label = label[0].upper() + label[1:]
-        template = (
-            f"{label} is {{ratio:{name}}}; the sample limit is {{limit:{name}}}, "
-            f"so the result is: {{result:{name}}}."
-        )
-        return {"template": template, "citations": [{"ratio": name}]}
+        return limit_claim(name)
     return None
 
 
@@ -1108,12 +1100,77 @@ def open_a_page_first(pages: list[dict]) -> ToolOutcome:
     )
 
 
+RISK_LINES_LEFT = (
+    "the documents have the lines in results, which name a security, a guarantee, a late "
+    "payment or something similar: submit the ones that are a risk, each citing its page"
+)
+
+
+# The lines of the case's own documents that hold a risk word, at most MOST_LINES. Only
+# documents that this case's search may read (case isolation, as get_page).
+def risk_lines_of_case(session: Session, context: RunContext) -> list[dict]:
+    case = session.get(CaseRow, context.case_id)
+    if case is None:
+        return []
+    allowed, not_searchable = searchable_documents(session, case, context.embedder.model)
+    lines = []
+    for document_id in allowed:
+        query = (
+            select(PageRow)
+            .where(PageRow.document_id == document_id)
+            .order_by(PageRow.page_number)
+        )
+        for page in session.scalars(query):
+            for line in risk_lines_of(page.text):
+                lines.append(
+                    {
+                        "document_id": str(document_id),
+                        "page": page.page_number,
+                        "untrusted_text": cut_for_prompt(line, MOST_RISK_LINE_CHARACTERS),
+                    }
+                )
+                if len(lines) == MOST_LINES:
+                    return lines
+    return lines
+
+
+# An empty list while the documents name a guarantee, a late payment or the like (Gemini
+# rerun, 2026-12-25). The lines are shown, so the agent has read them and may cite their
+# pages. If it still submits nothing, it stops with "no_progress": the review then has
+# no memo, which is better than a memo that wrongly says "no credit risks".
+def show_risk_lines(session: Session, context: RunContext, lines: list[dict]) -> ToolOutcome:
+    for line in lines:
+        document_id = UUID(line["document_id"])
+        filename = session.scalar(
+            select(DocumentRow.filename).where(DocumentRow.id == document_id)
+        )
+        remember_page(session, context, document_id, filename, line["page"])
+    problems = [RISK_LINES_LEFT]
+    return ToolOutcome(
+        result={"accepted": False, "problems": problems, "results": lines},
+        summary={"accepted": False, "problems": problems, "lines": len(lines)},
+        outcome="tool_error",
+        progress_keys=["risk_lines"],
+    )
+
+
+# What is still missing before an empty list may mean "no risks"; None when nothing is.
+def too_early_for_no_risks(session: Session, context: RunContext) -> ToolOutcome | None:
+    pages = pages_still_to_open(context)
+    if len(pages) > 0:
+        return open_a_page_first(pages)
+    lines = risk_lines_of_case(session, context)
+    if len(lines) > 0:
+        return show_risk_lines(session, context, lines)
+    return None
+
+
 def submit_risks(session: Session, context: RunContext, arguments: FindingsArguments) -> ToolOutcome:
     claims = arguments.claims
     if len(claims) == 0:
-        pages = pages_still_to_open(context)
-        if len(pages) > 0:
-            return open_a_page_first(pages)
+        too_early = too_early_for_no_risks(session, context)
+        if too_early is not None:
+            return too_early
     problems = []
     if len(claims) > MOST_RISKS:
         problems.append(f"risks need 0 to {MOST_RISKS} claims")

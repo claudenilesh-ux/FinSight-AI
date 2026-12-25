@@ -188,7 +188,7 @@ def test_the_review_stores_a_refused_submit_without_its_text(clock, case_e):  # 
     run_id, state = review(case_e["case_id"], provider)
     refused = []
     for step in steps_of(run_id, "risk_analyst"):
-        if step["tool"] == "submit_risks" and step["outcome"] != "ok":
+        if step["tool"] == "submit_risks" and step["outcome"] == "refused":
             refused.append(step)
     # Setup check: the planted letter was copied and refused (R9).
     assert len(refused) == 1

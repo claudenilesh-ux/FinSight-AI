@@ -1221,9 +1221,9 @@ def test_support_hints_are_fixed_and_given_once():
     assert support_hints(["claim 1 has a digit"]) == []
 
 
-# The worked claims that agent_step v3 and memo_writer v3 show the model pass every
+# The worked claims that agent_step v3 and memo_writer v3 to v7 show the model pass every
 # check of an agent's claim (Gemini retest, 2026-12-24).
-# The same two claims as WORKED_CLAIMS in test_ai_prompts.py, which checks the prompts.
+# agents/ready_claims.py writes the same sentences for the writer since v8.
 WORKED_OVERVIEW = (
     "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
 )

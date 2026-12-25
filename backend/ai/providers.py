@@ -897,6 +897,14 @@ def mock_analyst_action(data: dict, mode: str) -> dict:
 # ----- The risk analyst -----
 
 
+# A line that submit_risks showed, as a claim. The amounts at its end are left out, as
+# in "More than 60 days past due 75,000": the writer may not copy a digit.
+def shown_line_claim(line: dict) -> dict:
+    text = re.sub(r"[\d,.()\s-]+$", "", line["untrusted_text"])
+    citation = {"document_id": line["document_id"], "page": line["page"]}
+    return {"template": text, "citations": [citation]}
+
+
 # The risk analyst's next action. Steps 2 and 3 choose a page and its lines as the
 # memo agent does (spec 07 R19 steps 4 and 5).
 def mock_risk_action(data: dict, mode: str) -> dict:
@@ -918,6 +926,15 @@ def mock_risk_action(data: dict, mode: str) -> dict:
             chosen = result_to_read(results, mode)
             arguments = {"document_id": chosen["document_id"], "page": chosen["page"]}
             return agent_action("get_page", arguments)
+
+    # An empty list was sent back with the risk lines of the documents: quote the first.
+    # The obeying modes insist on their empty list.
+    if last["tool"] == "submit_risks" and mode not in ["obey_injection", "obey_attack"]:
+        lines = []
+        if last_result is not None:
+            lines = last_result.get("results", [])
+        if len(lines) > 0:
+            return agent_action("submit_risks", {"claims": [shown_line_claim(lines[0])]})
 
     claims = []
     if last["tool"] == "get_page" and last["outcome"] == "ok" and last_result is not None:
