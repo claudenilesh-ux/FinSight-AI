@@ -1,0 +1,320 @@
+/* Styles for the "Knowledge graph" panel only (case-graph.html). */
+h2 + .note {
+  margin-bottom: 1rem;
+}
+
+h3 {
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.muted,
+.empty {
+  color: var(--muted);
+}
+
+p.error + button {
+  margin-top: 0.75rem;
+}
+
+.graph-skeleton {
+  height: 28rem;
+}
+
+/* The note about documents that are not in the graph. */
+.incomplete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--review-soft);
+  border-radius: var(--radius-small);
+  color: var(--review);
+}
+
+/* The picture. Its own width decides how it is laid out, because the case list beside it
+   takes space too. */
+.frame {
+  container-type: inline-size;
+}
+
+.map {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.column {
+  min-width: 0;
+}
+
+.column h3 {
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.column ul {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.column li {
+  min-width: 0;
+}
+
+/* One box: a name, then its value and its state. */
+.box {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.125rem 0.75rem;
+  width: 100%;
+  padding: 0.3125rem 0.75rem;
+  /* The tabs stick to the top. Scrolling to a box stops below them. */
+  scroll-margin-block: 7rem 1rem;
+  text-align: left;
+  line-height: 1.35;
+  transition:
+    background-color var(--quick),
+    border-color var(--quick),
+    opacity var(--calm) var(--ease);
+}
+
+.box .name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.625rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail {
+  color: var(--muted);
+}
+
+.state {
+  font-weight: 600;
+}
+
+.state.ok {
+  color: var(--ok);
+}
+
+.state.review {
+  color: var(--review);
+}
+
+.state.quiet {
+  color: var(--muted);
+}
+
+.box[aria-pressed='true'],
+.box[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.lines {
+  display: none;
+}
+
+/* Narrow: the columns stand under each other, and only what is linked stays. */
+@container (max-width: 53.99rem) {
+  .following li:not(.linked),
+  .following .unlinked {
+    display: none;
+  }
+}
+
+/* Wide: four columns side by side, all equally high, with the lines between them. Each box
+   sits in the middle of its slot. graph-layout.ts counts on exactly this. */
+@container (min-width: 54rem) {
+  .map {
+    grid-template-columns:
+      minmax(0, 1.3fr) 3rem minmax(0, 1.8fr) 3rem minmax(0, 0.8fr)
+      3rem minmax(0, 1.2fr);
+    gap: 0;
+    align-items: end;
+  }
+
+  .column h3 {
+    line-height: 1.25rem;
+    white-space: nowrap;
+  }
+
+  .column ul {
+    grid-auto-rows: minmax(0, 1fr);
+    gap: 0;
+    height: calc(var(--height) * 1rem);
+  }
+
+  .column li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+  }
+
+  /* A name on the first line, the facts on the second. */
+  .box {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    justify-content: center;
+    min-height: 3.25rem;
+  }
+
+  /* A long name takes a second line, and is cut after that. */
+  .box:is(.ratio, .document) .name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* There are many figures, so each one takes a single line. */
+  .box.figure {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 2.25rem;
+    min-height: 0;
+    padding-block: 0;
+  }
+
+  .box .facts {
+    flex-wrap: nowrap;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .box.figure .facts {
+    flex: none;
+  }
+
+  .detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .following li:not(.linked) .box {
+    opacity: 0.35;
+  }
+
+  .following li:not(.linked) .box:is(:hover, :focus-visible) {
+    opacity: 1;
+  }
+
+  .lines {
+    display: block;
+    width: 100%;
+    height: calc(var(--height) * 1rem);
+    fill: none;
+    stroke: var(--field);
+    stroke-width: 1.25;
+  }
+
+  .lines path {
+    opacity: 0.6;
+    /* The drawing is stretched. The line keeps its thickness. */
+    vector-effect: non-scaling-stroke;
+    transition:
+      opacity var(--calm) var(--ease),
+      stroke var(--calm);
+  }
+
+  .following .lines path {
+    opacity: 0.15;
+  }
+
+  .following .lines path.linked {
+    opacity: 1;
+    stroke: var(--accent);
+    stroke-width: 2;
+  }
+}
+
+/* The links of the chosen box in words. */
+.chosen:not(:empty) {
+  margin-top: 1.25rem;
+}
+
+.chosen-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.chosen-head > div {
+  min-width: 0;
+}
+
+.chosen-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+
+.problem {
+  margin-top: 0.5rem;
+  color: var(--review);
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1.25rem 2rem;
+  margin-top: 1rem;
+}
+
+.groups h4 {
+  margin: 0 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.groups li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  padding-block: 0.375rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.row-name {
+  font-weight: 600;
+}
+
+.row-detail {
+  font-variant-numeric: tabular-nums;
+}
+
+.groups .muted {
+  flex-basis: 100%;
+}

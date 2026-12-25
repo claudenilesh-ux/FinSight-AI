@@ -3,7 +3,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { CaseDocuments } from './case-documents';
+import { CaseDocuments, PAGE_NOT_OPENED } from './case-documents';
 import { CaseDocument, CreditCase } from '../api/cases-api';
 
 // The API's answer when its database is down.
@@ -60,7 +60,12 @@ const NOTHING = {
 };
 
 // The results also ask for the trends of the same case (spec 13a): none here.
-const NO_TRENDS = { figures: [], skipped_figures: [], documents_processing: 0, documents_failed: 0 };
+const NO_TRENDS = {
+  figures: [],
+  skipped_figures: [],
+  documents_processing: 0,
+  documents_failed: 0,
+};
 
 describe('CaseDocuments', () => {
   let fixture: ComponentFixture<CaseDocuments>;
@@ -305,6 +310,69 @@ describe('CaseDocuments', () => {
     ]);
     expect(document.activeElement!.id).toBe('page-2');
     expect(document.activeElement!.textContent).toContain('Interest paid 90,000');
+  });
+
+  it('opens a page for another tab, and gives the focus to the list when it closes', async () => {
+    document.body.append(page); // Only attached elements can take focus.
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+
+    // A file that is not in the list, for example deleted in another window.
+    fixture.componentInstance.openPage('doc-9', 1);
+    await render();
+    expect(page.querySelector('section.documents [role=alert]')!.textContent).toBe(PAGE_NOT_OPENED);
+    expect(page.querySelector('#source')).toBeNull();
+    expect(document.activeElement!.id).toBe('documents');
+    // The list may be old, so it is loaded again.
+    await reply(LIST, [DOCUMENT]);
+
+    fixture.componentInstance.openPage('doc-1', 2);
+    await render();
+    // The file is in the list, so the list is not loaded again.
+    http.expectNone(LIST);
+    // The old message is gone.
+    expect(page.querySelector('section.documents [role=alert]')!.textContent).toBe('');
+    await reply(`${LIST}/doc-1/pages`, [
+      { page_number: 1, text: 'Cover' },
+      { page_number: 2, text: 'Revenue' },
+    ]);
+    expect(document.activeElement!.id).toBe('page-2');
+
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    await render();
+    expect(page.querySelector('#source')).toBeNull();
+    // The button that asked for the page is on another tab, so the heading gets the focus.
+    expect(document.activeElement!.id).toBe('documents');
+  });
+
+  it('tries again when a page whose text failed to load is asked for again', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    fixture.componentInstance.openPage('doc-1', 1);
+    await render();
+    http.expectOne(`${LIST}/doc-1/pages`).flush(DOWN, UNAVAILABLE);
+    await render();
+    expect(page.querySelector('.source')!.textContent).toContain('could not be loaded');
+
+    fixture.componentInstance.openPage('doc-1', 1);
+    await render();
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Cover' }]);
+    expect(page.querySelector('.source')!.textContent).toContain('Cover');
+    expect(page.querySelector('.source')!.textContent).not.toContain('could not be loaded');
+  });
+
+  it('clears "could not be opened" once the user opens the file in the list', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    fixture.componentInstance.openPage('doc-9', 1);
+    await render();
+    await reply(LIST, [DOCUMENT]);
+    page.querySelector<HTMLButtonElement>('li button.document')!.click();
+    await render();
+    expect(page.querySelector('section.documents [role=alert]')!.textContent).toBe('');
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Cover' }]);
   });
 
   it('closes the side panel with Escape and gives the focus back', async () => {

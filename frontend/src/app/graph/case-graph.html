@@ -1,0 +1,144 @@
+<!-- The knowledge graph of the open case (spec ui-02): ratios, figures, pages and files. -->
+<section class="graph panel" aria-labelledby="graph-title">
+  <h2 id="graph-title">Knowledge graph</h2>
+  <p class="note">Where each ratio comes from. Choose any box to follow its links.</p>
+
+  @if (state() === 'failed') {
+    <p role="alert" class="error">{{ error() }}</p>
+    <button type="button" (click)="reload()">Try again</button>
+  } @else if (state() === 'loading') {
+    <p class="unseen">Loading the knowledge graph…</p>
+    <div class="skeleton graph-skeleton" aria-hidden="true"></div>
+  } @else if (state() === 'ready') {
+    <!-- Documents that are not in the graph: never show a part as if it was everything. -->
+    @if (processingNote(); as note) {
+      <div class="incomplete">
+        <p role="status">{{ note }}</p>
+        <button type="button" (click)="reload()">Load again</button>
+      </div>
+    }
+    @if (failedNote(); as note) {
+      <div class="incomplete">
+        <p role="status">{{ note }}</p>
+      </div>
+    }
+
+    @if (emptyText(); as text) {
+      <p class="empty">{{ text }}</p>
+    } @else {
+      <!-- The columns, with a drawing of lines between each two of them. -->
+      <div class="frame">
+        <div class="map" [class.following]="chosen()" [style.--height]="height()">
+          @for (column of columns(); track column.title; let i = $index; let last = $last) {
+            <div class="column" [class.unlinked]="!hasLinked(column)">
+              <h3 [id]="'graph-column-' + i">{{ column.title }}</h3>
+              <ul [attr.aria-labelledby]="'graph-column-' + i">
+                @for (box of column.boxes; track box.id) {
+                  <li [class.linked]="linked().has(box.id)">
+                    <button
+                      #button
+                      type="button"
+                      class="box"
+                      [class]="box.node.kind"
+                      [attr.data-box]="box.id"
+                      [attr.aria-pressed]="chosenId() === box.id"
+                      [title]="box.name + ' ' + box.detail"
+                      (click)="choose(box, button)"
+                    >
+                      <!-- "&ngsp;" keeps a space between the parts when they are read out. -->
+                      <span class="name">{{ box.name }}</span>
+                      &ngsp;<span class="facts">
+                        @if (box.detail) {
+                          <span class="detail">{{ box.detail }}</span>
+                        }
+                        @if (box.state) {
+                          &ngsp;<span class="state" [class]="box.tone">{{ box.state }}</span>
+                        }
+                      </span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            </div>
+            @if (!last) {
+              <!-- Stretched to the space between the columns. The panel below says the same
+                   in words, so screen readers skip the drawing. -->
+              <svg
+                class="lines"
+                aria-hidden="true"
+                preserveAspectRatio="none"
+                [attr.viewBox]="'0 0 100 ' + height()"
+              >
+                @for (line of linesIn(i); track line.from + line.to) {
+                  <path [attr.d]="curve(line)" [class.linked]="isLineLinked(line)" />
+                }
+              </svg>
+            }
+          }
+        </div>
+      </div>
+
+      <!-- The links of the chosen box in words. The box is always there, so screen readers
+           announce what appears in it. -->
+      <div class="chosen" aria-live="polite">
+        @if (chosen(); as box) {
+          <div class="chosen-head">
+            <div>
+              <h3>{{ box.name }}</h3>
+              <p class="chosen-facts">
+                @if (box.detail) {
+                  <span>{{ box.detail }}</span>
+                }
+                @if (box.state) {
+                  &ngsp;<span class="state" [class]="box.tone">{{ box.state }}</span>
+                }
+                @if (limit(box); as text) {
+                  &ngsp;<span class="muted">{{ text }}</span>
+                }
+              </p>
+            </div>
+            <button type="button" (click)="showEverything()">Show everything</button>
+          </div>
+          @if (problemOf(box); as problem) {
+            <p class="problem">{{ problem }}</p>
+          }
+          @if (groups().length) {
+            <div class="groups">
+              @for (group of groups(); track group.title) {
+                <div>
+                  <h4>{{ group.title }}</h4>
+                  <ul>
+                    @for (row of group.rows; track row.box.id) {
+                      <li>
+                        @if (row.box.node.kind === 'page') {
+                          <button type="button" class="link" (click)="openPage(row.box.node)">
+                            {{ row.box.node.filename }}, page&nbsp;{{ row.box.node.page_number }}
+                          </button>
+                        } @else {
+                          <span class="row-name">{{ row.box.name }}</span>
+                          @if (row.box.detail) {
+                            &ngsp;<span class="row-detail">{{ row.box.detail }}</span>
+                          }
+                          @if (row.box.state) {
+                            &ngsp;<span class="state" [class]="row.box.tone">{{
+                              row.box.state
+                            }}</span>
+                          }
+                          @if (row.place) {
+                            &ngsp;<span class="muted">{{ row.place }}</span>
+                          }
+                        }
+                      </li>
+                    }
+                  </ul>
+                </div>
+              }
+            </div>
+          } @else {
+            <p class="muted">Nothing is linked to it.</p>
+          }
+        }
+      </div>
+    }
+  }
+</section>

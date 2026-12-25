@@ -212,6 +212,80 @@ export interface CaseTrends {
   documents_failed: number;
 }
 
+// ---------- The knowledge graph of a case (spec 13b) ----------
+
+// The case itself: the source of the new loan's payments.
+export interface CaseNode {
+  id: string;
+  kind: 'case';
+  case_id: string;
+}
+
+// One checked document.
+export interface DocumentNode {
+  id: string;
+  kind: 'document';
+  document_id: string;
+  filename: string;
+  document_type: DocumentCheck['document_type'];
+  use_for_calculations: boolean;
+}
+
+// One page that a figure was read from.
+export interface PageNode {
+  id: string;
+  kind: 'page';
+  document_id: string;
+  filename: string;
+  page_number: number;
+}
+
+// One figure of the analysis, the new loan's payments included.
+export interface FigureNode {
+  id: string;
+  kind: 'figure';
+  name: string;
+  status: Figure['status'];
+  amount: string | null;
+  currency: string | null;
+  year: number | null;
+  problem: string | null;
+}
+
+// One ratio of the analysis.
+export interface RatioNode {
+  id: string;
+  kind: 'ratio';
+  name: string;
+  value: string | null;
+  unit: Ratio['unit'];
+  minimum: string | null;
+  maximum: string | null;
+  needs_review: boolean | null;
+  problem: string | null;
+}
+
+// Any node. "kind" says which of the five it is.
+export type GraphNode = CaseNode | DocumentNode | PageNode | FigureNode | RatioNode;
+
+// One link between two nodes, by their ids.
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: 'has_document' | 'has_page' | 'found_on' | 'uses' | 'from_loan_request';
+}
+
+// The whole graph of one case.
+export interface CaseGraph {
+  case_id: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** Documents still waiting or being read. They are not in the graph yet. */
+  documents_processing: number;
+  /** Documents that failed. They are left out. */
+  documents_failed: number;
+}
+
 // One source of an explanation: a PDF page that holds a figure the ratio uses.
 export interface ExplanationSource {
   document_id: string;
@@ -616,6 +690,11 @@ export class CasesApi {
   // How each figure moved over the years of the statements (spec 13a).
   getCaseTrends(caseId: string): Observable<CaseTrends> {
     return this.http.get<CaseTrends>(`/api/cases/${caseId}/trends`);
+  }
+
+  // Which figures, pages and files each ratio comes from (spec 13b).
+  getCaseGraph(caseId: string): Observable<CaseGraph> {
+    return this.http.get<CaseGraph>(`/api/cases/${caseId}/graph`);
   }
 
   // ---------- The agent and the credit memo (spec 07) ----------
