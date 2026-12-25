@@ -44,7 +44,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | API rate limits | ✅ Implemented: per address and minute in Redis, stricter for uploads and AI requests, safe from made-up addresses (spec 14a) |
 | Several API processes and a saved analysis | ✅ Implemented: 2 processes in Docker, ratios kept until a document changes, about 5 times as many reads per second (spec 15a) |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
-| Cloud deployment | 🔴 Pending |
+| Cloud deployment | 🟡 Prepared, not deployed: HTTPS, one shared password, daily backups and a tested restore (spec 15b); no server is chosen |
 
 ## Day 1
 
@@ -1100,14 +1100,23 @@ What it does, in plain words: the Docker API runs as two processes, so people no
 
 Evidence (cloud container, 2026-12-25): every sample file gives the same analysis saved and fresh, character by character; the tests change each input once (upload, status, saved pages, delete, five case fields, five rule files) and see a new result; two equal cases never share. In the real Docker app: smoke 11 of 11 (20 requests are counted as exactly 20 over both processes), performance 4 of 4 within budget, reads from 80 to 433 a second ([performance.md](performance.md)). A missing Gemini key ends the container with its message and exit code 1.
 
+## Ready to go online
+
+Spec `specs/15b-ready-to-go-online.md`. One spec check. Nothing is deployed and no server is chosen.
+
+What it does, in plain words: one more word in the start command (`--profile online`) puts a guarded door in front of the app: a secure address and one password that everybody shares. It also saves the database every day, and one command brings a saved copy back. The restore loads the copy next to the current database and swaps the two only when all went well.
+
+Evidence (cloud container, 2026-12-25): `deploy/online_check.py` 10 of 10 in the real Docker app with a test certificate (O1 to O10 in the spec), and the checks fail when their part is broken on purpose. A test of the backup script found a real problem before it was used: a file name with a time in the future would have made a new backup every moment and deleted the good ones; such names are now ignored. The build verifier broke restores on purpose (lost connection, Ctrl-C twice, a removed container); after the fixes the app always runs again, with either the old data or the full backup.
+
 ## Known gaps
+- Going online (spec 15b): never run on a real server or with a real certificate; one shared password, so no separate users and no names in the History tab; password guessing is slowed (one CPU, bcrypt) but not blocked; backups stay on the same server until somebody copies them, and nobody is told when they stop (only `docker compose ps` shows it); visitors over IPv6 may share one rate limit, so the guide says to use an IPv4 record only.
 - Several API processes (spec 15a): each process has its own circuit breakers, so a model that is down is found out once per process; `/trends` and the graph's own work are not saved; Prometheus's process and Python metrics are not shown with several processes; an analysis that is running while its document is deleted can leave that file's figures in Redis for up to a day (never shown).
 - Knowledge graph tab (spec ui-02): between about 1,240 and 1,400 px of window width the two longest figure names are cut with "…" (the whole name is in the tooltip and the panel); the tab does not refresh by itself while files are being read ("Load again" does); the older screenshots in `docs/screenshots/` were taken before this tab existed.
 - Rate limits (spec 14a): fixed one-minute windows, so up to twice the limit can pass around the change of a minute; people behind one office address share a limit; an attack from many addresses is not stopped; search counts as a normal request although it uses the embedding model; more than 60 files chosen at once must be chosen again for the rest.
 - OCR (spec 03a): a page of pure noise takes about 30 s of OCR and up to about 400 MB per pool process; the file's deadline keeps reading to about 80 to 85 s at worst, inside the default 120 s job timeout, but a `JOB_TIMEOUT_SECONDS` below about 90 s can still time out such a scan. English only; no deskew, rotation fixing or handwriting; a searchable scan's own text layer is used as it is, never checked against its picture; Tesseract writes "Error opening data file …" to the worker's stderr when its data cannot be loaded.
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
 - Performance (spec 12c): measured only with the mock model, one small one-page sample and one case per scenario; search indexing time after an upload is not measured; the numbers come from one cloud container, so CI checks only loose budgets.
-- Docker (spec 12b): no TLS or login (ports on 127.0.0.1 only); one host; nginx resolves `api` once at start, so a recreated `api` needs `web` restarted; tracing, a backup model and Prometheus scraping are not set up inside Docker; Gemini cost shows 0 inside Docker (price keys not passed in); images are not published.
+- Docker (spec 12b): without the `online` profile no TLS or password (ports on 127.0.0.1 only); one host; tracing, a backup model and Prometheus scraping are not set up inside Docker; Gemini cost shows 0 inside Docker (price keys not passed in); images are not published.
 - Gemini (spec 11e, review of PR 27): a content refusal (`SAFETY` and similar) never counts against Gemini's circuit breaker, so one case's document cannot switch Gemini off for other cases; with a backup set, that call still goes to the backup.
 - Gemini (spec 11e): a `SAFETY` or `RECITATION` refusal reports tokens, but the refusal drops them, so cost and budget under-count such calls.
 - Gemini (spec 11e): a `GEMINI_MODEL` that does not support `thinkingLevel` `MINIMAL` (some Pro models) is refused with 400 on every call, not retried.
