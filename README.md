@@ -20,7 +20,7 @@ The companies and figures are fictional. The recordings use the built-in mock mo
 
 All companies and figures are fictional. The AI text comes from the mock model.
 
-A case has four tabs: **Analysis**, **Ask the documents**, **Credit memo** and **History**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
+A case has five tabs: **Analysis**, **Ask the documents**, **Credit memo**, **Knowledge graph** and **History**. The Analysis tab starts with the main finding and four charts of the amounts behind the ratios. This weaker company has less cash than its loan payments, and the new loan makes the gap bigger:
 
 ![At a glance for Al Noor Foods LLC. Four charts: cash of 320,000 next to payments of 400,000 now and 588,018.16 with the new loan; what it owns next to its debts and equity; the late part of what customers owe; and, in place of the profit chart, the reason why it cannot be drawn.](docs/screenshots/charts.png)
 
@@ -380,6 +380,16 @@ When a statement has more than one year column (for example "AED 2025 2024 2023"
 ## Knowledge graph of a case (spec 13b)
 
 Some questions need several hops: "Which pages does the current ratio come from?" (ratio → figures → pages → files) or "Which ratios use a figure taken from this file?" (file → pages → figures → ratios). FinSight builds a small **knowledge graph** of each case, in Python, from the engine's own analysis: one node for the case, each checked file, each page a figure was taken from, each figure and each ratio, joined by edges such as `uses` (ratio → figure) and `found_on` (figure → page). No model is involved, every amount is the engine's, and no document text is in the graph.
+
+The **Knowledge graph** tab of a case shows it as a picture (spec ui-02): ratios, figures, pages and files in four columns, joined by lines. Choose any box and its links stay clear while the rest fades; the panel below says the same in words, and a page there opens its text on the Analysis tab. On a phone the columns stand under each other and only the linked boxes stay.
+
+![The Knowledge graph tab for Al Noor Foods LLC with Current ratio chosen. Lines lead from it to total current assets of 880,000 and total current liabilities of 800,000, then to page 1 of 1-balance-sheet.pdf. Everything else is faded, and the panel below lists the same links in words.](docs/screenshots/knowledge-graph.png)
+
+![Dark theme. Overdue share of Dubai Star Trading LLC comes from pages 1 and 3 of one file.](docs/screenshots/knowledge-graph-dark.png)
+
+![Phone width. The current ratio, its two figures, their page and their file one below the other.](docs/screenshots/knowledge-graph-phone.png)
+
+The same through the API:
 
 ```bash
 curl http://127.0.0.1:8000/cases/<case id>/graph

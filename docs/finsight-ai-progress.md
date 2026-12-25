@@ -34,7 +34,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Vector database | ✅ Implemented: pgvector 1.0.0, HNSW index, `chunks` table |
 | RAG pipeline | ✅ Implemented: chunking, indexing, hybrid search, answers with citations and abstention (spec 06); the real model not yet run |
 | Hybrid search and reranking | 🟡 Implemented: hybrid search with RRF and a reranker (spec 06b); the real cross-encoder is measured on the Mac only |
-| Knowledge graph of a case | ✅ Verified: ratio → figures → pages → files and back, built in Python from the analysis, compared with plain search (spec 13b) |
+| Knowledge graph of a case | ✅ Verified: ratio → figures → pages → files and back, built in Python from the analysis, compared with plain search (spec 13b); drawn in the case's Knowledge graph tab (spec ui-02) |
 | LLM integration | 🟡 Partial: gateway with mock and Ollama; ratio explanations and answers to questions, checked by Python |
 | AI tool calling | 🟡 Partial: one agent with five tools and a JSON action through the gateway, bounded by steps, time and tokens (spec 07); a multi-agent review with per-agent tool allow-lists and limits (spec 08a) that resumes from PostgreSQL checkpoints after a crash (spec 08b); the real model not yet run |
 | Credit memo generation | 🟡 Partial: draft memo of cited structured claims, numbers filled by Python, edited, approved or rejected by a person (spec 07); also drafted by a LangGraph team of agents with a critic loop (spec 08a); the real model not yet run |
@@ -901,7 +901,7 @@ What it does, in plain words:
 - `specs/`: one approved spec for each feature
 - `.env.example`: configuration template (`.env` holds the real password and is ignored by Git)
 - `backend/tests/`: `test_main.py`, `test_documents.py`, `test_analysis.py` and `conftest.py`, the API tests and their separate database
-- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures, `ask/` is the "Ask the documents" panel, `memo/` the credit memo panel. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
+- `frontend/`: Angular app. In `src/app/`, `app.ts` is the main screen, `api/` calls the API, `documents/` is the documents panel, `results/` shows ratios and figures, `graph/` draws the knowledge graph, `ask/` is the "Ask the documents" panel, `memo/` the credit memo panel. In `frontend/`, `proxy.conf.json` forwards `/api` to FastAPI
 - `backend/requirements.txt`: pinned direct dependencies
 
 ## Decisions
@@ -1013,6 +1013,16 @@ What it does, in plain words:
 | Eval tests | 423 passed | `python -m pytest evals/tests` |
 | Retrieval eval | 22 of 22 | G1 graph exact 10 of 10; G2 plain hybrid search page recall 4 of 7 against the graph's 7 of 7; G3 amounts equal `/analysis`; G4 0 leaked nodes |
 
+### On the screen (spec ui-02)
+
+Spec `specs/ui-02-knowledge-graph-screen.md`, quick path. **Verified** in the cloud (no model is involved, no Mac step beyond `git pull`). The Knowledge graph tab draws the answer of `GET /cases/{id}/graph` in four columns with lines, follows the links of a chosen box in both directions, says them in words, and opens a page's text. No API change and no new library; the tab's code (17 kB) loads after the first screen.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Web tests | 272 passed | the linked boxes equal the answers of spec 13b's Evals table for Dubai Star, and hand-worked sets for Al Noor |
+| Browser | Passed | 1,440, 1,280, 900, 768 and 375 px without page overflow; all 39 lines of Al Noor end within 1 px of the middle of their boxes; dark theme; a page opens with the focus on it, Escape gives the focus to "Documents" |
+| Independent check | 1 Medium, 4 Low, all fixed | a file deleted in another window, and a message that stayed |
+
 ## Reranker for document search
 
 Spec `specs/06b-reranker.md` (an extra after Phase 12). Faster process: two spec checks (the first caught a model download inside a request, no time limit, `.env` values reaching tests, and an Intel Mac build of onnxruntime), evals first, one verifier round. **Implemented**; the real cross-encoder run waits for the Mac.
@@ -1064,6 +1074,7 @@ What it does, in plain words:
 Evidence (cloud container, 2026-12-24): full backend suite 5,297 passed; `alembic check` clean on `finsight_test`; `evals/tests` 384 passed; end_to_end eval 12 of 12 (new stories A1 to A3); web 213 passed; verifier's real-app run: every action recorded once, refused actions (404, 409, 413, 422, 503) wrote nothing, UPDATE and DELETE on the table refused, History tab at 1280 and 375 px in both themes.
 
 ## Known gaps
+- Knowledge graph tab (spec ui-02): between about 1,240 and 1,400 px of window width the two longest figure names are cut with "…" (the whole name is in the tooltip and the panel); the tab does not refresh by itself while files are being read ("Load again" does); the older screenshots in `docs/screenshots/` were taken before this tab existed.
 - OCR (spec 03a): a page of pure noise takes about 30 s of OCR and up to about 400 MB per pool process; the file's deadline keeps reading to about 80 to 85 s at worst, inside the default 120 s job timeout, but a `JOB_TIMEOUT_SECONDS` below about 90 s can still time out such a scan. English only; no deskew, rotation fixing or handwriting; a searchable scan's own text layer is used as it is, never checked against its picture; Tesseract writes "Error opening data file …" to the worker's stderr when its data cannot be loaded.
 - Gemini (spec 11e): whether Google accepts every FinSight answer schema is known only after the first real run on the Mac.
 - Performance (spec 12c): measured only with the mock model, one small one-page sample and one case per scenario; search indexing time after an upload is not measured; the numbers come from one cloud container, so CI checks only loose budgets.

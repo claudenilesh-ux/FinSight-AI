@@ -19,6 +19,7 @@ import {
 import { failedMessage, tryAgainMessage } from '../api/try-again';
 import { CaseCharts } from '../charts/case-charts';
 import { FigureTrends } from '../charts/figure-trends';
+import { failedText, processingText } from './document-notes';
 import { limitText, titleOf, valueText } from './ratio-text';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -151,14 +152,7 @@ export class CaseAnalysis {
     if (!this.analysis.hasValue()) {
       return '';
     }
-    const count = this.analysis.value().documents_processing;
-    if (count === 0) {
-      return '';
-    }
-    if (count === 1) {
-      return '1 document still processing. Its figures are not included yet.';
-    }
-    return `${count} documents still processing. Their figures are not included yet.`;
+    return processingText(this.analysis.value().documents_processing);
   });
 
   // The note about documents that failed, or '' when there are none.
@@ -167,14 +161,7 @@ export class CaseAnalysis {
     if (!this.analysis.hasValue()) {
       return '';
     }
-    const count = this.analysis.value().documents_failed;
-    if (count === 0) {
-      return '';
-    }
-    if (count === 1) {
-      return '1 document could not be processed and is not included.';
-    }
-    return `${count} documents could not be processed and are not included.`;
+    return failedText(this.analysis.value().documents_failed);
   });
 
   // Runs when the user clicks "Explain" on a ratio row.
