@@ -328,7 +328,8 @@ describe('CaseDocuments', () => {
 
     fixture.componentInstance.openPage('doc-1', 2);
     await render();
-    await reply(LIST, [DOCUMENT]);
+    // The file is in the list, so the list is not loaded again.
+    http.expectNone(LIST);
     // The old message is gone.
     expect(page.querySelector('section.documents [role=alert]')!.textContent).toBe('');
     await reply(`${LIST}/doc-1/pages`, [
@@ -344,6 +345,22 @@ describe('CaseDocuments', () => {
     expect(page.querySelector('#source')).toBeNull();
     // The button that asked for the page is on another tab, so the heading gets the focus.
     expect(document.activeElement!.id).toBe('documents');
+  });
+
+  it('tries again when a page whose text failed to load is asked for again', async () => {
+    await reply(LIST, [DOCUMENT]);
+    await reply(ANALYSIS, NOTHING);
+    fixture.componentInstance.openPage('doc-1', 1);
+    await render();
+    http.expectOne(`${LIST}/doc-1/pages`).flush(DOWN, UNAVAILABLE);
+    await render();
+    expect(page.querySelector('.source')!.textContent).toContain('could not be loaded');
+
+    fixture.componentInstance.openPage('doc-1', 1);
+    await render();
+    await reply(`${LIST}/doc-1/pages`, [{ page_number: 1, text: 'Cover' }]);
+    expect(page.querySelector('.source')!.textContent).toContain('Cover');
+    expect(page.querySelector('.source')!.textContent).not.toContain('could not be loaded');
   });
 
   it('clears "could not be opened" once the user opens the file in the list', async () => {

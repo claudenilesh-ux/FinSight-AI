@@ -466,9 +466,10 @@ export class CaseDocuments {
     this.clearPageError();
     const list = this.documentList() ?? [];
     const opened = list.find((item) => item.id === documentId);
-    // The graph can be newer than this list, for example after a change in another window.
-    this.documents.reload();
     if (opened === undefined) {
+      // The graph can be newer than this list, for example after an upload in another window.
+      // Only then load the list again: if that fails, the good list on the screen is lost.
+      this.documents.reload();
       this.openedDocument.set(undefined);
       this.error.set(PAGE_NOT_OPENED);
       this.focusAfterRender.set('documents');
@@ -477,6 +478,10 @@ export class CaseDocuments {
     // The button that was clicked is on a tab that is now hidden, so it cannot get the
     // focus back. closeSource() then uses the heading of the list.
     this.opener = undefined;
+    // The same PDF is still open, but its text failed to load: try again.
+    if (this.openedDocument()?.id === opened.id && this.pages.error()) {
+      this.pages.reload();
+    }
     this.openedDocument.set(opened);
     this.pageToShow.set(pageNumber);
     this.focusAfterRender.set('source');

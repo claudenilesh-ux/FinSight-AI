@@ -335,7 +335,6 @@ describe('App', () => {
     fixture.detectChanges();
     panel.querySelector<HTMLButtonElement>('.groups button.link')!.click();
     await render();
-    http.expectOne(DOCUMENTS).flush([statement]);
     const pages = [{ page_number: 1, text: 'Total current assets 880,000' }];
     http.expectOne(`${DOCUMENTS}/doc-1/pages`).flush(pages);
     await render();

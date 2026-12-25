@@ -1019,9 +1019,9 @@ Spec `specs/ui-02-knowledge-graph-screen.md`, quick path. **Verified** in the cl
 
 | Check | Result | Evidence |
 |---|---|---|
-| Web tests | 272 passed | the linked boxes equal the answers of spec 13b's Evals table for Dubai Star, and hand-worked sets for Al Noor |
+| Web tests | 273 passed | the linked boxes equal the answers of spec 13b's Evals table for Dubai Star, and hand-worked sets for Al Noor |
 | Browser | Passed | 1,440, 1,280, 900, 768 and 375 px without page overflow; all 39 lines of Al Noor end within 1 px of the middle of their boxes; dark theme; a page opens with the focus on it, Escape gives the focus to "Documents" |
-| Independent check | 1 Medium, 4 Low, all fixed | a file deleted in another window, and a message that stayed |
+| Independent check | 1 Medium, 4 Low, all fixed | a file deleted in another window, and a message that stayed; the GitHub review found 2 more, both fixed |
 
 ## Reranker for document search
 
