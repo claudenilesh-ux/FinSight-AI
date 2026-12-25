@@ -224,6 +224,11 @@ def set_server_env(env: dict) -> None:
     # Spec 03a: scanned pages are read, whatever .env says; a story that needs OCR off
     # starts its own worker with {"OCR": "off"}, which is applied after this.
     env["OCR"] = "on"
+    # Spec 14a: no rate limits, because an eval sends many requests from one address.
+    env["RATE_LIMIT_PER_MINUTE"] = ""
+    env["RATE_LIMIT_UPLOADS_PER_MINUTE"] = ""
+    env["RATE_LIMIT_AI_PER_MINUTE"] = ""
+    env["TRUSTED_PROXIES"] = ""
 
 
 # The model name the search answers must show: mock-hash-v1, or the Ollama model.
@@ -243,7 +248,7 @@ def expected_document_prefix() -> str:
 
 def server_command(port: int) -> list[str]:
     command = [sys.executable, "-m", "uvicorn", "main:app"]
-    return command + ["--port", str(port), "--log-level", "warning"]
+    return command + ["--port", str(port), "--log-level", "warning", "--no-proxy-headers"]
 
 
 # The evals use the mock language model unless extra_env says otherwise,

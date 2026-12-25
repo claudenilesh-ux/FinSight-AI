@@ -396,6 +396,15 @@ it('says to try again in a minute when the database is down', () => {
   expect(panel.querySelector('[role=alert]')!.textContent).toBe(detail);
 });
 
+it('says to try again in a minute after too many questions (429)', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank?');
+  const detail = 'Too many requests. Please try again in a minute.';
+  api.streams[0].error(new HttpErrorResponse({ status: 429, error: JSON.stringify({ detail }) }));
+  fixture.detectChanges();
+  expect(panel.querySelector('[role=alert]')!.textContent).toBe(detail);
+});
+
 it('clears the old answer at the start of every question', () => {
   const { fixture, api, panel } = setUp();
   askQuestion(fixture, panel, 'Which bank?');

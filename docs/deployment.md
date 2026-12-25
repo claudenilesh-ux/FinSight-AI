@@ -56,12 +56,20 @@ The containers do **not** read `.env` as a whole. They get only the keys listed 
 | `DOCKER_OLLAMA_URL` | `http://host.docker.internal:11434` | Ollama running on this computer, as the containers see it |
 | `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL` | `llama3.2:3b`, `nomic-embed-text` | the Ollama models |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | empty | needed for `gemini` |
+| `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_MINUTE`, `RATE_LIMIT_AI_PER_MINUTE` | `300`, `60`, `20` | the most requests one address may send in a minute; empty means no limit |
+| `TRUSTED_PROXIES` | `web` | the proxies whose `X-Forwarded-For` header the API believes |
 
 With `gemini` and no key, the API and the worker stop at start with the settings message; `up --wait` then fails, and `docker compose logs api` shows why. The Gemini price keys are not passed in, so the logged cost inside Docker is 0. Text sent to Gemini leaves this computer: use the sample files only.
 
 Changing the embedding provider changes the vectors, so upload the documents again afterwards.
 
 Tracing, a backup model and Prometheus scraping are not set up inside Docker.
+
+## Rate limits (spec 14a)
+
+One address may send 300 requests a minute, 60 uploads and 20 AI requests (questions, explanations, memo runs, reviews). Above that the API answers 429 with `Retry-After`. The counts are in Redis, so several API processes share them; without Redis there is no limit.
+
+The API sees every request coming from nginx, so nginx adds the address it really saw to `X-Forwarded-For`, and the API believes that header only from `TRUSTED_PROXIES`. **With another proxy in front of nginx** (for HTTPS), add the address or name of that proxy, as nginx sees it: `TRUSTED_PROXIES=web,caddy`. Without it, all visitors count as that one proxy and share its limit.
 
 ## The MCP server and the Docker API
 
@@ -81,19 +89,22 @@ docker compose --profile app up -d --build --wait
 Agents and CI never use the default project `finsight`, and never run `down -v` on it. They use their own project and ports:
 
 ```bash
-FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 \
+FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 RATE_LIMIT_PER_MINUTE=100000 \
   docker compose -p finsight-smoke --profile app up -d --build --wait
-python deploy/smoke.py                       # 8 checks; "smoke: 8 of 8"
+python deploy/smoke.py                       # 9 checks; "smoke: 9 of 9"
 docker compose -p finsight-smoke --profile app down -v
 ```
 
-`deploy/smoke.py` refuses the project `finsight` unless `--mine` is given. A person checking their own setup runs `python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001` (it creates two cases).
+The higher `RATE_LIMIT_PER_MINUTE` is for `deploy/perf.py`, which sends hundreds of requests at once from one address.
+
+`deploy/smoke.py` refuses the project `finsight` unless `--mine` is given. A person checking their own setup runs `python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001` (it creates two cases, and its last check uses up the AI requests of that minute).
 
 CI runs the same steps in the job "Docker app" on every pull request, then a short performance run against its budgets (`python deploy/perf.py --quick`; see [performance.md](performance.md)).
 
 ## Not production-ready
 
 - No TLS and no login: anyone who can reach the ports can use the app. The ports listen on 127.0.0.1 only for that reason.
+- The rate limits count by address: people behind one office address share a limit, and an attack from many addresses is not stopped.
 - One computer: no scaling, no load balancer, no managed database.
 - nginx looks up the `api` container's address once, when it starts. If `api` is recreated, restart `web` too (`docker compose --profile app restart web`).
 - Images are built locally, not published to a registry.
