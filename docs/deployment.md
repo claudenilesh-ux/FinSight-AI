@@ -73,7 +73,7 @@ Tracing, a backup model and Prometheus scraping are not set up inside Docker.
 
 ## Better search order (spec 15c)
 
-A small free model can sort the search results, so the passages that really answer a question come first. Download it once (about 80 MB, from Hugging Face):
+A small free model can sort the search results, so the passages that really answer a question come first. Download it once (88 MB, from Hugging Face):
 
 ```bash
 docker compose --profile app run --build --rm --no-deps api python -m ai.reranker_download
@@ -81,7 +81,15 @@ docker compose --profile app run --build --rm --no-deps api python -m ai.reranke
 
 Then set `DOCKER_RERANKER=cross_encoder` in `.env` and run the usual start command. The model is kept in the Docker volume `reranker-model`, so it stays after `down` and an update (`down -v` deletes it). It runs inside the containers: nothing is sent anywhere, and a search never downloads anything.
 
-Each API process and the worker load the model on their first search, so that search is slower and each of them needs more memory (not measured in Docker yet). If the model is missing or too slow, search still answers in the normal order, with `"reranker_failed": true`.
+Each API process and the worker load the model on their first search, so that search is slower and each of them needs more memory. Measured on Nilesh's Mac (2026-12-25, 2 API processes, 3 sample documents):
+
+| | Before | With the model in use |
+|---|---|---|
+| Memory of `api` (both processes together) | 240 MiB | 632 MiB after 12 searches |
+| Memory of `worker` | 338 MiB | 490 MiB after a review |
+| One search | | 2.7 s the first time, then 0.9 to 1.8 s |
+
+So plan about 200 MiB more for each API process. With one document a search took about 0.2 s, once 3.3 s (the cause is not known). If the model is missing or too slow, search still answers in the normal order, with `"reranker_failed": true`.
 
 ## Rate limits (spec 14a)
 
