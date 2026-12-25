@@ -12,6 +12,7 @@ import ai.providers
 from ai.explanations import ExplanationOutput
 from ai.gateway import ModelOutputError, ModelQuotaUsedUpError, generate
 from ai.judge import MemoJudgement, PairJudgement
+from ai.pace import SharedPaceUnavailable
 from ai.providers import (
     FailoverProvider,
     GeminiProvider,
@@ -715,6 +716,12 @@ def pace_clock(monkeypatch):
     monkeypatch.setattr(ai.providers, "now", fake_now)
     monkeypatch.setattr(ai.providers, "rate_limit_wait", fake_wait)
     monkeypatch.setitem(ai.providers.PACE, "next_request_at", 0.0)
+
+    # These tests check the process's own pace (test_pace.py checks the shared one).
+    def no_redis(gap, longest_wait):
+        raise SharedPaceUnavailable
+
+    monkeypatch.setattr(ai.providers, "take_shared_turn", no_redis)
     return clock
 
 

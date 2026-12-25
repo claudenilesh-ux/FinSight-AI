@@ -224,6 +224,8 @@ def set_server_env(env: dict) -> None:
     # Spec 03a: scanned pages are read, whatever .env says; a story that needs OCR off
     # starts its own worker with {"OCR": "off"}, which is applied after this.
     env["OCR"] = "on"
+    # Spec 15a: the saved analysis stays on, as for a user, so every suite also checks it.
+    env["ANALYSIS_CACHE"] = "on"
     # Spec 14a: no rate limits, because an eval sends many requests from one address.
     env["RATE_LIMIT_PER_MINUTE"] = ""
     env["RATE_LIMIT_UPLOADS_PER_MINUTE"] = ""

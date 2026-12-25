@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 
 from calculations.trends import case_trends
 from database.connection import DbSession
-from routes.cases import get_case, usable_case_pages
+from routes.cases import get_case, list_case_documents, usable_case_pages
 from routes.common import reject_body
 from validations.trends import CaseTrends
 
@@ -26,7 +26,7 @@ def get_case_trends(case_id: UUID, session: DbSession) -> CaseTrends:
     case = get_case(case_id, session)
 
     # Step 2: the usable pages of this case only, as for the analysis.
-    case_pages = usable_case_pages(session, case)
+    case_pages = usable_case_pages(session, case, list_case_documents(session, case_id))
 
     # Step 3: read every year of every figure. Python does all the maths.
     result = case_trends(case_pages.pages)

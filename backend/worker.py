@@ -20,6 +20,7 @@ from functools import partial
 from arq import Retry, cron, func
 
 import ai.settings
+import analysis_cache
 import jobs.settings
 from database.connection import set_query_limit
 from jobs.agent import run_agent_job, sweep_agent_runs
@@ -58,6 +59,7 @@ try:
     SETTINGS = read_job_settings()
     METRICS_PORT = read_worker_metrics_port()
     ai.settings.read_settings()
+    analysis_cache.cache_is_on()
     tracing.read_tracing_settings()
 except jobs.settings.SettingsError as error:
     raise SystemExit(f"Worker settings in .env: {error}") from None

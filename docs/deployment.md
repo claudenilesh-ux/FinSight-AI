@@ -24,7 +24,7 @@ A plain `docker compose up -d --wait` (without `--profile app`) still starts onl
 | `db` | PostgreSQL 17 with pgvector | `127.0.0.1:5433` |
 | `redis` | the job queue | `127.0.0.1:6379` |
 | `migrate` | runs once: creates the database `finsight_app` if it is missing, then `alembic upgrade head` | none |
-| `api` | the FastAPI app (`uvicorn`, no access log) | `127.0.0.1:8001` |
+| `api` | the FastAPI app (`start_api.py` starts `uvicorn` with 2 processes, no access log) | `127.0.0.1:8001` |
 | `worker` | reads pages, builds the search index, runs the agents (`arq worker.WorkerSettings`) | none |
 | `web` | nginx serving the Angular app; `/api/` goes to `api` | `127.0.0.1:8080` |
 
@@ -57,6 +57,8 @@ The containers do **not** read `.env` as a whole. They get only the keys listed 
 | `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL` | `llama3.2:3b`, `nomic-embed-text` | the Ollama models |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | empty | needed for `gemini` |
 | `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_MINUTE`, `RATE_LIMIT_AI_PER_MINUTE` | `300`, `60`, `20` | the most requests one address may send in a minute; empty means no limit |
+| `API_PROCESSES` | `2` | how many API processes answer requests, 1 to 4; about one per CPU, each about 120 MB of memory |
+| `ANALYSIS_CACHE` | `on` | keeps a case's calculated ratios until a document changes; `off` works them out every time |
 | `TRUSTED_PROXIES` | `web` | the proxies whose `X-Forwarded-For` header the API believes |
 
 With `gemini` and no key, the API and the worker stop at start with the settings message; `up --wait` then fails, and `docker compose logs api` shows why. The Gemini price keys are not passed in, so the logged cost inside Docker is 0. Text sent to Gemini leaves this computer: use the sample files only.
@@ -91,7 +93,7 @@ Agents and CI never use the default project `finsight`, and never run `down -v` 
 ```bash
 FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 RATE_LIMIT_PER_MINUTE=100000 \
   docker compose -p finsight-smoke --profile app up -d --build --wait
-python deploy/smoke.py                       # 9 checks; "smoke: 9 of 9"
+python deploy/smoke.py                       # 11 checks; "smoke: 11 of 11"
 docker compose -p finsight-smoke --profile app down -v
 ```
 

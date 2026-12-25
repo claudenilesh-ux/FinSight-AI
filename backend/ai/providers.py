@@ -46,6 +46,7 @@ from ai import mock_judge
 from ai.breaker import CircuitBreaker, Ticket, breaker_for
 from ai.mock_embedding import mock_vector
 from ai.number_check import find_numbers
+from ai.pace import SharedPaceUnavailable, take_shared_turn
 from ai.pii import personal_identifiers
 from ai.prompts import data_as_json
 from ai.settings import read_settings
@@ -1578,6 +1579,18 @@ def reserve_turn(gap: float, longest_wait: float) -> float:
         return wait
 
 
+# The turn a request waits for. All processes take turns together through Redis (spec
+# 15a); without Redis this process keeps its own pace.
+def take_turn(gap: float, longest_wait: float) -> float:
+    try:
+        wait = take_shared_turn(gap, longest_wait)
+    except SharedPaceUnavailable:
+        return reserve_turn(gap, longest_wait)
+    if wait is None:
+        raise NoPaceTurn(PACE_MESSAGE)
+    return wait
+
+
 # ----- a 429's delay -----
 
 
@@ -1739,7 +1752,7 @@ class GeminiProvider(Provider):
             raise ProviderTimeout("No time was left to ask the language model.")
         if self.seconds_between_calls > 0:
             # The wait for a turn leaves the backup its time, like the busy waits.
-            pace = reserve_turn(self.seconds_between_calls, timeout - self.keep_for_backup_seconds)
+            pace = take_turn(self.seconds_between_calls, timeout - self.keep_for_backup_seconds)
             if pace > 0:
                 rate_limit_wait(pace)
                 timeout = timeout - pace

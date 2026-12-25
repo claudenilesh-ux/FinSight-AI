@@ -29,14 +29,31 @@ The sample has one page, so search always finds its one chunk: the search scenar
 
 | Check | Budget | Measured (full run) |
 |---|---|---|
-| read p95, 10 users | ≤ 1,500 ms | 185–187 ms |
-| search p95, 5 users | ≤ 1,500 ms | 74–80 ms |
-| upload answer p95 | ≤ 2,000 ms | 118–119 ms |
-| upload processing | all ready within 120 s, none failed | 10 in 1.9 s |
+| read p95, 10 users | ≤ 1,500 ms | 42 ms |
+| search p95, 5 users | ≤ 1,500 ms | 49 ms |
+| upload answer p95 | ≤ 2,000 ms | 60 ms |
+| upload processing | all ready within 120 s, none failed | 10 in 1.8 s |
 
-Any error in a scenario also breaks its budget. The budgets are about 7 or more times the measured values on purpose: a CI machine can be twice as slow or shared, and a budget that fails by chance would soon be loosened (mistakes.md). They catch a real slowdown, such as a missing index or an extra query per row, not small changes. The script ends with `perf: N of 4 within budget` and exits 1 below 4.
+Any error in a scenario also breaks its budget. The budgets are far above the measured values on purpose: a CI machine can be twice as slow or shared, and a budget that fails by chance would soon be loosened (mistakes.md). They catch a real slowdown, such as a missing index or an extra query per row, not small changes. The script ends with `perf: N of 4 within budget` and exits 1 below 4.
 
-## One measured run
+## After spec 15a: several processes and a saved analysis
+
+Cloud container, 4 CPUs, Docker 29.10.2, 2026-12-25, one full run each. "Before" is the code of spec 14a's start (one process, everything worked out on every request).
+
+| | Before | 1 process | 2 processes (default) | 4 processes |
+|---|---|---|---|---|
+| Read, 10 users: requests per second | 80 | 197 | 433 | 424 |
+| Read, 10 users: p50 / p95 | 123 / 188 ms | 49 / 74 ms | 22 / 42 ms | 15 / 49 ms |
+| `/analysis` alone: p50 | 28 ms | 7 ms | 7 ms | 8 ms |
+| Search, 5 users: requests per second | 80 | 80 | 169 | 175 |
+| Memory of the `api` container | 110 MB | 112 MB | 247 MB | 455 MB |
+
+- **Saved analysis:** the ratios of a case are kept in Redis until the case, one of its documents or our own rules change (`backend/analysis_cache.py`). This run asks for the same case again and again, so nearly every request finds a saved analysis. The first request after a change still takes about 28 ms.
+- **Processes:** `API_PROCESSES` (1 to 4). Four were not faster than two here, because the test itself, nginx, PostgreSQL and Redis share the same 4 CPUs. Use more only on a computer with more CPUs.
+
+The two sections below are the measurements before these changes and explain why they were made.
+
+## One measured run (before spec 15a)
 
 Cloud container, 4 CPUs, Docker 29.9.3, Compose v5.7.1, 2026-12-24, `finsight-smoke` project, two full runs back to back:
 
@@ -51,9 +68,9 @@ Cloud container, 4 CPUs, Docker 29.9.3, Compose v5.7.1, 2026-12-24, `finsight-sm
 - Upload: answers p95 118–119 ms; 10 documents read in 1.9 s (about 310 per minute), 0 failed.
 - On the second run, setup waited 0.5 s for indexing: the first run's 10 uploads were already indexed. The worker has one indexing turn, and a job that finds it busy comes back 15 to 20 s later, so a run started while many documents are still being indexed can wait longer; setup allows 120 s.
 
-## The slowest path, and why
+## The slowest path, and why (before spec 15a)
 
-`/analysis` is the slowest endpoint: 27 ms alone against 5–6 ms for the other two, because it reads every document's figures and works out all ratios in Python on each request. But under load the bigger effect is **waiting, not work**: with 10 users, even the 5 ms endpoints take about 100 ms (p50), 20 times their time alone, while the total rate stays near 80–85 requests per second. The API runs as **one uvicorn process**, and Python runs one thread's code at a time, so requests queue behind each other, and the CPU-heavy `/analysis` calls hold the others up most. The numbers point to the next steps if more speed were needed: more API processes (`uvicorn --workers` or more `api` containers behind nginx), and caching the analysis per case until a document changes. Neither is done here; this spec only measures.
+`/analysis` is the slowest endpoint: 27 ms alone against 5–6 ms for the other two, because it reads every document's figures and works out all ratios in Python on each request. But under load the bigger effect is **waiting, not work**: with 10 users, even the 5 ms endpoints take about 100 ms (p50), 20 times their time alone, while the total rate stays near 80–85 requests per second. The API runs as **one uvicorn process**, and Python runs one thread's code at a time, so requests queue behind each other, and the CPU-heavy `/analysis` calls hold the others up most. The numbers point to the next steps if more speed were needed: more API processes (`uvicorn --workers` or more `api` containers behind nginx), and caching the analysis per case until a document changes. Both are done since spec 15a (above).
 
 ## Not measured
 

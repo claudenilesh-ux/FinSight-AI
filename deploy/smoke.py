@@ -1,4 +1,5 @@
-# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7; spec 03a, S8; spec 14a, S9).
+# Smoke checks for the whole app running in Docker (spec 12b, S1 to S7; spec 03a, S8;
+# spec 14a, S9; spec 15a, S10 and S11).
 #
 # Start the app in its own project first (never the "finsight" one), for example:
 #   FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 \
@@ -8,7 +9,7 @@
 # A person checking their own setup on the default ports:
 #   python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001
 #
-# It prints "pass" or "FAIL" for each check and "smoke: N of 9"; it exits 1 on any failure.
+# It prints "pass" or "FAIL" for each check and "smoke: N of 11"; it exits 1 on any failure.
 
 import argparse
 import subprocess
@@ -204,6 +205,7 @@ def s7_settings(client, options: Options):
     assert settings["DATABASE_URL"].endswith("@db:5432/finsight_app"), "DATABASE_URL is not db:5432/finsight_app"
     assert settings["REDIS_URL"] == "redis://redis:6379/4", "REDIS_URL is not redis://redis:6379/4"
     assert settings["LLM_PROMPTS_FOLDER"] == "", "LLM_PROMPTS_FOLDER is not empty"
+    assert settings.get("ANALYSIS_CACHE") == "on", "ANALYSIS_CACHE is not on"
 
 
 # Spec 03a: the worker image can read scanned pages (Tesseract's English data is found).
@@ -248,6 +250,47 @@ def s9_rate_limit(client, options: Options):
     assert general.status_code == 200, f"a normal request got {general.status_code}"
 
 
+# The number of GET /version requests the API has counted, over all its processes.
+def counted_version_requests(client, options: Options) -> float:
+    page = client.get(options.api + "/metrics")
+    assert page.status_code == 200, page.status_code
+    start = 'finsight_http_requests_total{method="GET",route="/version",status="2xx"} '
+    for line in page.text.splitlines():
+        if line.startswith(start):
+            return float(line[len(start):])
+    return 0.0
+
+
+# Spec 15a: each API process counts for itself, and /metrics adds them up. A new
+# connection for each request, so more than one process gets some of them.
+def s10_metrics_of_all_processes(client, options: Options):
+    before = counted_version_requests(client, options)
+    for number in range(20):
+        response = client.get(options.api + "/version", headers={"Connection": "close"})
+        assert response.status_code == 200, response.status_code
+    after = counted_version_requests(client, options)
+    assert after - before == 20, f"20 requests were counted as {after - before}"
+
+
+# Runs inside the api container: counts the processes that uvicorn started for requests.
+# The name is in two halves, so this script does not find itself.
+COUNT_PROCESSES = """
+from pathlib import Path
+found = 0
+for file in Path('/proc').glob('[0-9]*/cmdline'):
+    if b'spawn' + b'_main' in file.read_bytes():
+        found = found + 1
+print(found)
+"""
+
+
+# Spec 15a: the API runs with as many processes as API_PROCESSES says.
+def s11_api_processes(client, options: Options):
+    wanted = container_environment(options, "api")["API_PROCESSES"]
+    found = exec_in(options, "api", ["python", "-c", COUNT_PROCESSES])
+    assert found == wanted, f"{found} processes, not {wanted}"
+
+
 CHECKS = [
     ("S1 health through the API and the web", s1_health),
     ("S2 upload a statement and read current_ratio 1.10", s2_upload_and_ratios),
@@ -258,6 +301,8 @@ CHECKS = [
     ("S7 the app's own database, queue and settings", s7_settings),
     ("S8 the worker can read scanned pages (OCR)", s8_ocr_available),
     ("S9 the AI rate limit counts each visitor", s9_rate_limit),
+    ("S10 /metrics adds up all API processes", s10_metrics_of_all_processes),
+    ("S11 the API runs as API_PROCESSES processes", s11_api_processes),
 ]
 
 
