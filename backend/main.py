@@ -13,6 +13,7 @@
 #                  and the review's graph of agents and its critic (spec 08a)
 #   rag/           chunks, the search of a case's documents (spec 05) and answers to
 #                  questions with citations (spec 06)
+#   rate_limits/   how many requests one visitor may send in a minute (spec 14a)
 #   graph/         the knowledge graph of a case, built from the analysis (spec 13b)
 #   database/      the connection and the tables
 #   migrations/    the history of table changes
@@ -39,6 +40,7 @@ from ai.settings import read_settings, warn_if_prompts_folder_changed
 from database.connection import DATABASE_DOWN_ERRORS, database_is_reachable
 from jobs.queue import JobQueue
 from observability import metrics, tracing
+from rate_limits.settings import check_rate_limit_settings
 from routes.agent_runs import router as agent_runs_router
 from routes.ask import router as ask_router
 from routes.audit import router as audit_router
@@ -50,6 +52,7 @@ from routes.graph import router as graph_router
 from routes.memos import router as memos_router
 from routes.metrics import count_requests, read_queue_depth
 from routes.metrics import router as metrics_router
+from routes.rate_limit import limit_requests
 from routes.review_runs import router as review_runs_router
 from routes.search import router as search_router
 from routes.trends import router as trends_router
@@ -57,6 +60,8 @@ from routes.trends import router as trends_router
 # Check the language model settings now. A wrong value (for example LLM_PROVIDER=olama)
 # stops the API at start with a clear message, instead of failing later in a request.
 read_settings()
+# The same for the rate limits (spec 14a).
+check_rate_limit_settings()
 
 
 # Show the info lines of the ai package (one line per model call, spec 03 R7) in the
@@ -116,6 +121,9 @@ app.include_router(audit_router)
 # Spec 11c: GET /metrics for Prometheus, every request counted, and the queue depth
 # read from Redis on each scrape.
 app.include_router(metrics_router)
+# Spec 14a: too many requests from one visitor get 429. The middleware added last runs
+# first, so count_requests also counts the refused ones.
+app.middleware("http")(limit_requests)
 app.middleware("http")(count_requests)
 metrics.watch_queue_depth(read_queue_depth)
 

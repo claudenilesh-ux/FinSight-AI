@@ -48,6 +48,12 @@ os.environ["TRACING"] = ""
 # OCR for scanned pages always on (spec 03a, R6), so .env cannot switch it off.
 # Tests of OCR=off set it for themselves.
 os.environ["OCR"] = "on"
+# No rate limits (spec 14a, R14): the tests send many requests from one address.
+# Tests of the limits set them for themselves.
+os.environ["RATE_LIMIT_PER_MINUTE"] = ""
+os.environ["RATE_LIMIT_UPLOADS_PER_MINUTE"] = ""
+os.environ["RATE_LIMIT_AI_PER_MINUTE"] = ""
+os.environ["TRUSTED_PROXIES"] = ""
 
 # The tests never use your Redis database (0). The few tests that need a real Redis
 # use database 3; all other tests get the fake queue below.

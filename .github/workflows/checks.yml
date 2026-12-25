@@ -124,6 +124,8 @@ jobs:
       FINSIGHT_REDIS_PORT: "16379"
       FINSIGHT_WEB_PORT: "18080"
       FINSIGHT_API_PORT: "18001"
+      # The performance run sends hundreds of requests at once from one address (spec 14a).
+      RATE_LIMIT_PER_MINUTE: "100000"
     steps:
       - uses: actions/checkout@v7
         with:

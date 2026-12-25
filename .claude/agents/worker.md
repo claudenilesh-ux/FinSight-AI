@@ -27,7 +27,7 @@ Web tests, from `frontend/`: `npm test -- --watch=false`.
 
 Docker (spec 12b): never start, stop or `down -v` the default Compose project `finsight` (it is Nilesh's own data). Use only the smoke project and ports:
 
-    FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 docker compose -p finsight-smoke --profile app up -d --build --wait
+    FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 RATE_LIMIT_PER_MINUTE=100000 docker compose -p finsight-smoke --profile app up -d --build --wait
     python deploy/smoke.py
     docker compose -p finsight-smoke --profile app down -v
 

@@ -14,6 +14,7 @@ from starlette.routing import Match
 from jobs.settings import SettingsError, read_redis_url
 from observability import metrics, tracing
 from routes.common import reject_body
+from routes.rate_limit import REFUSED_GROUP_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,10 @@ def get_metrics() -> Response:
 # The route template of the request, such as "/cases/{case_id}/ask", never the path:
 # the path holds ids, and each id would make a new time series.
 def route_template(request: Request) -> str:
+    # Refused by the rate limit before a route was chosen (spec 14a, R12).
+    refused_group = request.scope.get(REFUSED_GROUP_KEY)
+    if refused_group is not None:
+        return "rate_limited_" + refused_group
     route = request.scope.get("route")
     if route is None:
         # FastAPI's own pages (/docs, /openapi.json) do not set scope["route"]: look

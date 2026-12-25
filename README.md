@@ -160,7 +160,7 @@ docker compose up -d --wait
 cd backend
 python -m pip install -r requirements.txt
 alembic upgrade head
-python -m uvicorn main:app --reload
+python -m uvicorn main:app --reload --no-proxy-headers
 ```
 
 API docs: http://127.0.0.1:8000/docs
@@ -347,6 +347,10 @@ Instead of Ollama, the app can use Google's Gemini API. In `.env` set `LLM_PROVI
 
 Asking for the same ratio explanation twice, or the same question over the same passages, no longer asks the model again: the second answer comes from Redis in a few milliseconds and costs no tokens. Each case has its own cached answers, a deleted document clears its case's answers, and an answer from the backup model is never cached. Each case may also use at most `CASE_DAILY_TOKEN_BUDGET` tokens a day (1,000,000 by default); after that its new model calls say "This case has used its daily model budget. Try again tomorrow." while other cases go on. Set `LLM_CACHE=off` to switch the cache off, and leave `CASE_DAILY_TOKEN_BUDGET` empty for no budget. The API log shows `model cache: result=hit` (or `miss`, `stored`, `rejected`) and `case budget:` lines. The `cache_budget` eval suite (`.venv/bin/python evals/run.py cache_budget`) measures both with the mock model in about a second.
 
+## Rate limits of the API (spec 14a)
+
+One visitor cannot flood the API. There is no login, so a visitor is an IP address, and it may send this many requests a minute: 300 in general, 60 uploads and 20 AI requests (questions, explanations, memo runs, reviews). The next one gets 429 "Too many requests. Please try again in a minute.", which the web app shows. The limits are `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_MINUTE` and `RATE_LIMIT_AI_PER_MINUTE` in `.env` (empty: no limit). The counts are in Redis, so several API processes share them; without Redis there is no limit, so a broken Redis never stops the app. Behind a proxy the visitor's address comes from `X-Forwarded-For`, which is believed only from `TRUSTED_PROXIES` (see [docs/deployment.md](docs/deployment.md)).
+
 ## See the app on a board (spec 11c)
 
 The API shows its numbers at http://localhost:8000/metrics and the worker at http://localhost:9101 (Prometheus text): requests and their latency by route, model calls by prompt, model and result, tokens, cost (0 for local models), cache hits, failovers, circuit breaker changes, budget refusals, jobs and the queue. To see them on a board:
@@ -401,7 +405,7 @@ Add this to Claude Desktop's `claude_desktop_config.json` (replace `<repo>` with
 
 What Claude Desktop reads through these tools (case names, ratios and document passages) is sent to Claude, so it leaves this computer: use only the fictional sample files, never real financial data.
 
-Then ask, for example, "Which FinSight cases are there?" or "What do the documents of the Dubai Star case say about bank facilities?". The server writes one `mcp tool:` line per call on stderr, never a question or a passage. The API's own access log does print each search question in its URL, so start the API with `uvicorn main:app --no-access-log` when you use the MCP server with real questions. `FINSIGHT_API_URL` is read from the environment, then `backend/.env`, then the `.env` next to this README. Its eval: `.venv/bin/python evals/run.py mcp`.
+Then ask, for example, "Which FinSight cases are there?" or "What do the documents of the Dubai Star case say about bank facilities?". The server writes one `mcp tool:` line per call on stderr, never a question or a passage. The API's own access log does print each search question in its URL, so start the API with `uvicorn main:app --no-access-log --no-proxy-headers` when you use the MCP server with real questions. `FINSIGHT_API_URL` is read from the environment, then `backend/.env`, then the `.env` next to this README. Its eval: `.venv/bin/python evals/run.py mcp`.
 
 ## Red-team suite and guards (spec 10a)
 
