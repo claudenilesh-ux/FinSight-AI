@@ -455,7 +455,7 @@ def test_a_posted_review_runs_in_the_job_and_shows_its_agents_and_memo(case_a, c
     assert detail["status"] == "completed"
     assert detail["stop_message"] == "The memo is drafted."
     assert detail["steps_used"] == 14
-    assert detail["prompt_version"] == "memo_writer v6"
+    assert detail["prompt_version"] == "memo_writer v7"
     assert detail["memo_id"] is not None
     agents = []
     for task in detail["agents"]:

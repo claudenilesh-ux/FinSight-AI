@@ -561,7 +561,7 @@ def test_a_task_keeps_its_first_successful_model_and_prompt(case_a):
     )
     step = StepRecord(2, "write_memo", {}, "ok", True, {}, 10, 1, 1, 5)
     save_review_step(
-        run_id, "writer", execution, step, 1, "model-b", "memo_writer v6", lease=None
+        run_id, "writer", execution, step, 1, "model-b", "memo_writer v7", lease=None
     )
     task = task_of(run_id, "writer")
     assert task["model"] == "model-a"
