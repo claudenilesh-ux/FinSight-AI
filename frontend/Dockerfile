@@ -13,6 +13,7 @@ RUN npm run build
 FROM nginx:1.30.9-alpine
 COPY --from=build /app/dist/finsight-web/browser /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/nginx.conf
+COPY nginx-pages.conf /etc/nginx/pages.conf
 # The image's own "nginx" user (101), never root.
 USER 101
 EXPOSE 8080

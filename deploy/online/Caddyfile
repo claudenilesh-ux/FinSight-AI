@@ -1,0 +1,49 @@
+# The public door of FinSight on a server (spec 15b): HTTPS and one shared password.
+# start-https.sh checks the settings first and fills in the values in {$...}.
+
+{
+	# No remote control of Caddy, and no attempt to install its test certificate.
+	admin off
+	skip_install_trust
+	servers {
+		protocols h1 h2
+	}
+}
+
+# A real host name gets a free certificate by itself, renewed by itself. "localhost" gets
+# a test certificate. Plain http:// requests are sent on to https://.
+{$SITE_ADDRESS} {
+	header {
+		# Browsers use only HTTPS for this address for the next 30 days.
+		Strict-Transport-Security "max-age=2592000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# Every address needs the shared password. Caddy gets only its hash.
+	basic_auth bcrypt "FinSight AI demo" {
+		{$DEMO_USER} {$DEMO_PASSWORD_HASH}
+	}
+
+	# A browser sends the shared password by itself, also when another website makes it
+	# send a request. So a request that changes something must come from our own pages.
+	# A program that is not a browser does not send this header.
+	@from_another_website {
+		not method GET HEAD OPTIONS
+		header Sec-Fetch-Site *
+		not header Sec-Fetch-Site same-origin
+		not header Sec-Fetch-Site none
+	}
+	respond @from_another_website "Requests from other websites are not allowed." 403
+
+	# Port 8081 of nginx is only for Caddy. Caddy writes the visitor's real address into
+	# X-Forwarded-For and drops what the visitor wrote there.
+	reverse_proxy web:8081 {
+		# Answers are streamed: pass each part on at once.
+		flush_interval -1
+		# The password stops here.
+		header_up -Authorization
+	}
+}

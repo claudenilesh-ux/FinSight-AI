@@ -1,6 +1,6 @@
 # Run FinSight with Docker (spec 12b)
 
-This runs the whole app (database, Redis, API, worker and web app) with one command. It is for trying FinSight and for demos on one computer; it is **not production-ready** (see the end).
+This runs the whole app (database, Redis, API, worker and web app) with one command. It is for trying FinSight and for demos, on your own computer or online with one shared password ([Put it online](#put-it-online-spec-15b)); it is **not ready for real client documents** (see the end).
 
 ## Start and stop
 
@@ -27,8 +27,10 @@ A plain `docker compose up -d --wait` (without `--profile app`) still starts onl
 | `api` | the FastAPI app (`start_api.py` starts `uvicorn` with 2 processes, no access log) | `127.0.0.1:8001` |
 | `worker` | reads pages, builds the search index, runs the agents (`arq worker.WorkerSettings`) | none |
 | `web` | nginx serving the Angular app; `/api/` goes to `api` | `127.0.0.1:8080` |
+| `https` (profile `online`) | Caddy: HTTPS and the shared password, then `web` | `80` and `443`, open to everyone |
+| `backup` (profile `online`) | a database backup every day | none |
 
-`api` and `worker` start only after `migrate` has finished without an error, and `web` only once `api` answers `/health`. All ports listen on 127.0.0.1 only. To change one (for example when 8080 is taken), set `FINSIGHT_WEB_PORT`, `FINSIGHT_API_PORT`, `FINSIGHT_DB_PORT` or `FINSIGHT_REDIS_PORT` in `.env`.
+`api` and `worker` start only after `migrate` has finished without an error, and `web` only once `api` answers `/health`. All ports of the `app` profile listen on 127.0.0.1 only. To change one (for example when 8080 is taken), set `FINSIGHT_WEB_PORT`, `FINSIGHT_API_PORT`, `FINSIGHT_DB_PORT` or `FINSIGHT_REDIS_PORT` in `.env`.
 
 Both images run as a normal user (`finsight`, uid 10001, for the backend; `nginx`, uid 101, for the web), and neither holds a `.env` file.
 
@@ -71,7 +73,60 @@ Tracing, a backup model and Prometheus scraping are not set up inside Docker.
 
 One address may send 300 requests a minute, 60 uploads and 20 AI requests (questions, explanations, memo runs, reviews). Above that the API answers 429 with `Retry-After`. The counts are in Redis, so several API processes share them; without Redis there is no limit.
 
-The API sees every request coming from nginx, so nginx adds the address it really saw to `X-Forwarded-For`, and the API believes that header only from `TRUSTED_PROXIES`. **With another proxy in front of nginx** (for HTTPS), add the address or name of that proxy, as nginx sees it: `TRUSTED_PROXIES=web,caddy`. Without it, all visitors count as that one proxy and share its limit.
+The API sees every request coming from nginx, so nginx adds the address it really saw to `X-Forwarded-For`, and the API believes that header only from `TRUSTED_PROXIES`. With the `online` profile, Caddy stands in front of nginx. It uses nginx's port 8081, which is not published and takes the visitor's address from the header Caddy writes, so `TRUSTED_PROXIES` stays as it is. **With a proxy of your own** in front of port 8080, add it as nginx sees it (`TRUSTED_PROXIES=web,my-proxy`); otherwise all visitors count as that one proxy and share its limit.
+
+## Put it online (spec 15b)
+
+The profile `online` adds two parts: `https` (Caddy: a secure address and one shared password) and `backup` (a database backup every day). It works on any Linux server with Docker; nothing depends on a hosting company. **Use sample companies only.**
+
+What you need:
+
+- a Linux server with Docker and its compose plugin, 2 CPUs, 4 GB of memory and 40 GB of disk, with ports 80 and 443 open to everyone and all other ports closed except SSH,
+- a web address (such as `demo.example.com`) whose DNS record points at the server.
+
+Steps on the server:
+
+```bash
+git clone https://github.com/claudenilesh-ux/FinSight-AI.git && cd FinSight-AI
+cp .env.example .env
+nano .env        # set POSTGRES_PASSWORD, SITE_ADDRESS and DEMO_PASSWORD
+docker compose --profile app --profile online up -d --build --wait
+```
+
+Open `https://demo.example.com`. The browser asks for the user (`demo`) and the password.
+
+- `SITE_ADDRESS` is only the host name: no `https://`, port or path. The certificate is free and renews itself.
+- `DEMO_PASSWORD` has 12 to 72 characters. Put it in single quotes when it has spaces, quotes, `$` or `#`: `DEMO_PASSWORD='two words $5'`.
+- **Always give both profiles**, for `up` and for `down`. With `--profile app` alone, `down` leaves `https` and `backup` running.
+- The page does not open? `docker compose --profile online logs https` shows why. Most often the web address does not point at the server yet; Caddy tries again by itself.
+- To change the password, edit `.env` and run the `up` command again.
+- To update: `git pull`, then the `up` command again, then `docker compose --profile online restart https backup` (Docker does not notice changes in the files these two read).
+
+### Backups
+
+A backup is made at the first start and then every 24 hours, in `backups/` (`finsight_app-20261225-103000.dump`, UTC time). The newest 14 are kept. `docker compose --profile online ps backup` says `unhealthy` when backups have stopped, and `docker compose --profile online logs backup` says why.
+
+**Copy them to another computer now and then**: backups on the server are lost together with the server. The files belong to root, so on your own computer:
+
+```bash
+ssh you@demo.example.com 'cd FinSight-AI && sudo tar -c backups' | tar -x
+```
+
+(`sudo` must not ask for a password for this; otherwise make the archive on the server first and copy it with `scp`.)
+
+To bring one back:
+
+```bash
+sh deploy/online/restore.sh backups/finsight_app-20261225-103000.dump
+```
+
+It loads the backup next to the current database and changes the two only when that worked. The app is away for a short time. The old database is kept, and the last line says how to remove it.
+
+### What it does not do
+
+- One shared password: no separate users, and the History tab cannot say who did something.
+- No protection against an attack from many computers, and no message to you when something stops.
+- With `DOCKER_LLM_PROVIDER=gemini`, everybody with the password uses your key. The limits are 20 AI requests a minute for each visitor and a daily token budget for each case.
 
 ## The MCP server and the Docker API
 
@@ -97,16 +152,17 @@ python deploy/smoke.py                       # 11 checks; "smoke: 11 of 11"
 docker compose -p finsight-smoke --profile app down -v
 ```
 
+`deploy/online_check.py` checks the online part the same way, with a test certificate for `localhost` (10 checks; the settings it needs are at the top of the file). It replaces the database while testing a restore, so it works only on the project `finsight-smoke`.
+
 The higher `RATE_LIMIT_PER_MINUTE` is for `deploy/perf.py`, which sends hundreds of requests at once from one address.
 
 `deploy/smoke.py` refuses the project `finsight` unless `--mine` is given. A person checking their own setup runs `python deploy/smoke.py --mine --project finsight --web http://127.0.0.1:8080 --api http://127.0.0.1:8001` (it creates two cases, and its last check uses up the AI requests of that minute).
 
-CI runs the same steps in the job "Docker app" on every pull request, then a short performance run against its budgets (`python deploy/perf.py --quick`; see [performance.md](performance.md)).
+CI runs the same steps in the job "Docker app" on every pull request, then a short performance run against its budgets (`python deploy/perf.py --quick`; see [performance.md](performance.md)) and the online checks.
 
-## Not production-ready
+## Not ready for real client documents
 
-- No TLS and no login: anyone who can reach the ports can use the app. The ports listen on 127.0.0.1 only for that reason.
+- Without the `online` profile there is no HTTPS and no password: anyone who can reach the ports can use the app. The ports listen on 127.0.0.1 only for that reason. With it there is one shared password, not a login for each person.
 - The rate limits count by address: people behind one office address share a limit, and an attack from many addresses is not stopped.
 - One computer: no scaling, no load balancer, no managed database.
-- nginx looks up the `api` container's address once, when it starts. If `api` is recreated, restart `web` too (`docker compose --profile app restart web`).
 - Images are built locally, not published to a registry.

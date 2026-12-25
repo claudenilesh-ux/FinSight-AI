@@ -1,15 +1,28 @@
 # This file tells Docker how to run FinSight.
 # The database and Redis only (for the local venv setup): docker compose up -d --wait
 # The whole app (spec 12b):  docker compose --profile app up -d --build --wait
+# On a server, with HTTPS, a password and backups (spec 15b):
+#   docker compose --profile app --profile online up -d --build --wait
 # Agents and CI use their own project and ports, never this one; see docs/deployment.md.
 
 name: finsight
+
+# Docker keeps at most 3 log files of 10 MB for each part of the app, so the logs never
+# fill the disk of a server (spec 15b).
+x-logging: &small-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   db:
     # PostgreSQL 17 with the pgvector extension 1.0.0 (spec 05: vector search).
     # The migration runs CREATE EXTENSION, which needs a superuser; POSTGRES_USER is one.
     image: pgvector/pgvector:1.0.0-pg17
+    # Comes back after the computer restarts, like the app itself.
+    restart: unless-stopped
+    logging: *small-logs
     environment:
       POSTGRES_USER: finsight
       POSTGRES_DB: finsight
@@ -30,6 +43,8 @@ services:
   # The job queue for the background worker (spec 04).
   redis:
     image: redis:7
+    restart: unless-stopped
+    logging: *small-logs
     # appendonly writes every change to disk, so queued jobs survive a restart.
     command: ["redis-server", "--appendonly", "yes"]
     ports:
@@ -145,6 +160,7 @@ services:
   api:
     build: ./backend
     profiles: ["app"]
+    logging: *small-logs
     environment:
       <<: *backend-environment
       # How many API processes answer requests, 1 to 4 (spec 15a).
@@ -176,6 +192,7 @@ services:
   worker:
     build: ./backend
     profiles: ["app"]
+    logging: *small-logs
     command: ["arq", "worker.WorkerSettings"]
     environment: *backend-environment
     extra_hosts:
@@ -196,6 +213,7 @@ services:
   web:
     build: ./frontend
     profiles: ["app"]
+    logging: *small-logs
     ports:
       - "127.0.0.1:${FINSIGHT_WEB_PORT:-8080}:8080"
     depends_on:
@@ -208,6 +226,67 @@ services:
       timeout: 5s
       retries: 40
 
+  # ---------- Going online (spec 15b), only with --profile online ----------
+
+  # The only part that visitors reach: HTTPS and the shared password, then nginx.
+  https:
+    image: caddy:2.11.9
+    profiles: ["online"]
+    entrypoint: ["sh", "/online/start-https.sh"]
+    environment:
+      # Never ":?": Compose checks a required variable even when this profile is off.
+      # start-https.sh refuses to start without them.
+      SITE_ADDRESS: ${SITE_ADDRESS:-}
+      DEMO_USER: ${DEMO_USER:-demo}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+    ports:
+      # No 127.0.0.1 here: everyone may knock on this door.
+      - "${ONLINE_HTTP_PORT:-80}:80"
+      - "${ONLINE_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/online:/online:ro
+      # The certificates, so a restart does not ask for new ones.
+      - caddy-data:/data
+    # Checking many guessed passwords can never take more than one CPU.
+    cpus: 1.0
+    logging: *small-logs
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "443"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  # A database backup every day (deploy/online/backup.sh). Healthy means: the newest
+  # backup is new enough.
+  backup:
+    image: pgvector/pgvector:1.0.0-pg17
+    profiles: ["online"]
+    entrypoint: ["sh", "/online/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: finsight
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      BACKUP_EVERY_HOURS: ${BACKUP_EVERY_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - ./deploy/online:/online:ro
+      - ${BACKUP_FOLDER:-./backups}:/backups
+    logging: *small-logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "sh", "/online/backup.sh", "healthy"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
 volumes:
   db-data:
   redis-data:
+  caddy-data:

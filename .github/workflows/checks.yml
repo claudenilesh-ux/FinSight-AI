@@ -115,7 +115,8 @@ jobs:
     name: Docker app
     runs-on: ubuntu-latest
     # Builds the images, starts the whole app, runs deploy/smoke.py (spec 12b) and a short
-    # performance run against its budgets (spec 12c).
+    # performance run against its budgets (spec 12c), then the checks for going online
+    # (spec 15b).
     timeout-minutes: 30
     env:
       # Its own project and ports, as every automated run (docs/deployment.md).
@@ -126,6 +127,13 @@ jobs:
       FINSIGHT_API_PORT: "18001"
       # The performance run sends hundreds of requests at once from one address (spec 14a).
       RATE_LIMIT_PER_MINUTE: "100000"
+      # Going online, on this runner only, with a test certificate. Not a real password:
+      # it only has the characters that are easy to get wrong.
+      SITE_ADDRESS: localhost
+      DEMO_PASSWORD: "a test $password #1"
+      ONLINE_HTTP_PORT: "18081"
+      ONLINE_HTTPS_PORT: "18443"
+      BACKUP_FOLDER: /tmp/finsight-backups
     steps:
       - uses: actions/checkout@v7
         with:
@@ -147,9 +155,13 @@ jobs:
         run: python deploy/smoke.py
       - name: Performance budgets (short run, spec 12c)
         run: python deploy/perf.py --quick
+      - name: Add HTTPS, the password and the backups (spec 15b)
+        run: docker compose --profile app --profile online up -d --wait --wait-timeout 300
+      - name: Checks for going online
+        run: python deploy/online_check.py
       - name: Show the logs
         if: failure()
-        run: docker compose -p finsight-smoke --profile app logs --no-color
+        run: docker compose -p finsight-smoke --profile app --profile online logs --no-color
       - name: Stop and remove the smoke project
         if: always()
-        run: docker compose -p finsight-smoke --profile app down -v
+        run: docker compose -p finsight-smoke --profile app --profile online down -v
