@@ -107,6 +107,9 @@ class GatewayResult:
     # A cached answer (spec 11b) has 0 attempts and 0 tokens.
     attempts: int = 0
     cached: bool = False
+    # How many earlier attempts could not be read (broken or cut-off JSON, a wrong shape):
+    # nobody knows what the model wanted to say there.
+    unreadable_attempts: int = 0
 
 
 class ModelOutputError(Exception):
@@ -654,6 +657,7 @@ def generate_in_span(
     tokens_out = 0
     last_result = None
     attempts_made = 0
+    unreadable_attempts = 0
 
     for number in range(1, MAX_ATTEMPTS + 1):
         # Wait before trying again, but only if there is time left after the wait.
@@ -695,6 +699,8 @@ def generate_in_span(
         tokens_in = tokens_in + attempt.tokens_in
         tokens_out = tokens_out + attempt.tokens_out
         last_result = attempt.result
+        if attempt.result == INVALID_OUTPUT:
+            unreadable_attempts = unreadable_attempts + 1
         if settings.case_daily_token_budget is not None:
             answer_cache.add_tokens(case_id, attempt.tokens_in + attempt.tokens_out)
 
@@ -710,6 +716,7 @@ def generate_in_span(
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 attempts=attempts_made,
+                unreadable_attempts=unreadable_attempts,
             )
         if attempt.quota_used_up:
             # The daily quota is used up: the same today, so stop now and say why.

@@ -53,6 +53,7 @@ from agents.review_store import (
     Lease,
     LeaseLost,
     end_task,
+    risks_refused_before,
     save_review_step,
     start_task,
     steps_spent,
@@ -127,7 +128,8 @@ class AgentEnd:
     pages_read: list = field(default_factory=list)  # [[document_id, page], ...]
     draft: list | None = None  # the writer's sections (as JSON), else None
     problems: list = field(default_factory=list)  # the critic's problems, else []
-    # The risk analyst: True when at least one submit_risks was refused on the way
+    # The risk analyst: True when at least one submit_risks was refused on the way, or
+    # may have been (an answer after it opened a page could not be read)
     risks_refused: bool = False
     # The pages it opened with get_page, [[document_id, page], ...]: fewer than
     # pages_read, which also has pages seen only as a search result
@@ -459,6 +461,10 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
     if isinstance(result, str):
         return result
 
+    # Before a page is open there is nothing to quote, so nothing can have been lost.
+    if result.unreadable_attempts > 0 and len(context.opened_pages) > 0:
+        ex.risks_refused = True
+
     action = result.output
     arguments = validated_review_arguments(action)
 
@@ -554,6 +560,9 @@ def run_tool_agent(
         started_real=time.monotonic(),
         lease=lease,
     )
+    if agent == "risk_analyst":
+        # Also a refusal of an execution that a crash interrupted (spec 08b).
+        ex.risks_refused = risks_refused_before(run_id)
     try:
         reason = nothing_left_stop(run_limits)
         if reason is None:

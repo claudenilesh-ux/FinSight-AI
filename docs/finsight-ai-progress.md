@@ -837,11 +837,11 @@ For a Gemini rerun, `LLM_TIMEOUT_SECONDS=90` lets an attempt wait out a per-minu
 
 **A review that finds no risks (small fix, 2026-12-25).** A multi-agent review whose risk analyst found nothing used to end `finished_incomplete`, with no memo. Now it completes, and "From the documents" says "The risk analyst found no credit risks in the parts of the documents that it read.", citing each page it opened.
 - **Python writes that sentence, never a model** (`agents/claims.py`, `NO_RISKS_TEMPLATE`). The writer is asked only for the other two sections (`memo_writer` v4), and the critic refuses the sentence in any other run.
-- **"Found nothing" is not "failed".** It counts only when the risk analyst finished, opened at least one page that has text (a search result alone is not enough), and had no `submit_risks` refused on the way, by the tool or by the gateway's check. Otherwise the review still ends `finished_incomplete`, or `agent_stopped` when the agent itself stopped (`agents/review_graph.py`, `pages_without_risks_of`).
+- **"Found nothing" is not "failed".** It counts only when the risk analyst finished, opened at least one page that has text (a search result alone is not enough), and had no `submit_risks` refused on the way, by the tool or by the gateway's check, nor by the tool before a crash that the review was resumed from. An answer that could not be read (broken or cut-off JSON) after a page was opened counts as refused. Otherwise the review still ends `finished_incomplete`, or `agent_stopped` when the agent itself stopped (`agents/review_graph.py`, `pages_without_risks_of`).
 - **A person may keep the sentence, but not write it** into a memo or change its pages (`routes/memos.py`): it says what the risk analyst did.
 - `risk_analyst` v4 no longer says that a memo needs a quote; it still asks for one when a page has such a line.
 - The single memo agent is unchanged: without a line from a document it still ends `finished_incomplete`.
-- Known gaps: an answer that was broken JSON and then became an empty list on the retry is not seen as a refused risk (its text cannot be read). A long page is cut at 2,000 characters for the risk analyst, which is why the sentence speaks of "the parts" it read. Not yet run with a real model.
+- Known gaps: a refusal by the gateway's check, or an unreadable answer, is not remembered across a crash (only the tool's refusals are saved as steps). A long page is cut at 2,000 characters for the risk analyst, which is why the sentence speaks of "the parts" it read. Not yet run with a real model.
 - Tests: `test_review_no_risks.py`, `test_claims.py`, `test_memo_api.py`, `test_review_isolation.py`; eval row B of `multi_agent`.
 
 ## Traces in Jaeger

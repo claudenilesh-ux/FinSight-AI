@@ -366,6 +366,19 @@ def tokens_spent(run_id: UUID, agent: str) -> int:
         return int(session.scalar(statement))
 
 
+# True when an earlier step of the run (any execution of the risk analyst) was a refused
+# submit_risks.
+def risks_refused_before(run_id: UUID) -> bool:
+    statement = select(func.count(AgentStepRow.id)).where(
+        AgentStepRow.run_id == run_id,
+        AgentStepRow.agent == "risk_analyst",
+        AgentStepRow.tool == "submit_risks",
+        AgentStepRow.outcome == "refused",
+    )
+    with Session(engine) as session:
+        return session.scalar(statement) > 0
+
+
 # The steps of every execution of the agent in this run (spec 08b: a resumed agent's
 # step limit counts the steps of its interrupted executions too).
 def steps_spent(run_id: UUID, agent: str) -> int:

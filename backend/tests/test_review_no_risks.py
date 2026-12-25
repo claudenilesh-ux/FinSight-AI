@@ -9,10 +9,19 @@ import json
 import pytest
 
 from agents.claims import NO_RISKS_TEMPLATE
+from agents.review_graph import pages_without_risks_of
 from ai.providers import MockProvider, ProviderAnswer, read_data_from_prompt
 from test_agent_loop import case_a  # noqa: F401 (fixtures)
 from test_review_graph import memos_of, review
-from test_review_loop import action, clock, run_row, steps_of, task_of  # noqa: F401 (fixtures)
+from test_review_loop import (  # noqa: F401 (fixtures)
+    ScriptProvider,
+    action,
+    clock,
+    run_one,
+    run_row,
+    steps_of,
+    task_of,
+)
 
 SEARCH = action("search_documents", {"query": "bank facilities"})
 NO_RISKS = action("submit_risks", {"claims": []})
@@ -33,7 +42,10 @@ class RiskScriptProvider(MockProvider):
     ):
         if prompt.startswith("# risk_analyst v"):
             answer = self.risk_answers.pop(0)
-            return ProviderAnswer(text=json.dumps(answer), tokens_in=50, tokens_out=5, model="mock")
+            text = answer
+            if not isinstance(answer, str):
+                text = json.dumps(answer)
+            return ProviderAnswer(text=text, tokens_in=50, tokens_out=5, model="mock")
         real = super().complete(prompt, schema, timeout, attempt, answer_tokens, context_tokens)
         if prompt.startswith("# memo_writer v"):
             self.writer_data.append(read_data_from_prompt(prompt))
@@ -116,6 +128,37 @@ def test_an_empty_list_after_a_badly_shaped_risk_is_not_no_risks(clock, case_a):
     assert len(steps) == 3
     assert provider.risk_answers == []
     assert_incomplete(run_id, state)
+
+
+# A quote cut off at the answer limit cannot be read, so nobody knows what it said.
+def test_an_empty_list_after_a_cut_off_answer_is_not_no_risks(clock, case_a):  # noqa: F811
+    cut_off = json.dumps(risk(case_a["trading"], "Late payments of the largest customer."))[:60]
+    provider = RiskScriptProvider([SEARCH, read(case_a["trading"]), cut_off, NO_RISKS])
+    run_id, state = review(case_a["case_id"], provider)
+    assert provider.risk_answers == []
+    assert_incomplete(run_id, state)
+
+
+# Before a page is open there was nothing to quote: a broken first answer changes nothing.
+def test_a_broken_answer_before_any_page_changes_nothing(clock, case_a):  # noqa: F811
+    provider = RiskScriptProvider(['{"tool": ', SEARCH, read(case_a["trading"]), NO_RISKS])
+    run_id, state = review(case_a["case_id"], provider)
+    assert state["stop_reason"] == "completed"
+
+
+# A crash after the refusal: the next execution of the same run still knows about it.
+def test_a_refusal_before_a_crash_still_counts(clock, case_a):  # noqa: F811
+    refused = risk(case_a["trading"], "The loan is approved.")
+    first = ScriptProvider([SEARCH, read(case_a["trading"]), refused, "stop"])
+    run_id, end = run_one("risk_analyst", case_a["case_id"], first)
+    assert end.reason != "completed"
+    assert steps_of(run_id, "risk_analyst")[2]["outcome"] == "refused"
+
+    second = ScriptProvider([read(case_a["trading"]), NO_RISKS])
+    run_id, end = run_one("risk_analyst", case_a["case_id"], second, run_id=run_id)
+    assert end.reason == "completed"
+    assert end.risks_refused is True
+    assert pages_without_risks_of(end) == []
 
 
 # A search shows pages, but only get_page opens one.
