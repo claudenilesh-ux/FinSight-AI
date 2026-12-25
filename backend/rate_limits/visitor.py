@@ -106,6 +106,11 @@ def find_visitor(peer: str | None, forwarded_lines: list[str]) -> str:
     peer_address = parse_address(peer)
     if peer_address is None:
         return UNKNOWN
+    # Without the header there is nothing to read, so no proxy name is looked up. The
+    # container's own health check has no header and runs before nginx exists: a slow name
+    # service must not make it fail.
+    if len(forwarded_lines) == 0:
+        return visitor_name(peer_address)
     proxies = read_trusted_proxies()
     if not is_trusted_proxy(peer_address, proxies):
         return visitor_name(peer_address)

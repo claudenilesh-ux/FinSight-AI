@@ -323,6 +323,17 @@ def test_a_proxy_name_is_looked_up_again_after_ten_seconds(monkeypatch, caplog):
     assert find_visitor("172.18.0.6", ["203.0.113.7"]) == "172.18.0.6"
 
 
+# The health check in Docker runs before nginx exists; it must not wait for the lookup.
+def test_a_request_without_the_header_looks_up_no_name(monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXIES", "web")
+
+    def no_lookup(name):
+        raise AssertionError("looked up " + name)
+
+    monkeypatch.setattr(visitor, "look_up", no_lookup)
+    assert find_visitor("127.0.0.1", []) == "127.0.0.1"
+
+
 def test_a_made_up_header_does_not_help_through_the_api(clock, monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_AI_PER_MINUTE", "2")
     monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.2")
