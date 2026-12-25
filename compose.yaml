@@ -149,6 +149,12 @@ services:
       LLM_PROMPTS_FOLDER: ""
       # Keep a case's calculated ratios until a document changes (spec 15a): on or off.
       ANALYSIS_CACHE: ${ANALYSIS_CACHE:-on}
+      # Search sorting (spec 15c): none, lexical or cross_encoder. The model of
+      # cross_encoder is downloaded once into the volume reranker-model.
+      RERANKER: ${DOCKER_RERANKER:-none}
+      RERANKER_MODEL: ${RERANKER_MODEL:-}
+      RERANKER_CACHE_FOLDER: /models/reranker
+      RERANK_TIMEOUT_SECONDS: ${RERANK_TIMEOUT_SECONDS:-10}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -175,6 +181,8 @@ services:
       - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${FINSIGHT_API_PORT:-8001}:8000"
+    volumes:
+      - reranker-model:/models/reranker
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -195,6 +203,8 @@ services:
     logging: *small-logs
     command: ["arq", "worker.WorkerSettings"]
     environment: *backend-environment
+    volumes:
+      - reranker-model:/models/reranker
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -290,3 +300,4 @@ volumes:
   db-data:
   redis-data:
   caddy-data:
+  reranker-model:

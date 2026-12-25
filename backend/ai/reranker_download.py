@@ -18,7 +18,7 @@ def main() -> None:
     print(f"Downloading the reranker model {model} into {folder} ...")
     download_reranker_model(model, folder)
     print(f"Done. The reranker model {model} is in {folder}.")
-    print("Set RERANKER=cross_encoder in .env to use it.")
+    print("To use it, set RERANKER=cross_encoder in .env (in Docker: DOCKER_RERANKER).")
 
 
 if __name__ == "__main__":

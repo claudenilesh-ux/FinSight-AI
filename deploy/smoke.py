@@ -33,6 +33,8 @@ NOT_A_PDF = "The file is not a PDF."
 TOO_BIG = "The file is larger than 10 MB."
 TEN_MIB = 10 * 1024 * 1024
 WAIT_SECONDS = 60
+# Where the containers keep the search sorting model (spec 15c).
+MODEL_FOLDER = "/models/reranker"
 NO_SUCH_CASE = "00000000-0000-4000-8000-000000000000"
 
 
@@ -205,7 +207,11 @@ def s7_settings(client, options: Options):
     assert settings["DATABASE_URL"].endswith("@db:5432/finsight_app"), "DATABASE_URL is not db:5432/finsight_app"
     assert settings["REDIS_URL"] == "redis://redis:6379/4", "REDIS_URL is not redis://redis:6379/4"
     assert settings["LLM_PROMPTS_FOLDER"] == "", "LLM_PROMPTS_FOLDER is not empty"
-    assert settings.get("ANALYSIS_CACHE") == "on", "ANALYSIS_CACHE is not on"
+    # A person checking their own setup (--mine) may have chosen another value for these two.
+    assert settings.get("ANALYSIS_CACHE") in ["on", "off"], "ANALYSIS_CACHE is not on or off"
+    rerankers = ["none", "lexical", "cross_encoder"]
+    assert settings.get("RERANKER") in rerankers, f"RERANKER is not one of {rerankers}"
+    assert settings.get("RERANKER_CACHE_FOLDER") == MODEL_FOLDER, f"RERANKER_CACHE_FOLDER is not {MODEL_FOLDER}"
 
 
 # Spec 03a: the worker image can read scanned pages (Tesseract's English data is found).
@@ -291,6 +297,19 @@ def s11_api_processes(client, options: Options):
     assert found == wanted, f"{found} processes, not {wanted}"
 
 
+# Spec 15c: the search sorting model can be downloaded by the normal user, and what one
+# container saves in the volume is there for the other.
+def s12_model_folder(client, options: Options):
+    test_file = f"{MODEL_FOLDER}/smoke-test"
+    exec_in(options, "api", ["touch", test_file])
+    try:
+        exec_in(options, "worker", ["ls", test_file])
+    finally:
+        exec_in(options, "worker", ["rm", test_file])
+    folder = container_environment(options, "api").get("HF_HOME", "")
+    assert folder.startswith(MODEL_FOLDER + "/"), f"HF_HOME is {folder!r}"
+
+
 CHECKS = [
     ("S1 health through the API and the web", s1_health),
     ("S2 upload a statement and read current_ratio 1.10", s2_upload_and_ratios),
@@ -303,6 +322,7 @@ CHECKS = [
     ("S9 the AI rate limit counts each visitor", s9_rate_limit),
     ("S10 /metrics adds up all API processes", s10_metrics_of_all_processes),
     ("S11 the API runs as API_PROCESSES processes", s11_api_processes),
+    ("S12 the folder of the search sorting model", s12_model_folder),
 ]
 
 
