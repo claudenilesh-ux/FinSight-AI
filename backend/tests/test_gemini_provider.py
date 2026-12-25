@@ -100,6 +100,30 @@ def waits(monkeypatch):
     return found
 
 
+# ---------- The seed of the repeated evals ----------
+
+
+@pytest.mark.parametrize("text, seed", [("", 42), ("142", 142), ("0", 0)])
+def test_the_eval_seed_reaches_the_request(monkeypatch, text, seed):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("LLM_FALLBACK_PROVIDER", "")
+    monkeypatch.setenv("GEMINI_API_KEY", TEST_KEY)
+    monkeypatch.setenv("EVAL_GEMINI_SEED", text)
+    provider = ai.providers.main_provider(read_settings())
+    first = provider.request_body("p", SCHEMA)
+    retry = provider.request_body("p", SCHEMA, attempt=2)
+    assert first["generationConfig"]["seed"] == seed
+    assert retry["generationConfig"]["seed"] == seed + 2
+
+
+@pytest.mark.parametrize("text", ["-1", "1.5", "many", "1000000", "\u0664"])
+def test_a_wrong_eval_seed_is_refused(monkeypatch, text):
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("EVAL_GEMINI_SEED", text)
+    with pytest.raises(SettingsError, match="EVAL_GEMINI_SEED"):
+        read_settings()
+
+
 # ---------- R2: the request ----------
 
 

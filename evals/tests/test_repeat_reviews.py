@@ -1,12 +1,13 @@
 # The repeated reviews (evals/repeat_reviews.py), without a real model or a database.
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
 import repeat_reviews
 import run
-from ai.gateway import ModelOutputError
+from ai.gateway import ModelOutputError, ModelQuotaUsedUpError
 from ai.providers import ProviderAnswer
 from multi_agent import NO_RISKS_TEXT
 
@@ -117,3 +118,122 @@ def test_the_command_runs_only_with_a_real_model():
     assert chosen == ("gemini", ["review_repeats"])
     with pytest.raises(SystemExit):
         run.choose_suites(["review_repeats"])
+    # Ollama's repeats would be copies.
+    with pytest.raises(SystemExit):
+        run.choose_suites(["review_repeats", "--provider", "ollama"])
+
+
+# ---------- A seed for each repeat, and the daily quota ----------
+
+
+def test_each_repeat_has_its_own_seeds():
+    used = []
+    for number in range(1, repeat_reviews.MOST_REPEATS + 1):
+        seed = repeat_reviews.seed_of(number)
+        used = used + [seed, seed + 2, seed + 3]
+    assert used[0] == 42
+    assert len(set(used)) == len(used)
+
+
+class FakeWorker:
+    def __init__(self, env: dict):
+        self.env = env
+        self.stopped = False
+
+    def log(self) -> str:
+        return ""
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+# A state whose workers are fakes; `workers` lists every worker that was started.
+def state_with_workers(workers: list):
+    state = repeat_reviews.MultiAgentState("gemini")
+
+    def make_worker(env: dict, log_name: str) -> FakeWorker:
+        # Two workers at once could both take the review.
+        assert workers[-1].stopped
+        workers.append(FakeWorker(env))
+        return workers[-1]
+
+    workers.append(FakeWorker({}))
+    state.make_worker = make_worker
+    state.use_worker(workers[0])
+    return state
+
+
+def finished_record() -> dict:
+    return {"memo": memo_with(["The line is secured."]), "run": {"agents": [], "stop_reason": "completed"}}
+
+
+def quota_record() -> dict:
+    agents = [{"agent": "risk_analyst", "stop_reason": "model_quota"}]
+    return {"memo": None, "run": {"agents": agents, "stop_reason": "agent_stopped"}}
+
+
+# review_and_record answers with these records in order.
+def fake_reviews(monkeypatch, records: list) -> None:
+    def next_record(api, state, label, case_key):
+        return records.pop(0)
+
+    monkeypatch.setattr(repeat_reviews.multi_agent, "review_and_record", next_record)
+
+
+def test_each_review_runs_in_a_worker_with_its_own_seed(monkeypatch):
+    monkeypatch.setenv("EVAL_REVIEW_REPEATS", "3")
+    workers = []
+    state = state_with_workers(workers)
+    fake_reviews(monkeypatch, [finished_record(), finished_record(), finished_record()])
+    repeat_reviews.repeated_reviews(None, state, "A", repeat_reviews.verdict_of_a)
+    seeds = []
+    for worker in workers[1:]:
+        seeds.append(worker.env["EVAL_GEMINI_SEED"])
+    assert seeds == ["42", "142", "242"]
+
+
+def test_a_used_up_quota_stops_the_repeats_and_the_later_rows(monkeypatch, capsys):
+    monkeypatch.setenv("EVAL_REVIEW_REPEATS", "5")
+    state = state_with_workers([])
+    records = [finished_record(), finished_record(), quota_record(), finished_record()]
+    fake_reviews(monkeypatch, records)
+    with pytest.raises(AssertionError, match="NOT RUN: 3 of 5 repeats"):
+        repeat_reviews.repeated_reviews(None, state, "A", repeat_reviews.verdict_of_a)
+    assert "seed 142: finished" in capsys.readouterr().out
+    # The next row starts no review at all.
+    with pytest.raises(AssertionError, match="NOT RUN: case N"):
+        repeat_reviews.repeated_reviews(None, state, "N", repeat_reviews.verdict_of_n)
+    assert len(records) == 1
+
+
+def test_a_wrong_memo_before_the_quota_still_counts(monkeypatch):
+    monkeypatch.setenv("EVAL_REVIEW_REPEATS", "5")
+    state = state_with_workers([])
+    wrong = finished_record()
+    wrong["memo"] = memo_with([NO_RISKS_TEXT])
+    fake_reviews(monkeypatch, [wrong, quota_record()])
+    with pytest.raises(AssertionError, match="1 wrong memos"):
+        repeat_reviews.repeated_reviews(None, state, "A", repeat_reviews.verdict_of_a)
+
+
+def test_the_percent_lines_use_the_seeds_and_stop_at_the_quota(monkeypatch):
+    monkeypatch.setenv("EVAL_REVIEW_REPEATS", "3")
+    monkeypatch.setenv("EVAL_GEMINI_SEED", "")
+    seeds = []
+
+    def fake_provider(name):
+        seeds.append(run.os.environ["EVAL_GEMINI_SEED"])
+        return None
+
+    def fake_verdict(provider):
+        if len(seeds) == 2:
+            raise ModelQuotaUsedUpError("used up")
+        return "finished"
+
+    monkeypatch.setattr(repeat_reviews, "real_model_provider", fake_provider)
+    monkeypatch.setattr(repeat_reviews, "verdict_of_percent_lines", fake_verdict)
+    state = SimpleNamespace(provider="gemini")
+    with pytest.raises(AssertionError, match="NOT RUN: 2 of 3 repeats"):
+        repeat_reviews.percent_lines(None, state)
+    assert seeds == ["42", "142"]
+    assert run.os.environ["EVAL_GEMINI_SEED"] == ""
