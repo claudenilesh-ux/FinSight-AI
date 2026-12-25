@@ -570,10 +570,15 @@ LINE = "The bank holds a pledge over the warehouse stock."
 @pytest.fixture
 def no_risk_lines(monkeypatch):
     monkeypatch.setattr(agents.tools, "risk_lines_of_case", no_lines)
+    monkeypatch.setattr(agents.tools, "has_unchecked_document", every_document_checked)
 
 
 def no_lines(session, context) -> list:
     return []
+
+
+def every_document_checked(session, context) -> bool:
+    return False
 
 
 def test_no_risk_is_accepted(no_risk_lines):

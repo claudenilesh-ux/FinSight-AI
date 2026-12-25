@@ -19,6 +19,7 @@ PHRASES = [
     ("needs no placeholder", "document_placeholder"),
     ("open a page with get_page", "no_page_opened"),
     ("the documents have the lines in results", "risk_lines_left"),
+    ("could not be searched yet", "document_unchecked"),
     ("leaves out a number of its cited page", "lost_number"),
     ("gives a number that its cited pages do not", "wrong_number"),
     ("may cite only pages", "risk_citation"),

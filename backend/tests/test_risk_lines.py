@@ -36,6 +36,10 @@ RISK_LINES = [
     "The five largest customers owe 46% of the amounts due.",
     "OVERDUE   RECEIVABLES 5,000",
     "More than 60 days past due   0   48,000",
+    "More than 60 days past due   48,000   -",
+    "Note 5. The bank loan is secured by a mortgage over the warehouse.",
+    "5. The covenant is tested once a year.",
+    "Guarantees 75,000",
 ]
 
 PLAIN_LINES = [
@@ -49,6 +53,13 @@ PLAIN_LINES = [
     "More than 60 days past due   0.00   0",
     "More than 60 days past due   -",
     "Client list",
+    "Overdue receivables 0",
+    "Overdue receivables   AED 0   AED 0",
+    "Overdue receivables -",
+    "Past due more than 90 days 0",
+    "Guarantees: none",
+    "5. Bank facilities and covenants",
+    "Contingent liabilities and guarantees",
 ]
 
 
@@ -65,3 +76,19 @@ def test_a_plain_line_is_not_a_risk_line(line):
 def test_a_page_gives_only_a_few_lines():
     page = "Overdue   1,000\nPlain line\n" * 5
     assert risk_lines_of(page) == ["Overdue 1,000"] * MOST_LINES_PER_PAGE
+
+
+@pytest.mark.parametrize(
+    "page, line",
+    [
+        ("The loan is secured\nby the company's stock.", "The loan is secured by the company's stock."),
+        ("Payments past\n\ndue 5,000", "Payments past due 5,000"),
+    ],
+)
+def test_a_risk_phrase_over_two_lines_is_found(page, line):
+    assert risk_lines_of(page) == [line]
+
+
+# The amount of the next row does not make a zero row a risk.
+def test_two_plain_rows_are_not_joined():
+    assert risk_lines_of("Overdue receivables 0\nShort-term loan 180,000") == []

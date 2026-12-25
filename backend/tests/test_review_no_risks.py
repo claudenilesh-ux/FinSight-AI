@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 
 from agents.claims import NO_RISKS_TEMPLATE
 from agents.review_graph import pages_without_risks_of
-from agents.tools import RISK_LINES_LEFT
+from agents.tools import DOCUMENTS_UNREAD, RISK_LINES_LEFT
 from ai.providers import MockProvider, ProviderAnswer, read_data_from_prompt
 from database.connection import engine
-from database.tables import PageRow
+from database.tables import DocumentRow, PageRow
 from test_agent_loop import (  # noqa: F401 (fixtures)
     add_sample,
     case_a,
@@ -305,3 +305,18 @@ def test_another_cases_risk_lines_are_not_used(clock, clean_case, case_a):  # no
     run_id, state = review(clean_case["case_id"], provider)
     assert state["stop_reason"] == "completed"
     assert summaries_of(run_id)[1] == {"accepted": True, "claims": 0}
+
+
+# A document whose indexing failed was never checked: it may hold a guarantee.
+@pytest.mark.parametrize("change", [{"search_status": "failed"}, {"status": "failed"}])
+def test_a_document_that_was_not_searched_stops_no_risks(clock, clean_case, change):  # noqa: F811
+    with Session(engine) as session:
+        document = session.get(DocumentRow, clean_case["profit"])
+        for name, value in change.items():
+            setattr(document, name, value)
+        session.commit()
+    answers = [read(clean_case["balance"])] + [NO_RISKS] * 6
+    run_id, state = review(clean_case["case_id"], RiskScriptProvider(answers))
+    assert summaries_of(run_id)[1]["problems"] == [DOCUMENTS_UNREAD]
+    assert state["stop_reason"] == "agent_stopped"
+    assert memos_of(run_id) == []

@@ -1154,6 +1154,36 @@ def show_risk_lines(session: Session, context: RunContext, lines: list[dict]) ->
     )
 
 
+DOCUMENTS_UNREAD = (
+    "a document of this case could not be searched yet, so an empty list proves nothing: "
+    "submit a risk line of a page you did read"
+)
+
+
+# True when a document of the case could not be checked for risk lines: not read, not
+# indexed, or not known to be this company's. Another company's document does not count.
+def has_unchecked_document(session: Session, context: RunContext) -> bool:
+    case = session.get(CaseRow, context.case_id)
+    if case is None:
+        return False
+    allowed, not_searchable = searchable_documents(session, case, context.embedder.model)
+    for document in not_searchable:
+        if document.reason != "other_company":
+            return True
+    return False
+
+
+# Only says that a document is missing, never which one or what it holds.
+def documents_unread() -> ToolOutcome:
+    problems = [DOCUMENTS_UNREAD]
+    return ToolOutcome(
+        result={"accepted": False, "problems": problems},
+        summary={"accepted": False, "problems": problems},
+        outcome="tool_error",
+        progress_keys=[],
+    )
+
+
 # What is still missing before an empty list may mean "no risks"; None when nothing is.
 def too_early_for_no_risks(session: Session, context: RunContext) -> ToolOutcome | None:
     pages = pages_still_to_open(context)
@@ -1162,6 +1192,8 @@ def too_early_for_no_risks(session: Session, context: RunContext) -> ToolOutcome
     lines = risk_lines_of_case(session, context)
     if len(lines) > 0:
         return show_risk_lines(session, context, lines)
+    if has_unchecked_document(session, context):
+        return documents_unread()
     return None
 
 

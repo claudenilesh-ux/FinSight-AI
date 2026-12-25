@@ -735,6 +735,8 @@ def run_multi_agent_suite(provider: str = "mock") -> list[bool]:
 # of repeat_reviews.py). Never part of a mock run or of the gate.
 def run_review_repeats(provider: str) -> list[bool]:
     LOG_FOLDER.mkdir(exist_ok=True)
+    # percent_lines calls the writer in this process, with the same prompts as the worker.
+    use_run_prompts_in_this_process()
     state = multi_agent.MultiAgentState(provider)
     env = multi_agent.worker_env(provider, "normal")
     api_log = LOG_FOLDER / "review-repeats-api.log"

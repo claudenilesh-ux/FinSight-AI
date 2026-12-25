@@ -6,6 +6,7 @@ import pytest
 
 import repeat_reviews
 import run
+from ai.gateway import ModelOutputError
 from ai.providers import ProviderAnswer
 from multi_agent import NO_RISKS_TEXT
 
@@ -94,6 +95,21 @@ def test_a_cut_percentage_is_sent_back_with_the_problem():
     assert repeat_reviews.verdict_of_percent_lines(writer) == "finished"
     assert "leaves out a number" in writer.prompts[1]
     assert repeat_reviews.verdict_of_percent_lines(FakeWriter([CUT] * 3)) == "unfinished"
+
+
+# The critic refuses digits, so the writer gets another try, as in a review.
+def test_a_draft_with_digits_is_sent_back():
+    writer = FakeWriter([repeat_reviews.PERCENT_LINES, GOOD])
+    assert repeat_reviews.verdict_of_percent_lines(writer) == "finished"
+    assert "has a digit" in writer.prompts[1]
+
+
+def test_an_unusable_answer_is_one_unfinished_run(monkeypatch):
+    def no_usable_answer(provider, state):
+        raise ModelOutputError("no usable answer", 3)
+
+    monkeypatch.setattr(repeat_reviews, "draft_of", no_usable_answer)
+    assert repeat_reviews.verdict_of_percent_lines(None) == "unfinished"
 
 
 def test_the_command_runs_only_with_a_real_model():

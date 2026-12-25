@@ -15,6 +15,7 @@
 # Only for a real model: the mock gives the same answer every time.
 
 import os
+from decimal import Decimal
 from uuid import UUID
 
 import agent
@@ -22,12 +23,13 @@ import multi_agent
 from multi_agent import NO_RISKS_TEXT, CUT_NUMBER, MultiAgentState, document_texts
 from real_model import real_model_provider
 
-from agents.claims import page_number_problems, risks_in_words
+from agents.claims import Facts, check_section, page_number_problems, risks_in_words
 from agents.ready_claims import limit_claim, loan_claim
 from agents.review_agents import AGENT_PROMPTS, CRITIC_ROUNDS, WRITER_ANSWER_TOKENS, WRITER_CONTEXT_TOKENS
 from agents.review_loop import MemoDraft, check_draft_shape
 from agents.review_prompts import build_writer_data
-from ai.gateway import ANSWER_CHECK_FAILED, generate
+from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, generate
+from validations.results import Analysis
 
 DEFAULT_REPEATS = 5
 MOST_REPEATS = 10
@@ -154,12 +156,35 @@ def draft_of(provider, state: dict) -> list[dict]:
     return draft
 
 
+# The critic's checks of the document section: the usual claim checks (no digits, words
+# from the page) and the numbers of the lines.
+def percent_problems(claims: list[dict]) -> list[str]:
+    facts = Facts(
+        analysis=Analysis(figures=[], ratios=[], warnings=[]),
+        company_name="Dubai Star Trading LLC",
+        currency="AED",
+        requested_amount=Decimal("100000"),
+        loan_months=36,
+        allowed_pages={PERCENT_PAGE: "\n".join(PERCENT_LINES)},
+    )
+    found = check_section("document_findings", claims, facts, "agent")
+    found = found + page_number_problems(claims, facts.allowed_pages)
+    problems = []
+    for problem in found:
+        problems.append("From the documents: " + problem)
+    return problems
+
+
 # Up to three drafts, as in a review: the check names what is wrong with each one.
 def verdict_of_percent_lines(provider) -> str:
     state = percent_state()
-    pages = {PERCENT_PAGE: "\n".join(PERCENT_LINES)}
     for round_number in range(1, CRITIC_ROUNDS + 1):
-        draft = draft_of(provider, state)
+        try:
+            draft = draft_of(provider, state)
+        except ModelOutputError:
+            # No usable answer: a review would end without a memo.
+            print(f"          round {round_number}: no usable answer")
+            return "unfinished"
         claims = []
         for section in draft:
             if section["section"] == "document_findings":
@@ -168,10 +193,8 @@ def verdict_of_percent_lines(provider) -> str:
         for claim in claims:
             texts.append(claim["template"])
         print(f"          round {round_number}: {texts}")
-        problems = []
-        for problem in page_number_problems(claims, pages):
-            problems.append("From the documents: " + problem)
-        if len(claims) > 0 and len(problems) == 0:
+        problems = percent_problems(claims)
+        if len(problems) == 0:
             joined = " ".join(texts).lower()
             for words in PERCENT_WORDS:
                 if words not in joined:

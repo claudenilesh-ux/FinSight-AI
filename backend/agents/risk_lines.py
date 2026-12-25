@@ -42,51 +42,98 @@ RISK_WORDS = [
 ]
 RISK_PATTERN = re.compile("|".join(RISK_WORDS))
 
-# "Note 5. Bank facilities and covenants" only names a topic.
-NOTE_HEADING = re.compile(r"note \d+[.:)]? ")
-NUMBER = re.compile(r"\d[\d,.]*")
-# What a table writes for "nothing".
+# "Note 5. " or "5. " in front of a heading or a sentence.
+NUMBERING = re.compile(r"(note )?\d+[.:)]? (?=[a-z])")
+# A line of only these words names a topic ("Bank facilities and covenants"); it says
+# nothing about the company.
+TOPIC_WORDS = [
+    "and", "or", "of", "the", "other", "bank", "facilities", "facility", "loans", "borrowings",
+    "covenants", "covenant", "guarantees", "guarantee", "collateral", "security", "contingent",
+    "contingencies", "liabilities", "commitments", "legal", "claims", "proceedings",
+    "litigation", "disputes", "past", "due", "overdue", "receivables", "balances", "largest",
+    "main", "customers",
+]  # fmt: skip
+
+# The amounts at the end of a table row: numbers, what a table writes for "nothing", and
+# currency codes between them.
+NUMBER = re.compile(r"\(?\d[\d,.]*\)?%?")
 NOTHING_SIGNS = ["-", "–", "—", "nil", "none"]
+CURRENCIES = ["aed", "usd", "eur", "gbp", "sar", "inr"]
 
 # What one answer shows the model: enough to choose from, and small in the prompt.
 MOST_LINES = 6
 MOST_LINES_PER_PAGE = 2
 
 
-# True for a table row whose amounts are all zero: "More than 60 days past due   0".
-#   after  the text of the line behind the risk word
-def has_only_zero_amounts(after: str) -> bool:
-    if after.strip() in NOTHING_SIGNS:
-        return True
-    numbers = NUMBER.findall(after)
-    if len(numbers) == 0:
-        return False
-    # Words behind the risk word mean a sentence, not a table row.
-    if re.search(r"[a-z]", after) is not None:
-        return False
-    for number in numbers:
-        if number.strip("0,.") != "":
+# True for a table row whose amounts are all zero: "Overdue receivables   0   -".
+def has_only_zero_amounts(text: str) -> bool:
+    found_amount = False
+    for word in reversed(text.split(" ")):
+        if word in CURRENCIES:
+            continue
+        if word in NOTHING_SIGNS:
+            found_amount = True
+            continue
+        if NUMBER.fullmatch(word) is None:
+            break
+        if word.strip("(0,.)%") != "":
+            return False
+        found_amount = True
+    return found_amount
+
+
+def is_heading(text: str) -> bool:
+    for word in text.split(" "):
+        if word.strip(".,:") not in TOPIC_WORDS:
             return False
     return True
 
 
-def is_risk_line(line: str) -> bool:
+# Small letters, single spaces, and no "Note 5." in front.
+def plain_text(line: str) -> str:
     text = unicodedata.normalize("NFKC", line).lower()
     text = " ".join(text.split())
-    if NOTE_HEADING.match(text) is not None:
+    numbering = NUMBERING.match(text)
+    if numbering is not None:
+        text = text[numbering.end() :]
+    return text
+
+
+def is_risk_line(line: str) -> bool:
+    text = plain_text(line)
+    if RISK_PATTERN.search(text) is None:
         return False
-    match = RISK_PATTERN.search(text)
-    if match is None:
+    if is_heading(text):
         return False
-    return not has_only_zero_amounts(text[match.end() :])
+    return not has_only_zero_amounts(text)
+
+
+# True when a risk phrase starts on one line and ends on the next: "The loan is secured"
+# and "by the company's stock."
+def is_wrapped_risk(line: str, next_line: str) -> bool:
+    first = plain_text(line)
+    both = first + " " + plain_text(next_line)
+    for match in RISK_PATTERN.finditer(both):
+        if match.start() < len(first) < match.end():
+            return not is_heading(both) and not has_only_zero_amounts(both)
+    return False
 
 
 # The risk lines of one page, at most MOST_LINES_PER_PAGE.
 def risk_lines_of(page_text: str) -> list[str]:
-    lines = []
+    page_lines = []
     for line in page_text.splitlines():
-        if len(lines) == MOST_LINES_PER_PAGE:
+        if line.strip() != "":
+            page_lines.append(" ".join(line.split()))
+
+    found = []
+    for position, line in enumerate(page_lines):
+        if len(found) == MOST_LINES_PER_PAGE:
             break
         if is_risk_line(line):
-            lines.append(" ".join(line.split()))
-    return lines
+            found.append(line)
+            continue
+        next_lines = page_lines[position + 1 : position + 2]
+        if len(next_lines) == 1 and is_wrapped_risk(line, next_lines[0]):
+            found.append(line + " " + next_lines[0])
+    return found
