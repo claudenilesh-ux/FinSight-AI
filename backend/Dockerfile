@@ -23,6 +23,14 @@ COPY . .
 # Run as a normal user, never root.
 RUN groupadd --gid 10001 finsight \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin finsight
+
+# The folder for the search sorting model (spec 15c). compose.yaml puts a volume here,
+# which takes over this owner, so the normal user can download into it.
+RUN mkdir -p /models/reranker && chown finsight:finsight /models/reranker
+# The download library's own files go there too, and it sends no usage statistics.
+ENV HF_HOME=/models/reranker/huggingface \
+    HF_HUB_DISABLE_TELEMETRY=1
+
 USER finsight
 
 EXPOSE 8000

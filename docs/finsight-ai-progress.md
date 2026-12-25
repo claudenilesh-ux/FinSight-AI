@@ -33,7 +33,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | Embeddings | 🟡 Partial: mock and Ollama (`nomic-embed-text`) through the gateway; the real model not yet run |
 | Vector database | ✅ Implemented: pgvector 1.0.0, HNSW index, `chunks` table |
 | RAG pipeline | ✅ Implemented: chunking, indexing, hybrid search, answers with citations and abstention (spec 06); the real model not yet run |
-| Hybrid search and reranking | 🟡 Implemented: hybrid search with RRF and a reranker (spec 06b); the real cross-encoder is measured on the Mac only |
+| Hybrid search and reranking | 🟡 Implemented: hybrid search with RRF and a reranker (spec 06b); the real cross-encoder is measured on the Mac only; it can be used in Docker too (spec 15c, real model there not yet run) |
 | Knowledge graph of a case | ✅ Verified: ratio → figures → pages → files and back, built in Python from the analysis, compared with plain search (spec 13b); drawn in the case's Knowledge graph tab (spec ui-02) |
 | LLM integration | 🟡 Partial: gateway with mock and Ollama; ratio explanations and answers to questions, checked by Python |
 | AI tool calling | 🟡 Partial: one agent with five tools and a JSON action through the gateway, bounded by steps, time and tokens (spec 07); a multi-agent review with per-agent tool allow-lists and limits (spec 08a) that resumes from PostgreSQL checkpoints after a crash (spec 08b); the real model not yet run |
@@ -1108,7 +1108,16 @@ What it does, in plain words: one more word in the start command (`--profile onl
 
 Evidence (cloud container, 2026-12-25): `deploy/online_check.py` 10 of 10 in the real Docker app with a test certificate (O1 to O10 in the spec), and the checks fail when their part is broken on purpose. A test of the backup script found a real problem before it was used: a file name with a time in the future would have made a new backup every moment and deleted the good ones; such names are now ignored. The build verifier broke restores on purpose (lost connection, Ctrl-C twice, a removed container); after the fixes the app always runs again, with either the old data or the full backup.
 
+## Search sorting in Docker
+
+Spec `specs/15c-reranker-in-docker.md`. One spec check.
+
+What it does, in plain words: the small free model that puts the best search results first can now be used in the Docker app too. One command downloads it into a Docker volume, one setting switches it on.
+
+Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can write to the model's folder, and the worker sees what the API saved); `DOCKER_RERANKER=lexical` gives scores; `cross_encoder` with no model answers in the normal order with `reranker_failed: true`; a wrong value stops the API with its message. **Open:** the download and a real sorted search in Docker on the Mac, with times and memory.
+
 ## Known gaps
+- Search sorting in Docker (spec 15c): the real model has not run in Docker yet, so its time and memory there are unknown; each API process and the worker load their own copy; the first search of a process is slower.
 - Going online (spec 15b): never run on a real server or with a real certificate; one shared password, so no separate users and no names in the History tab; password guessing is slowed (one CPU, bcrypt) but not blocked; backups stay on the same server until somebody copies them, and nobody is told when they stop (only `docker compose ps` shows it); visitors over IPv6 may share one rate limit, so the guide says to use an IPv4 record only.
 - Several API processes (spec 15a): each process has its own circuit breakers, so a model that is down is found out once per process; `/trends` and the graph's own work are not saved; Prometheus's process and Python metrics are not shown with several processes; an analysis that is running while its document is deleted can leave that file's figures in Redis for up to a day (never shown).
 - Knowledge graph tab (spec ui-02): between about 1,240 and 1,400 px of window width the two longest figure names are cut with "…" (the whole name is in the tooltip and the panel); the tab does not refresh by itself while files are being read ("Load again" does); the older screenshots in `docs/screenshots/` were taken before this tab existed.

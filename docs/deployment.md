@@ -57,6 +57,7 @@ The containers do **not** read `.env` as a whole. They get only the keys listed 
 | `DOCKER_EMBEDDING_PROVIDER` | `mock` | `ollama` for real embeddings |
 | `DOCKER_OLLAMA_URL` | `http://host.docker.internal:11434` | Ollama running on this computer, as the containers see it |
 | `OLLAMA_MODEL`, `OLLAMA_EMBED_MODEL` | `llama3.2:3b`, `nomic-embed-text` | the Ollama models |
+| `DOCKER_RERANKER` | `none` | `cross_encoder` puts the best search results first with a free local model (see below) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | empty | needed for `gemini` |
 | `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_UPLOADS_PER_MINUTE`, `RATE_LIMIT_AI_PER_MINUTE` | `300`, `60`, `20` | the most requests one address may send in a minute; empty means no limit |
 | `API_PROCESSES` | `2` | how many API processes answer requests, 1 to 4; about one per CPU, each about 120 MB of memory |
@@ -68,6 +69,18 @@ With `gemini` and no key, the API and the worker stop at start with the settings
 Changing the embedding provider changes the vectors, so upload the documents again afterwards.
 
 Tracing, a backup model and Prometheus scraping are not set up inside Docker.
+
+## Better search order (spec 15c)
+
+A small free model can sort the search results, so the passages that really answer a question come first. Download it once (about 80 MB, from Hugging Face):
+
+```bash
+docker compose --profile app run --build --rm --no-deps api python -m ai.reranker_download
+```
+
+Then set `DOCKER_RERANKER=cross_encoder` in `.env` and run the usual start command. The model is kept in the Docker volume `reranker-model`, so it stays after `down` and an update (`down -v` deletes it). It runs inside the containers: nothing is sent anywhere, and a search never downloads anything.
+
+Each API process and the worker load the model on their first search, so that search is slower and each of them needs more memory (not measured in Docker yet). If the model is missing or too slow, search still answers in the normal order, with `"reranker_failed": true`.
 
 ## Rate limits (spec 14a)
 
@@ -148,7 +161,7 @@ Agents and CI never use the default project `finsight`, and never run `down -v` 
 ```bash
 FINSIGHT_DB_PORT=15433 FINSIGHT_REDIS_PORT=16379 FINSIGHT_WEB_PORT=18080 FINSIGHT_API_PORT=18001 RATE_LIMIT_PER_MINUTE=100000 \
   docker compose -p finsight-smoke --profile app up -d --build --wait
-python deploy/smoke.py                       # 11 checks; "smoke: 11 of 11"
+python deploy/smoke.py                       # 12 checks; "smoke: 12 of 12"
 docker compose -p finsight-smoke --profile app down -v
 ```
 
