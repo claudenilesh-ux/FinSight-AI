@@ -73,7 +73,41 @@ PERCENTAGE = re.compile(r"(\d{1,3})(?:\.(\d{1,2}))?")
 # The signs before a negative number: "-5%", "(5%)".
 NEGATIVE_SIGNS = ["-", "\u2212", "\u2013", "("]
 # The number given twice in "twelve (12) months".
-NUMBER_IN_BRACKETS = re.compile(r"([a-z]+)(\s*\((\d+)\))")
+NUMBER_IN_BRACKETS = re.compile(r"([a-z]+)(\s*\((\d{1,3})\))")
+# The one given with its unit in "ten percent (10%)" or "sixty days (60 days)".
+UNIT_IN_BRACKETS = re.compile(
+    r"\s*\(\s*(\d{1,3}(?:\.\d{1,2})?)\s*(%|per\s+cent|percent|days?|weeks?|months?|years?)\s*\)"
+)
+# How far back the same number may start before such a bracket.
+MOST_CHARACTERS_BEFORE_BRACKET = 100
+# A year or a "000" heading after a currency is no amount: "All amounts in AED 2025".
+NO_AMOUNT = re.compile(r"(19|20)\d\d|0+")
+# More words that name a value the engine works out, or one close to it.
+ENGINE_WORDS = [
+    "margin",
+    "margins",
+    "ratio",
+    "ratios",
+    "profit",
+    "profits",
+    "revenue",
+    "revenues",
+    "sales",
+    "turnover",
+    "income",
+    "earnings",
+    "loan",
+    "loans",
+    "debt",
+    "debts",
+    "borrowings",
+    "equity",
+    "assets",
+    "liabilities",
+    "receivables",
+    "coverage",
+    "cover",
+]
 # The most tokens one number may have before its unit ("one hundred and twenty point five").
 MOST_NUMBER_TOKENS = 8
 
@@ -131,13 +165,21 @@ def percentage_name(text: str) -> str | None:
 # The text with the "(12)" of "twelve (12)" as spaces, so every position stays the same.
 def without_double_numbers(text: str) -> str:
     for match in NUMBER_IN_BRACKETS.finditer(text):
-        number = int(match.group(3))
-        if number > 999:
-            continue
-        last_word = number_name(number).replace("-", " ").split(" ")[-1]
+        last_word = number_name(int(match.group(3))).replace("-", " ").split(" ")[-1]
         if last_word == match.group(1):
             spaces = " " * len(match.group(2))
             text = text[: match.start(2)] + spaces + text[match.end(2) :]
+    for match in UNIT_IN_BRACKETS.finditer(text):
+        name = percentage_name(match.group(1))
+        if name is None:
+            continue
+        repeated = name.replace("-", " ").split(" ") + [one_unit(match.group(2))]
+        before = text[max(0, match.start() - MOST_CHARACTERS_BEFORE_BRACKET) : match.start()]
+        words = []
+        for word in TOKEN.findall(before):
+            words.append(one_unit(word))
+        if words[-len(repeated) :] == repeated:
+            text = text[: match.start()] + " " * len(match.group()) + text[match.end() :]
     return text
 
 
@@ -155,18 +197,33 @@ def lower_letter(match) -> str:
 
 
 # True when the number at `position` is the second part of a longer one: the 60 of
-# "30-60 days" or of "30 to 60 days".
+# "30-60 days", "30 to 60 days" or "30 days to 60 days".
 def is_second_part(tokens: list[Token], position: int) -> bool:
-    if position >= 1 and is_number(tokens[position - 1].text):
-        return True
-    if position < 2 or tokens[position - 1].text not in JOINING_WORDS:
+    before = position - 1
+    if before >= 1 and tokens[before].text in JOINING_WORDS:
+        before = before - 1
+    if before >= 1 and tokens[before].text in UNITS:
+        before = before - 1
+    return before >= 0 and is_number(tokens[before].text)
+
+
+# True when another number follows the unit at `position`: the 5 of "5%-10%", of "5% to
+# 10%" and of a table row "5% 10%".
+def is_first_part(words: list[str], position: int) -> bool:
+    after = position + 1
+    if after < len(words) - 1 and words[after] in JOINING_WORDS:
+        after = after + 1
+    if after >= len(words) - 1 or not is_number(words[after]):
         return False
-    return is_number(tokens[position - 2].text)
+    return words[after + 1] in UNITS
 
 
-# True when the number at `position` has a sign or a bracket right before it.
+# True when the number has a sign or a bracket before it, also with spaces between.
 def is_negative(text: str, token: Token) -> bool:
-    return token.start > 0 and text[token.start - 1] in NEGATIVE_SIGNS
+    position = token.start - 1
+    while position >= 0 and text[position].isspace():
+        position = position - 1
+    return position >= 0 and text[position] in NEGATIVE_SIGNS
 
 
 # The name of the number at `position` when it is a whole length of time or a percentage
@@ -177,10 +234,15 @@ def name_of_number(text: str, tokens: list[Token], position: int) -> str | None:
         return None
     if is_second_part(tokens, position) or is_negative(text, tokens[position]):
         return None
+    following = []
+    for token in tokens[position + 1 : position + 5]:
+        following.append(token.text)
+    if is_first_part(following, 0):
+        return None
     unit = tokens[position + 1].text
     if unit == PERCENT:
         return percentage_name(number)
-    if unit in TIME_UNITS and number.isdigit() and int(number) < 1000:
+    if unit in TIME_UNITS and number.isdigit() and len(number) <= 3:
         return number_name(int(number))
     return None
 
@@ -222,9 +284,13 @@ def names_an_engine_value(line: str) -> bool:
     if len(ratio_aliases_in(normalise(line))) > 0:
         return True
     words = words_of(line)
-    for name in FIGURES:
-        if len(places_of(name.split("_"), words)) > 0:
+    for word in ENGINE_WORDS:
+        if word in words:
             return True
+    for name, labels in FIGURES.items():
+        for label in [name.replace("_", " ")] + labels:
+            if len(places_of(words_of(label), words)) > 0:
+                return True
     return False
 
 
@@ -301,15 +367,28 @@ def number_is_lost(words: list[str], unit: int, page: list[str]) -> bool:
     return lost
 
 
-# True when the line has "of AED from" and the page has "of AED" only before a number.
-def amount_is_lost(words: list[str], currency: int, page: list[str]) -> bool:
+# True when the token after a currency is its amount: a number on the same line that is
+# no year and no "000" heading.
+def is_amount(page_text: str, page: list[Token], position: int) -> bool:
+    if position >= len(page) or not is_number(page[position].text):
+        return False
+    if NO_AMOUNT.fullmatch(page[position].text) is not None:
+        return False
+    return "\n" not in page_text[page[position - 1].end : page[position].start]
+
+
+# True when the line has "of AED from" and the page has "of AED" only before an amount.
+def amount_is_lost(words: list[str], currency: int, page_text: str) -> bool:
     if currency + 1 < len(words) and is_number(words[currency + 1]):
         return False
+    page = tokens_in_words(page_text)
+    page_words = []
+    for token in page:
+        page_words.append(token.text)
     first = max(currency - 1, 0)
     lost = False
-    for place in places_of(words[first : currency + 1], page):
-        after = place + currency - first + 1
-        if after >= len(page) or not is_number(page[after]):
+    for place in places_of(words[first : currency + 1], page_words):
+        if not is_amount(page_text, page, place + currency - first + 1):
             return False
         lost = True
     return lost
@@ -331,7 +410,7 @@ def number_problem(line: str, page_text: str) -> str | None:
     words = words_of(line)
     page = words_of(page_text)
     for position, word in enumerate(words):
-        if word in CURRENCIES and amount_is_lost(words, position, page):
+        if word in CURRENCIES and amount_is_lost(words, position, page_text):
             return NUMBER_LOST
         if word not in LOST_UNITS:
             continue
@@ -345,13 +424,59 @@ def number_problem(line: str, page_text: str) -> str | None:
     return None
 
 
-# The line without the lengths of time and percentages that the page gives in the same
-# words, so the number word check (claims.py) looks only at the others. A percentage in a
-# line that names a ratio or a figure of the engine always stays.
+# True when the words are one plain number right before a unit: "forty-six" or "seven
+# point five" before "percent", "one hundred and eighty" before "days". Not "four point
+# seven five last year" or "two million a year".
+def is_plain_number(words: list[str], unit: str) -> bool:
+    if unit == PERCENT and "point" in words:
+        point = words.index("point")
+        decimals = words[point + 1 :]
+        if len(decimals) < 1 or len(decimals) > 2:
+            return False
+        for word in decimals:
+            if word not in DIGIT_NAMES:
+                return False
+        return " ".join(words[:point]) in NAMES_TO_100
+    if unit == PERCENT:
+        return " ".join(words) in NAMES_TO_100
+    return " ".join(words) in NAMES_TO_999
+
+
+# Every name Python can write, with spaces between its words.
+def names_up_to(last: int) -> list[str]:
+    names = []
+    for number in range(last + 1):
+        names.append(number_name(number).replace("-", " "))
+    return names
+
+
+DIGIT_NAMES = names_up_to(9)
+NAMES_TO_100 = names_up_to(100)
+NAMES_TO_999 = names_up_to(999)
+
+
+# True when the whole line is on the page, word for word, and does not start or end inside
+# a longer number ("five percent" of "five percent to ten percent").
+def is_whole_on_page(words: list[str], page: list[str]) -> bool:
+    for place in places_of(words, page):
+        after = place + len(words)
+        starts_inside = place > 0 and is_number(page[place]) and is_number(page[place - 1])
+        ends_inside = page[after - 1] in UNITS and is_first_part(page, after - 1)
+        if not starts_inside and not ends_inside:
+            return True
+    return False
+
+
+# The line without the lengths of time and percentages that Python can check, so the
+# number word check (claims.py) looks only at the others. The whole line must be on the
+# page, so a number cannot move from one customer to another, and the number must be a
+# plain one. A percentage in a line that names a ratio or a figure of the engine always
+# stays.
 def without_page_numbers(line: str, page_text: str) -> str:
-    tokens = tokens_in_words(line)
     words = words_of(line)
-    page = words_of(page_text)
+    if not is_whole_on_page(words, words_of(page_text)):
+        return line
+    tokens = tokens_in_words(line)
     no_percentages = names_an_engine_value(line)
     text = ""
     done = 0
@@ -359,7 +484,9 @@ def without_page_numbers(line: str, page_text: str) -> str:
         if word not in UNITS or (word == PERCENT and no_percentages):
             continue
         start = number_start(words, position)
-        if start is None or not page_gives_number(words, start, position, page):
+        if start is None or not is_plain_number(words[start:position], word):
+            continue
+        if start > 0 and words[start - 1] in CURRENCIES:
             continue
         text = text + line[done : tokens[start].start] + " "
         done = tokens[position].end

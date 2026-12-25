@@ -53,6 +53,9 @@ def claim(template: str) -> dict:
         ("Sales grew (5%) then", "Sales grew (5%) then", "Sales grew (5%) then"),
         ("Owes 30-60%", "Owes 30-60%", "Owes 30-60%"),
         ("Sales grew 250%", "Sales grew 250%", "Sales grew 250%"),
+        ("Owes 5%-10% of it", "Owes 5%-10% of it", "Owes 5%-10% of it"),
+        ("Owes 5% to 10% of it", "Owes 5% to 10% of it", "Owes 5% to 10% of it"),
+        ("It fell - 5% then", "It fell - 5% then", "It fell - 5% then"),
         # Ratio values come from the engine only (hard rule 2).
         ("Net profit margin is 25%.", "Net profit margin is 25%.", "Net profit margin is 25%."),
         ("Gearing is 25%.", "Gearing is 25%.", "Gearing is 25%."),
@@ -119,6 +122,24 @@ def test_every_number_python_writes_passes_the_checks(number):
         ("The net profit margin is twenty-five percent.", "The net profit margin is 25%."),
         ("Gearing is twenty-five percent.", "Gearing is 25%."),
         ("Revenue fell by twenty-five percent.", "Revenue fell by 25%."),
+        # The PR 54 review: other names of the engine's values, a ratio value or an
+        # amount before a time unit, another customer's percentage, a part of a range.
+        ("Profit for the year fell by twenty-five percent.", "Profit for the year fell by 25%."),
+        ("Gross margin was twenty-five percent.", "Gross margin was 25%."),
+        ("Short-term loan rose twenty-five percent.", "Short-term loan rose 25%."),
+        (
+            "Debt service coverage was four point seven five last year.",
+            "Debt service coverage was four point seven five last year.",
+        ),
+        ("Rent is AED two million a year.", "Rent is AED two million a year."),
+        (
+            "Customer A owes twelve percent of the balance",
+            "Customer A owes 46% of the balance. Customer B owes 12% of the balance.",
+        ),
+        ("Interest of five percent", "Interest of 5%-10% a year"),
+        ("Interest of five percent", "Interest of 5% to 10% a year"),
+        ("Interest of five percent", "Interest of five percent to ten percent a year"),
+        ("The rate changed five percent in winter", "The rate changed - 5% in winter"),
         ("It covers two times the balance.", "It covers 2 times the balance."),
         # One checked percentage does not let another number through.
         ("They owe ten percent and AED five million.", "They owe 10% and AED five million."),
@@ -244,3 +265,32 @@ def test_every_line_of_an_aging_table_may_be_quoted():
     assert in_words("More than 90 days past due 75,000", page) == "More than 90 days past due 75,000"
     for name in ["thirty", "sixty", "ninety"]:
         assert page_number_problems([claim(f"More than {name} days past due")], pages) == []
+
+
+# The PR 54 review: Python refuses to read more than 4,300 digits as one number.
+@pytest.mark.parametrize("ending", [" days", "%", ")", "% (" + "9" * 5000 + "%)"])
+def test_a_very_long_number_on_the_page_is_no_error(ending):
+    page = "They wait. Ref (" + "9" * 5000 + ending
+    assert section_problems("They wait.", page) == []
+    assert in_words("They wait.", page) == "They wait."
+    assert page_number_problems([claim("They wait.")], {(DOCUMENT, 1): page}) == []
+
+
+# The usual form of a contract: the number twice, with its unit.
+@pytest.mark.parametrize(
+    "template, page",
+    [
+        ("The deposit is ten percent of the price", "The deposit is ten percent (10%) of the price"),
+        ("Paid after forty-five days at most", "Paid after forty-five days (45 days) at most"),
+        ("Paid after forty-five days at most", "Paid after forty-five (45) days at most"),
+    ],
+)
+def test_a_number_repeated_in_brackets_passes(template, page):
+    assert section_problems(template, page) == []
+    assert page_number_problems([claim(template)], {(DOCUMENT, 1): page}) == []
+
+
+# A year or a heading after a currency is no lost amount.
+@pytest.mark.parametrize("page", ["All amounts in AED\n2025 2024", "All amounts in AED 2025", "All amounts in AED 000"])
+def test_a_currency_heading_is_no_lost_amount(page):
+    assert page_number_problems([claim("All amounts in AED")], {(DOCUMENT, 1): page}) == []
