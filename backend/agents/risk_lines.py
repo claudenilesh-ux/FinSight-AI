@@ -5,8 +5,9 @@
 # rerun, 2026-12-25). So an empty list is accepted only when Python finds none of these
 # words on the case's pages (submit_risks in agents/tools.py).
 #
-# The words can only stop a "no risks" answer. They never add a risk to a memo: the risk
-# analyst decides what to quote.
+# The words can only stop a "no risks" answer and show the analyst where to look (its
+# prompt lists the lines). They never add a risk to a memo: the risk analyst decides what
+# to quote.
 
 import re
 import unicodedata

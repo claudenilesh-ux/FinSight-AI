@@ -328,6 +328,8 @@ class RunContext:
     # The tools this agent may run (run_review_tool). None: no review tool at all.
     allowed_tools: list[str] | None = None
     agent: str = "memo_agent"
+    # The risk analyst only: the lines of risk_lines_of_case, shown in its prompt.
+    risk_lines: list = field(default_factory=list)
 
 
 @dataclass
@@ -1197,8 +1199,29 @@ def too_early_for_no_risks(session: Session, context: RunContext) -> ToolOutcome
     return None
 
 
+# A risk line in the prompt was shown to the agent, so a claim may cite its page without
+# opening it. Only a cited page is added, so "pages read" holds no page nobody used.
+def remember_cited_risk_pages(
+    session: Session, context: RunContext, claims: list[ClaimIn]
+) -> None:
+    shown = []
+    for line in context.risk_lines:
+        shown.append((line["document_id"], line["page"]))
+    for claim in claims:
+        for citation in claim.citations:
+            if not isinstance(citation, DocumentCitationIn):
+                continue
+            if (str(citation.document_id), citation.page) not in shown:
+                continue
+            filename = session.scalar(
+                select(DocumentRow.filename).where(DocumentRow.id == citation.document_id)
+            )
+            remember_page(session, context, citation.document_id, filename, citation.page)
+
+
 def submit_risks(session: Session, context: RunContext, arguments: FindingsArguments) -> ToolOutcome:
     claims = arguments.claims
+    remember_cited_risk_pages(session, context, claims)
     if len(claims) == 0:
         too_early = too_early_for_no_risks(session, context)
         if too_early is not None:

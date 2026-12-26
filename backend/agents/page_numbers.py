@@ -13,6 +13,10 @@
 # whole phrase out. The words around a number are compared too, so "ninety days" from
 # another line of the page does not pass for this one.
 #
+# An amount after "of" is taken out by Python, together with the "of": the writer turned
+# "Bank guarantees of AED 75,000 were issued" into "Bank guarantees of were issued"
+# (Gemini rerun, 2026-12-26). The writer now gets "Bank guarantees were issued".
+#
 # This file works on plain text only; claims.py uses it for claims.
 
 import re
@@ -110,6 +114,46 @@ ENGINE_WORDS = [
     "coverage",
     "cover",
 ]
+# An amount of money with the word that joins it to the line: " of AED 75,000", " worth
+# USD 2.5 million". It goes only when one of WORDS_AFTER, a full stop or the end follows,
+# so "of AED 10 or more", "of AED 10 each" and "of AED 10 a month" stay whole; and never
+# as part of a range ("of AED 10 to AED 20").
+CURRENCY_PATTERN = r"(?:" + "|".join(CURRENCIES) + r")\b"
+WORDS_AFTER = [
+    "was", "were", "is", "are", "has", "have", "had", "will", "from", "to", "on", "in", "by",
+    "with", "for", "and", "that", "which", "due", "past", "overdue", "issued", "given",
+    "granted", "secured", "pledged",
+]  # fmt: skip
+AMOUNT_PATTERN = (
+    r"(?>\d+(?:,\d+)*(?:\.\d+)?)(?!\d)"
+    r"(?>(?:\s?(?:thousand|million|billion|mn|bn|m|k)\b)?)(?![\w%])"
+)
+JOINED_AMOUNT = re.compile(
+    r"(?P<before>\b[a-z]+)\s+(?P<joint>of|for|worth|totalling)\s+"
+    rf"(?>{CURRENCY_PATTERN}\s?{AMOUNT_PATTERN}|{AMOUNT_PATTERN}\s?{CURRENCY_PATTERN})"
+    rf"(?!\s*(?:to|and|,)\s*(?:{CURRENCY_PATTERN}\s?)?\d+(?!\d*\s*(?:day|week|month|year)))"
+    r"(?!\s+and\s+(?:above|over|more|up|upwards|below|under|less)\b)"
+    r"(?=\s*(?:[.,;:)]|$)|\s+(?:" + "|".join(WORDS_AFTER) + r")\b)",
+    re.IGNORECASE,
+)
+# "In excess of AED 75,000", "is worth AED 75,000" and "in the amount of AED 75,000" mean
+# nothing without the amount.
+NEEDS_ITS_AMOUNT = [
+    "excess", "out", "up", "short", "ahead", "instead", "consists", "consisting", "composed",
+    "amount", "amounts", "value", "values", "sum", "sums", "total", "totals", "tune", "extent",
+    "minimum", "maximum", "average", "price", "cost", "because", "that", "one", "all",
+    "is", "are", "was", "were", "be", "been", "being", "now", "still", "not", "only", "each",
+]  # fmt: skip
+# Many verbs take "for" ("sued for", "asked for"), so it goes only after these.
+NOUNS_WITH_FOR = [
+    "guarantee", "guarantees", "loan", "loans", "facility", "facilities", "claim", "claims",
+    "invoice", "invoices", "provision", "provisions", "allowance", "mortgage", "pledge",
+]  # fmt: skip
+# The words that are left alone when an amount is cut out: "guarantees of were issued".
+WORDS_BEFORE_AMOUNTS = [
+    "of", "for", "to", "at", "by", "from", "with", "worth", "totalling",
+    "than", "least", "most", "above", "below", "over", "under", "exceeding",
+]  # fmt: skip
 # The most tokens one number may have before its unit ("one hundred and twenty point five").
 MOST_NUMBER_TOKENS = 8
 
@@ -327,11 +371,29 @@ def names_an_engine_value(line: str) -> bool:
     return False
 
 
-# The line with its lengths of time and percentages in words, but only when the whole
-# line is on the page: a model that changed "60 days" to "90 days" gets no help.
+# The text without its joined amounts: "guarantees of AED 75,000 were issued" becomes
+# "guarantees were issued". An amount that cannot go without harm stays.
+def without_amounts(text: str) -> str:
+    kept = ""
+    done = 0
+    for match in JOINED_AMOUNT.finditer(text):
+        before = match.group("before").lower()
+        if before in NEEDS_ITS_AMOUNT:
+            continue
+        if match.group("joint").lower() == "for" and before not in NOUNS_WITH_FOR:
+            continue
+        kept = kept + text[done : match.end("before")]
+        done = match.end()
+    return kept + text[done:]
+
+
+# The line with its lengths of time and percentages in words and without its joined
+# amounts, but only when the whole line is on the page: a model that changed "60 days" to
+# "90 days" gets no help.
 def in_words(line: str, page_text: str) -> str:
     if len(places_of(words_of(line), words_of(page_text))) == 0:
         return line
+    line = without_amounts(line)
     no_percentages = names_an_engine_value(line)
     tokens = tokens_of(line)
     text = ""
@@ -435,6 +497,36 @@ def amount_is_lost(words: list[str], currency: int, page_text: str) -> bool:
     return lost
 
 
+# True when an amount of money starts at `position` of the page: "AED 75,000", or without
+# a currency "75,000". A small number alone ("60 calendar days") is not an amount.
+def amount_starts_at(page_text: str, page: list[Token], position: int) -> bool:
+    if position < len(page) and page[position].text in CURRENCIES:
+        return is_amount(page_text, page, position + 1)
+    return is_amount(page_text, page, position) and "," in page[position].text
+
+
+# True when the line has "guarantees of were" and the page has "guarantees of" only before
+# an amount. "Of the" is fine when the page has these two words anywhere: then the writer
+# shortened the line and did not cut a number out.
+def phrase_is_cut(words: list[str], position: int, page_text: str) -> bool:
+    if position == 0:
+        return False
+    after = words[position + 1 : position + 2]
+    if len(after) == 1 and (is_number(after[0]) or after[0] in CURRENCIES):
+        return False
+    page = tokens_in_words(page_text)
+    page_words = []
+    for token in page:
+        page_words.append(token.text)
+    if len(after) == 1 and len(places_of([words[position], after[0]], page_words)) > 0:
+        return False
+    places = places_of(words[position - 1 : position + 1], page_words)
+    for place in places:
+        if not amount_starts_at(page_text, page, place + 2):
+            return False
+    return len(places) > 0
+
+
 NUMBER_LOST = (
     "leaves out a number of its cited page: copy the number word from the risk, or leave "
     "the whole phrase out"
@@ -450,7 +542,14 @@ NUMBER_NOT_ON_PAGE = (
 def number_problem(line: str, page_text: str) -> str | None:
     words = words_of(line)
     page = words_of(page_text)
+    page_without_amounts = words_of(without_amounts(page_text))
+    tokens = tokens_in_words(line)
     for position, word in enumerate(words):
+        # Python fills in the amount of "of {figure:trade_receivables}".
+        has_placeholder = line[tokens[position].end :].lstrip().startswith("{")
+        if word in WORDS_BEFORE_AMOUNTS and not has_placeholder:
+            if phrase_is_cut(words, position, page_text):
+                return NUMBER_LOST
         if word in CURRENCIES and amount_is_lost(words, position, page_text):
             return NUMBER_LOST
         if word not in LOST_UNITS:
@@ -460,7 +559,9 @@ def number_problem(line: str, page_text: str) -> str | None:
             return NUMBER_LOST
         if start is None or word not in UNITS:
             continue
-        if not page_gives_number(words, start, position, page):
+        if page_gives_number(words, start, position, page):
+            continue
+        if not page_gives_number(words, start, position, page_without_amounts):
             return NUMBER_NOT_ON_PAGE
     return None
 
@@ -527,11 +628,15 @@ def is_whole_in(words: list[str], page_text: str, page: list[Token]) -> bool:
     return False
 
 
+# The page as it is, or without the amounts that Python or the writer leaves out.
 def is_whole_on_page(words: list[str], page_text: str) -> bool:
-    page = tokens_in_words(page_text)
-    if is_whole_in(words, page_text, page):
-        return True
-    return is_whole_in(words, page_text, without_other_digits(page))
+    for text in [page_text, without_amounts(page_text)]:
+        page = tokens_in_words(text)
+        if is_whole_in(words, text, page):
+            return True
+        if is_whole_in(words, text, without_other_digits(page)):
+            return True
+    return False
 
 
 # The line without the lengths of time and percentages that Python can check, so the

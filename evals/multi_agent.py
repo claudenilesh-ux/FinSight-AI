@@ -108,8 +108,8 @@ AGENT_PROMPTS = {
     "balance_sheet_analyst": "balance_sheet_analyst v1",
     "profit_and_loss_analyst": "profit_and_loss_analyst v1",
     "cash_flow_analyst": "cash_flow_analyst v1",
-    "risk_analyst": "risk_analyst v6",
-    "writer": "memo_writer v8",
+    "risk_analyst": "risk_analyst v7",
+    "writer": "memo_writer v9",
 }
 # The agent messages these rows check (Shared contract, AGENT_TASK_MESSAGES).
 TASK_MESSAGES = {
@@ -658,7 +658,7 @@ def normal_review_in_a(api, state: MultiAgentState):
     check_stop(state, "A review normal", run, "completed")
     assert run["steps_used"] == 14, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
-    assert run["prompt_version"] == "memo_writer v8", run["prompt_version"]
+    assert run["prompt_version"] == "memo_writer v9", run["prompt_version"]
     check_labels(run)
 
     found_steps = []
@@ -1607,8 +1607,15 @@ def document_texts(memo: dict) -> list[str]:
     return texts
 
 
-# A sentence whose number was cut out: "owe % of", "than days", "a line of AED from".
-CUT_NUMBER = re.compile(r"%|\b(than|by|within|for|of|least|most) (days|weeks|months|years|percent|times)\b|\bAED [a-z]")
+# A sentence whose number was cut out: "owe % of", "than days", "a line of AED from",
+# "guarantees of were issued", "a guarantee of".
+CUT_NUMBER = re.compile(
+    r"%|\b(than|by|within|for|of|least|most) (days|weeks|months|years|percent|times)\b"
+    r"|\bAED [a-z]"
+    r"|\b(of|for|to|at|by|from|with|than) (was|were|is|are|has|have|had)\b"
+    r"|\bof (from|to|for|on|by|at|in|with)\b"
+    r"|\b(of|worth|than|AED)[.]?$"
+)
 
 
 # Every document finding still has its numbers (Gemini reruns, 2026-12-25).

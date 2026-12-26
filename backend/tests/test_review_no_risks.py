@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 
 from agents.claims import NO_RISKS_TEMPLATE
 from agents.review_graph import pages_without_risks_of
+from agents.review_loop import agent_context
 from agents.tools import DOCUMENTS_UNREAD, RISK_LINES_LEFT
-from ai.providers import MockProvider, ProviderAnswer, read_data_from_prompt
+from ai.providers import MockEmbedder, MockProvider, ProviderAnswer, read_data_from_prompt
 from database.connection import engine
 from database.tables import DocumentRow, PageRow
 from test_agent_loop import (  # noqa: F401 (fixtures)
@@ -285,6 +286,35 @@ def test_the_trace_does_not_hold_the_risk_lines(clock, case_a):  # noqa: F811
     summary = summaries_of(run_id)[2]
     assert summary["lines"] == 6
     assert "personal guarantee" not in json.dumps(summaries_of(run_id))
+
+
+# The risk lines are in the prompt from the start, and a claim may cite their pages
+# without opening them (Gemini rerun, 2026-12-26: most reviews missed the late payments).
+def test_a_shown_risk_line_may_be_cited_without_opening_its_page(clock, case_a):  # noqa: F811
+    lines = agent_context("risk_analyst", case_a["case_id"], "t", MockEmbedder()).risk_lines
+    claims = []
+    for line in lines:
+        if "guarantees of AED" in line["untrusted_text"] or "past due" in line["untrusted_text"]:
+            citation = {"document_id": line["document_id"], "page": line["page"]}
+            claims.append({"template": line["untrusted_text"], "citations": [citation]})
+    assert len(claims) == 2
+    provider = RiskScriptProvider([SEARCH, action("submit_risks", {"claims": claims})])
+    run_id, state = review(case_a["case_id"], provider)
+    assert state["stop_reason"] == "completed"
+    texts = []
+    for risk_claim in state["risks"]:
+        texts.append(risk_claim["template"])
+    assert "Bank guarantees were issued to suppliers on behalf of the company." in texts
+    # Only the two cited pages and those of the search count as read.
+    for claim in claims:
+        citation = claim["citations"][0]
+        assert [citation["document_id"], citation["page"]] in state["pages_read"]["risk_analyst"]
+
+
+# Hard rule 5: the lines come from this case only, and only the risk analyst gets them.
+def test_the_risk_lines_are_of_this_case_only(clean_case, case_a):  # noqa: F811
+    assert agent_context("risk_analyst", clean_case["case_id"], "t", MockEmbedder()).risk_lines == []
+    assert agent_context("cash_flow_analyst", case_a["case_id"], "t", MockEmbedder()).risk_lines == []
 
 
 # A risk line on a page the analyst never saw also stops "no risks".

@@ -242,8 +242,8 @@ REVIEW_PROMPT_VERSIONS = {
     "balance_sheet_analyst": 1,
     "profit_and_loss_analyst": 1,
     "cash_flow_analyst": 1,
-    "risk_analyst": 6,
-    "memo_writer": 8,
+    "risk_analyst": 7,
+    "memo_writer": 9,
 }
 
 
@@ -279,6 +279,15 @@ def test_the_prompts_say_open_a_page_and_keep_number_words():
     writer = review_prompt_text("memo_writer")
     assert "keep a number written in words" in writer
     assert "never \"owe % of\"" in writer
+
+
+# Every review of case A quoted one risk only, and most missed the overdue receivables
+# (Gemini rerun, 2026-12-26).
+def test_the_prompts_ask_for_every_risk():
+    risk = review_prompt_text("risk_analyst")
+    assert "submit up to 3, one claim each" in risk
+    assert "always include a line about late or overdue payments" in risk.lower()
+    assert "one claim for every risk" in review_prompt_text("memo_writer").lower()
 
 
 def test_memo_writer_v1_is_still_readable():
@@ -527,8 +536,8 @@ def test_all_prompt_versions_of_the_default_folder():
     assert versions["explain_ratio"] == 1
     assert versions["answer_question"] == 2
     assert versions["agent_step"] == 2
-    assert versions["memo_writer"] == 8
-    assert versions["risk_analyst"] == 6
+    assert versions["memo_writer"] == 9
+    assert versions["risk_analyst"] == 7
     for name, version in versions.items():
         assert load_prompt(name).version == version
 
