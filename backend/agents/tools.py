@@ -61,7 +61,7 @@ from agents.review_agents import (
     MOST_TOOL_NAME_CHARACTERS,
     STATEMENT_LABELS,
 )
-from agents.risk_lines import MOST_LINES, is_about_late_payments, risk_lines_of
+from agents.risk_lines import MOST_LINES, is_about_late_payments, places_to_keep, risk_lines_of
 from ai.explanations import describe_limit, figures_used, format_amount, with_unit
 from ai.gateway import ModelOutputError, ModelUnavailableError
 from ai.providers import Embedder
@@ -330,9 +330,9 @@ class RunContext:
     agent: str = "memo_agent"
     # The risk analyst only: the lines of risk_lines_of_case, shown in its prompt.
     risk_lines: list = field(default_factory=list)
-    # The risk analyst only: whether a list without the late payments may still be sent
-    # back. False after it was sent back once, or when the agent has no room to answer.
-    may_ask_for_late_payments: bool = True
+    # The risk analyst only: its correct list (as JSON) that was sent back because it left
+    # the late payments out. It counts when the agent stops without another list.
+    kept_risks: list = field(default_factory=list)
 
 
 @dataclass
@@ -1135,12 +1135,13 @@ def risk_lines_of_case(session: Session, context: RunContext) -> list[dict]:
                         "untrusted_text": cut_for_prompt(line, MOST_RISK_LINE_CHARACTERS),
                     }
                 )
-    position = len(lines) - 1
-    while len(lines) > MOST_LINES and position >= 0:
-        if not is_about_late_payments(lines[position]["untrusted_text"]):
-            lines.pop(position)
-        position = position - 1
-    return lines[:MOST_LINES]
+    texts = []
+    for line in lines:
+        texts.append(line["untrusted_text"])
+    kept = []
+    for place in places_to_keep(texts, MOST_LINES):
+        kept.append(lines[place])
+    return kept
 
 
 # An empty list while the documents name a guarantee, a late payment or the like (Gemini
@@ -1228,9 +1229,11 @@ def remember_cited_risk_pages(
 
 LATE_PAYMENTS_LEFT_OUT = (
     "the documents have a line about late payments, in results, and no claim names it: "
-    "submit your claims again with that line, at most 3 claims, or the same claims when "
-    "the line is no risk"
+    "submit the claims of your_claims again with that line, at most 3 claims, or the same "
+    "claims when the line is no risk"
 )
+# The late payment lines shown with it: enough for one claim, and small in the prompt.
+MOST_LATE_LINES = 2
 
 
 # The late payment lines of the prompt when no claim is about late payments, else [].
@@ -1242,17 +1245,31 @@ def late_lines_left_out(context: RunContext, claims: list[ClaimIn]) -> list[dict
     for line in context.risk_lines:
         if is_about_late_payments(line["untrusted_text"]):
             late_lines.append(line)
-    return late_lines
+    return late_lines[:MOST_LATE_LINES]
 
 
 # A correct list that leaves the late payments out is sent back once (Gemini rerun,
 # 2026-12-26: one of five memos of case A missed them). The second list is accepted
-# whatever it holds: the analyst decides. The claims were not refused: "tool_error".
-def ask_for_late_payments(context: RunContext, lines: list[dict]) -> ToolOutcome:
-    context.may_ask_for_late_payments = False
+# whatever it holds: the analyst decides. The claims were not refused: "tool_error". They
+# are in the result, because the history may be dropped from a long prompt.
+def ask_for_late_payments(
+    context: RunContext, claims: list[ClaimIn], lines: list[dict]
+) -> ToolOutcome:
+    your_claims = []
+    for claim in claims:
+        as_json = claim.model_dump(mode="json")
+        context.kept_risks.append(as_json)
+        your_claims.append(
+            {"untrusted_text": as_json["template"], "citations": as_json["citations"]}
+        )
     problems = [LATE_PAYMENTS_LEFT_OUT]
     return ToolOutcome(
-        result={"accepted": False, "problems": problems, "results": lines},
+        result={
+            "accepted": False,
+            "problems": problems,
+            "results": lines,
+            "your_claims": your_claims,
+        },
         summary={"accepted": False, "problems": problems, "lines": len(lines)},
         outcome="tool_error",
         progress_keys=["late_payments"],
@@ -1274,8 +1291,9 @@ def submit_risks(session: Session, context: RunContext, arguments: FindingsArgum
     if len(problems) > 0:
         return refused_submit(problems)
     late_lines = late_lines_left_out(context, claims)
-    if len(claims) > 0 and len(late_lines) > 0 and context.may_ask_for_late_payments:
-        return ask_for_late_payments(context, late_lines)
+    asked_before = len(context.kept_risks) > 0
+    if len(claims) > 0 and len(late_lines) > 0 and not asked_before:
+        return ask_for_late_payments(context, claims, late_lines)
     return submitted(claims)
 
 

@@ -877,8 +877,8 @@ Known gaps: the word list is fixed, so a risk in other words can still be missed
 
 **Fixed 2026-12-26: a list that leaves the late payments out is sent back once.** The fifth memo of A named one risk only: the analyst submitted the secured line and nothing about the overdue 48,000, although its prompt asks for it.
 - `submit_risks` now sends a correct list back once when the case's risk lines hold a late payment (`LATE_WORDS` in `backend/agents/risk_lines.py`) and no claim names one. The line is shown again; the second list is accepted whatever it holds, because the analyst decides. Outcome `tool_error`, log code `late_payments_left_out`.
-- It is not sent back when the agent has no step or too few tokens left to answer: its good risks would be lost.
-- When a case has more than six risk lines, the late payments are kept first.
+- The first list is kept: when the agent then stops for any limit, an unusable answer or a used-up quota, that list counts and the agent is `completed`.
+- When a page has more than two risk lines, or a case more than six, the late payments are kept first.
 - The mock's review of case A has one step more (15), because its list has no late payment; its memo is the same.
 - **Checked with the mock only**; the Gemini rerun is still to do on the Mac. No Gemini review has quoted the bank guarantees line since the fix above; `test_the_bank_guarantees_line_of_case_a` checks that exact line.
 

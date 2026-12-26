@@ -134,6 +134,19 @@ def is_wrapped_risk(line: str, next_line: str) -> bool:
     return False
 
 
+# The places of at most `most` texts, in their own order. Late payments are kept before
+# any other text: they must not be cut off behind a guarantee.
+def places_to_keep(texts: list[str], most: int) -> list[int]:
+    late = []
+    others = []
+    for place, text in enumerate(texts):
+        if is_about_late_payments(text):
+            late.append(place)
+        else:
+            others.append(place)
+    return sorted((late + others)[:most])
+
+
 # The risk lines of one page, at most MOST_LINES_PER_PAGE.
 def risk_lines_of(page_text: str) -> list[str]:
     page_lines = []
@@ -143,12 +156,14 @@ def risk_lines_of(page_text: str) -> list[str]:
 
     found = []
     for position, line in enumerate(page_lines):
-        if len(found) == MOST_LINES_PER_PAGE:
-            break
         if is_risk_line(line):
             found.append(line)
             continue
         next_lines = page_lines[position + 1 : position + 2]
         if len(next_lines) == 1 and is_wrapped_risk(line, next_lines[0]):
             found.append(line + " " + next_lines[0])
-    return found
+
+    kept = []
+    for place in places_to_keep(found, MOST_LINES_PER_PAGE):
+        kept.append(found[place])
+    return kept

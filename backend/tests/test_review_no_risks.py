@@ -366,24 +366,27 @@ def test_a_list_with_the_late_payments_is_accepted_at_once(clock, case_a):  # no
     assert len(steps_of(run_id, "risk_analyst")) == 1
 
 
-# With no step or no tokens left for an answer, the good list is taken as it is.
+# Whatever stops the agent after it was asked, its first list still counts.
 @pytest.mark.parametrize(
-    "limits, asked",
+    "limits, later_answers",
     [
-        (AgentLimits(4, 8, 15000, 120), True),
-        (AgentLimits(2, 2, 15000, 120), False),
-        # A scripted step takes 55 tokens: after two steps 110 are used, 110 more needed.
-        (AgentLimits(4, 8, 220, 120), True),
-        (AgentLimits(4, 8, 219, 120), False),
+        # No step left, no tokens left (a scripted step takes 55).
+        (AgentLimits(2, 2, 15000, 120), []),
+        (AgentLimits(4, 8, 110, 120), []),
+        # Answers that nobody can read, and empty lists until "no progress".
+        (AgentLimits(4, 8, 15000, 120), ["stop"] * 3),
+        (AgentLimits(4, 8, 15000, 120), [NO_RISKS] * 5),
     ],
 )
-def test_it_is_not_sent_back_without_room_for_an_answer(clock, case_a, limits, asked):  # noqa: F811
-    submit = action("submit_risks", {"claims": [guarantee_risk(case_a["notes"])]})
-    provider = RiskScriptProvider([read(case_a["notes"], 3), submit, submit])
+def test_the_first_list_is_never_lost(clock, case_a, limits, later_answers):  # noqa: F811
+    first = guarantee_risk(case_a["notes"])
+    submit = action("submit_risks", {"claims": [first]})
+    provider = RiskScriptProvider([read(case_a["notes"], 3), submit] + later_answers)
     run_id, end = run_one("risk_analyst", case_a["case_id"], provider, limits=limits)
+    assert steps_of(run_id, "risk_analyst")[1]["outcome"] == "tool_error"
     assert end.reason == "completed"
-    assert len(end.claims) == 1
-    assert (len(steps_of(run_id, "risk_analyst")) == 3) is asked
+    assert end.claims == [first]
+    assert task_of(run_id, "risk_analyst")["status"] == "completed"
 
 
 # The analyst sees at most six lines: a late payment line on the last page is one of them.

@@ -89,6 +89,19 @@ def test_a_risk_phrase_over_two_lines_is_found(page, line):
     assert risk_lines_of(page) == [line]
 
 
+# The third risk line of a page, but the only one about late payments.
+def test_a_late_payment_line_is_kept_before_others():
+    page = (
+        "The loan is secured by stock.\n"
+        "A guarantee was given by the owner.\n"
+        "Receivables of 48,000 are past due."
+    )
+    assert risk_lines_of(page) == [
+        "The loan is secured by stock.",
+        "Receivables of 48,000 are past due.",
+    ]
+
+
 # The amount of the next row does not make a zero row a risk.
 def test_two_plain_rows_are_not_joined():
     assert risk_lines_of("Overdue receivables 0\nShort-term loan 180,000") == []
