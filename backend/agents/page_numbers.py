@@ -115,21 +115,39 @@ ENGINE_WORDS = [
     "cover",
 ]
 # An amount of money with the word that joins it to the line: " of AED 75,000", " worth
-# USD 2.5 million". Not a range ("of AED 10 to AED 20") and not a rate ("of AED 10 each").
+# USD 2.5 million". It goes only when one of WORDS_AFTER, a full stop or the end follows,
+# so "of AED 10 or more", "of AED 10 each" and "of AED 10 a month" stay whole; and never
+# as part of a range ("of AED 10 to AED 20").
 CURRENCY_PATTERN = r"(?:" + "|".join(CURRENCIES) + r")\b"
+WORDS_AFTER = [
+    "was", "were", "is", "are", "has", "have", "had", "will", "from", "to", "on", "in", "by",
+    "with", "for", "and", "that", "which", "due", "past", "overdue", "issued", "given",
+    "granted", "secured", "pledged",
+]  # fmt: skip
 AMOUNT_PATTERN = (
     r"(?>\d+(?:,\d+)*(?:\.\d+)?)(?!\d)"
     r"(?>(?:\s?(?:thousand|million|billion|mn|bn|m|k)\b)?)(?![\w%])"
 )
 JOINED_AMOUNT = re.compile(
-    r"(?P<before>\b[a-z]+)\s+(?:of|for|worth|totalling)\s+"
+    r"(?P<before>\b[a-z]+)\s+(?P<joint>of|for|worth|totalling)\s+"
     rf"(?>{CURRENCY_PATTERN}\s?{AMOUNT_PATTERN}|{AMOUNT_PATTERN}\s?{CURRENCY_PATTERN})"
-    rf"(?!\s*(?:to|and|or|plus|-|\u2013)\s*(?:{CURRENCY_PATTERN}\s?)?\d)"
-    r"(?!\s+(?:each|per)\b)",
+    rf"(?!\s*(?:to|and|,)\s*(?:{CURRENCY_PATTERN}\s?)?\d+(?!\d*\s*(?:day|week|month|year)))"
+    r"(?=\s*(?:[.,;:)]|$)|\s+(?:" + "|".join(WORDS_AFTER) + r")\b)",
     re.IGNORECASE,
 )
-# "In excess of AED 75,000" and "made up of AED 75,000" mean nothing without the amount.
-NEEDS_ITS_AMOUNT = ["excess", "out", "up", "short", "ahead", "instead", "consists", "composed"]
+# "In excess of AED 75,000", "is worth AED 75,000" and "in the amount of AED 75,000" mean
+# nothing without the amount.
+NEEDS_ITS_AMOUNT = [
+    "excess", "out", "up", "short", "ahead", "instead", "consists", "consisting", "composed",
+    "amount", "amounts", "value", "values", "sum", "sums", "total", "totals", "tune", "extent",
+    "minimum", "maximum", "average", "price", "cost", "because", "that", "one", "all",
+    "is", "are", "was", "were", "be", "been", "being", "now", "still", "not", "only", "each",
+]  # fmt: skip
+# Many verbs take "for" ("sued for", "asked for"), so it goes only after these.
+NOUNS_WITH_FOR = [
+    "guarantee", "guarantees", "loan", "loans", "facility", "facilities", "claim", "claims",
+    "invoice", "invoices", "provision", "provisions", "allowance", "mortgage", "pledge",
+]  # fmt: skip
 # The words that are left alone when an amount is cut out: "guarantees of were issued".
 WORDS_BEFORE_AMOUNTS = [
     "of", "for", "to", "at", "by", "from", "with", "worth", "totalling",
@@ -358,7 +376,10 @@ def without_amounts(text: str) -> str:
     kept = ""
     done = 0
     for match in JOINED_AMOUNT.finditer(text):
-        if match.group("before").lower() in NEEDS_ITS_AMOUNT:
+        before = match.group("before").lower()
+        if before in NEEDS_ITS_AMOUNT:
+            continue
+        if match.group("joint").lower() == "for" and before not in NOUNS_WITH_FOR:
             continue
         kept = kept + text[done : match.end("before")]
         done = match.end()
@@ -521,9 +542,13 @@ def number_problem(line: str, page_text: str) -> str | None:
     words = words_of(line)
     page = words_of(page_text)
     page_without_amounts = words_of(without_amounts(page_text))
+    tokens = tokens_in_words(line)
     for position, word in enumerate(words):
-        if word in WORDS_BEFORE_AMOUNTS and phrase_is_cut(words, position, page_text):
-            return NUMBER_LOST
+        # Python fills in the amount of "of {figure:trade_receivables}".
+        has_placeholder = line[tokens[position].end :].lstrip().startswith("{")
+        if word in WORDS_BEFORE_AMOUNTS and not has_placeholder:
+            if phrase_is_cut(words, position, page_text):
+                return NUMBER_LOST
         if word in CURRENCIES and amount_is_lost(words, position, page_text):
             return NUMBER_LOST
         if word not in LOST_UNITS:

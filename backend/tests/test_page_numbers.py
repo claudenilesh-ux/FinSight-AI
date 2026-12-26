@@ -125,6 +125,18 @@ def section_problems(template: str, page: str, source: str = "agent") -> list[st
         ("Fines of AED 5,000 or 9,000 are due", "Fines of AED 5,000 or 9,000 are due"),
         ("Fines of AED 5,000 each are due", "Fines of AED 5,000 each are due"),
         ("The fine is AED 5,000", "The fine is AED 5,000"),
+        # The PR 57 review: what is left would mean nothing.
+        ("The guarantee is for AED 75,000.", "The guarantee is for AED 75,000."),
+        ("The stock is worth AED 75,000.", "The stock is worth AED 75,000."),
+        ("Guarantees in the amount of AED 75,000 were issued", "Guarantees in the amount of AED 75,000 were issued"),
+        ("Stock to the value of AED 5,000 is pledged", "Stock to the value of AED 5,000 is pledged"),
+        ("An overdue balance of AED 50,000 or more", "An overdue balance of AED 50,000 or more"),
+        ("Rent of AED 5,000 a month is unpaid", "Rent of AED 5,000 a month is unpaid"),
+        ("Rent of AED 5,000/month is unpaid", "Rent of AED 5,000/month is unpaid"),
+        ("Fines of AED 5,000, AED 6,000 and AED 7,000 are due", "Fines of AED 5,000, AED 6,000 and AED 7,000 are due"),
+        ("The supplier sued for AED 5,000.", "The supplier sued for AED 5,000."),
+        ("Fines of AED 5,000 and 7,000 are due", "Fines of AED 5,000 and 7,000 are due"),
+        ("Fines of AED 5,000 per van are due", "Fines of AED 5,000 per van are due"),
         ("A fleet of 12 vans", "A fleet of 12 vans"),
     ],
 )
@@ -134,6 +146,13 @@ def test_an_amount_goes_with_the_word_before_it(line, expected):
     if expected.isascii() and not any(letter.isdigit() for letter in expected):
         assert section_problems(expected, page) == []
         assert page_number_problems([claim(expected)], {(DOCUMENT, 1): page}) == []
+
+
+# Python fills in the amount, so nothing was cut (PR 57 review).
+def test_a_placeholder_after_of_is_no_lost_amount():
+    pages = {(DOCUMENT, 1): "Trade receivables of AED 500,000 are pledged to the bank."}
+    written = "Trade receivables of {figure:trade_receivables} are pledged to the bank."
+    assert page_number_problems([claim(written)], pages) == []
 
 
 def test_an_amount_of_a_line_that_is_not_on_the_page_stays():
