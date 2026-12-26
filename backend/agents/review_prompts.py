@@ -62,7 +62,8 @@ def placeholder_figures(figure_names: list[str]) -> list[str]:
 
 
 # Keeps a tool agent's data within MOST_PROMPT_CHARACTERS, as spec 07 does: first the
-# oldest history entries go, then the longest document text of the last result is cut.
+# oldest history entries go, then the longest document text of the last result is cut,
+# and last the risk lines go (only the risk analyst has them).
 def fit_step_data(prompt_name: str, data: dict) -> dict:
     while prompt_length(prompt_name, data) > MOST_PROMPT_CHARACTERS and len(data["history"]) > 0:
         data["history"].pop(0)
@@ -71,6 +72,10 @@ def fit_step_data(prompt_name: str, data: dict) -> dict:
         over = prompt_length(prompt_name, data) - MOST_PROMPT_CHARACTERS
         if not cut_longest_text(data["last_result"], over):
             break
+
+    risk_lines = data.get("risk_lines", [])
+    while prompt_length(prompt_name, data) > MOST_PROMPT_CHARACTERS and len(risk_lines) > 0:
+        risk_lines.pop()
     return data
 
 
@@ -100,6 +105,8 @@ def build_analyst_data(
 
 
 # The risk analyst's data. ratios_needing_review: the plan's names, in RATIOS order.
+# risk_lines: lines that Python found with fixed words. In case A every review quoted one
+# risk and three of five missed the overdue receivables (Gemini rerun, 2026-12-26).
 def build_risk_data(
     context: RunContext,
     ratios_needing_review: list[str],
@@ -112,6 +119,7 @@ def build_risk_data(
         "agent": agent,
         "case": {"company_name": context.company_name, "currency": context.currency},
         "ratios_needing_review": list(ratios_needing_review),
+        "risk_lines": copy.deepcopy(context.risk_lines),
         "tools": tools_for(agent),
         "steps_left": steps_left,
         "known_pages": newest_pages(context.known_pages),

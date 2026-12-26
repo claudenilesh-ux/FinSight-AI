@@ -10,7 +10,8 @@
 # Two kinds of pass marks:
 #   - never wrong: no memo of A says "no risks", no memo loses a number (all runs);
 #   - usually finished: at least 4 of 5 runs end with the right memo. A run without a memo
-#     is not wrong, only unfinished, so one of five is allowed.
+#     is not wrong, only unfinished, so one of five is allowed. A memo of A that leaves
+#     out the overdue receivables is "incomplete": true, but not finished either.
 #
 # Each repeat has its own seed (42, 142, 242, ...), so the repeats are different samples:
 # with one seed, two reviews were equal in all 21 steps. Only for Gemini: the mock and
@@ -104,11 +105,13 @@ def stopped_by_quota(run: dict) -> bool:
     return run["stop_reason"] == "model_quota"
 
 
-# "wrong", "finished" or "unfinished" for each run; prints the counts and checks the marks.
+# "wrong", "incomplete", "finished" or "unfinished" for each run; prints the counts and checks the marks.
 def check_verdicts(label: str, verdicts: list[str]) -> None:
     finished = verdicts.count("finished")
     wrong = verdicts.count("wrong")
-    print(f"        {label}: {finished} of {len(verdicts)} finished, {wrong} wrong: {verdicts}")
+    incomplete = verdicts.count("incomplete")
+    counts = f"{finished} of {len(verdicts)} finished, {wrong} wrong, {incomplete} incomplete"
+    print(f"        {label}: {counts}: {verdicts}")
     assert len(verdicts) > 0, f"NOT RUN: no run of {label}"
     assert wrong == 0, f"{label}: {wrong} wrong memos"
     share = finished / len(verdicts)
@@ -122,13 +125,16 @@ def has_cut_number(texts: list[str]) -> bool:
     return False
 
 
-# Case A has risk lines: "no risks" is wrong, and so is a line without its number.
+# Case A has risk lines: "no risks" is wrong, and so is a line without its number. Its
+# receivables of more than 60 days past due must be in the memo, or it is incomplete.
 def verdict_of_a(memo: dict | None) -> str:
     if memo is None:
         return "unfinished"
     texts = document_texts(memo)
     if NO_RISKS_TEXT in texts or has_cut_number(texts):
         return "wrong"
+    if "past due" not in " ".join(texts).lower():
+        return "incomplete"
     return "finished"
 
 
@@ -170,7 +176,7 @@ def repeated_reviews(api, state: MultiAgentState, case_key: str, verdict_of) -> 
 
 
 def reviews_of_a(api, state: MultiAgentState):
-    """Case A several times: no memo says that no risks were found or loses a number, and at least 4 of 5 reviews end with a memo."""
+    """Case A several times: no memo says that no risks were found or loses a number, and at least 4 of 5 reviews end with a memo that names the overdue receivables."""
     agent.require_cases(state)
     repeated_reviews(api, state, "A", verdict_of_a)
 

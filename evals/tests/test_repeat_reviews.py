@@ -23,7 +23,29 @@ def test_the_verdicts_of_case_a():
     assert repeat_reviews.verdict_of_a(None) == "unfinished"
     assert repeat_reviews.verdict_of_a(memo_with([NO_RISKS_TEXT])) == "wrong"
     assert repeat_reviews.verdict_of_a(memo_with(["Customers owe % of it."])) == "wrong"
-    assert repeat_reviews.verdict_of_a(memo_with(["The line is secured."])) == "finished"
+    assert repeat_reviews.verdict_of_a(memo_with(["The line is secured."])) == "incomplete"
+    assert repeat_reviews.verdict_of_a(memo_with(["More than sixty days past due"])) == "finished"
+
+
+# The amount and its currency were cut out, the "of" stayed (Gemini rerun, 2026-12-26).
+@pytest.mark.parametrize(
+    "text",
+    ["Bank guarantees of were issued.", "A line of from the bank", "The bank gave guarantees of."],
+)
+def test_an_amount_cut_after_of_is_wrong(text):
+    assert repeat_reviews.verdict_of_a(memo_with([text, "Past due"])) == "wrong"
+
+
+@pytest.mark.parametrize("text", ["Bank guarantees were issued on behalf of the company.", "Rent is paid for by the owner."])
+def test_a_whole_sentence_is_not_cut(text):
+    assert not repeat_reviews.has_cut_number([text])
+
+
+def test_incomplete_memos_are_counted_but_not_wrong(capsys):
+    repeat_reviews.check_verdicts("A", ["finished"] * 4 + ["incomplete"])
+    assert "0 wrong, 1 incomplete" in capsys.readouterr().out
+    with pytest.raises(AssertionError, match="only 3 of 5 finished"):
+        repeat_reviews.check_verdicts("A", ["finished"] * 3 + ["incomplete"] * 2)
 
 
 def test_the_verdicts_of_case_n():
@@ -164,7 +186,7 @@ def state_with_workers(workers: list):
 
 
 def finished_record() -> dict:
-    return {"memo": memo_with(["The line is secured."]), "run": {"agents": [], "stop_reason": "completed"}}
+    return {"memo": memo_with(["More than sixty days past due"]), "run": {"agents": [], "stop_reason": "completed"}}
 
 
 def quota_record() -> dict:

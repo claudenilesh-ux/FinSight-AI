@@ -68,8 +68,7 @@ def claim(template: str) -> dict:
         ("Gearing is 25%.", "Gearing is 25%.", "Gearing is 25%."),
         ("Revenue fell by 25%.", "Revenue fell by 25%.", "Revenue fell by 25%."),
         ("Net profit fell 25%.", "Net profit fell 25%.", "Net profit fell 25%."),
-        # Money and multiples are never written.
-        ("A line of AED 500", "A line of AED 500", "A line of AED 500"),
+        # Multiples are never written.
         ("At least 2 times", "At least 2 times", "At least 2 times"),
     ],
 )
@@ -103,6 +102,43 @@ def section_problems(template: str, page: str, source: str = "agent") -> list[st
     facts = make_facts()
     facts.allowed_pages = {(DOCUMENT, 1): page}
     return check_section("document_findings", [claim(template)], facts, source)
+
+
+# An amount goes together with its "of" (Gemini rerun, 2026-12-26), unless the rest of
+# the line would mean nothing or something else.
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        (
+            "Bank guarantees of AED 75,000 were issued to suppliers.",
+            "Bank guarantees were issued to suppliers.",
+        ),
+        ("An allowance of AED 35,000 was made.", "An allowance was made."),
+        ("A line of AED 500", "A line"),
+        ("A line of 500,000 AED from the bank", "A line from the bank"),
+        ("A line of AED 2.5 million from the bank", "A line from the bank"),
+        ("Stock worth USD 40,000, all pledged", "Stock, all pledged"),
+        ("A line of AED 5,000 and a guarantee for AED 7,000.", "A line and a guarantee."),
+        ("A loan of AED 5,000, 60 days past due", "A loan, sixty days past due"),
+        ("Fines in excess of AED 5,000 are due", "Fines in excess of AED 5,000 are due"),
+        ("Fines of AED 5,000 to AED 9,000 are due", "Fines of AED 5,000 to AED 9,000 are due"),
+        ("Fines of AED 5,000 or 9,000 are due", "Fines of AED 5,000 or 9,000 are due"),
+        ("Fines of AED 5,000 each are due", "Fines of AED 5,000 each are due"),
+        ("The fine is AED 5,000", "The fine is AED 5,000"),
+        ("A fleet of 12 vans", "A fleet of 12 vans"),
+    ],
+)
+def test_an_amount_goes_with_the_word_before_it(line, expected):
+    page = "Note 6\n" + line
+    assert in_words(line, page) == expected
+    if expected.isascii() and not any(letter.isdigit() for letter in expected):
+        assert section_problems(expected, page) == []
+        assert page_number_problems([claim(expected)], {(DOCUMENT, 1): page}) == []
+
+
+def test_an_amount_of_a_line_that_is_not_on_the_page_stays():
+    line = "Bank guarantees of AED 95,000 were issued."
+    assert in_words(line, "Bank guarantees of AED 75,000 were issued.") == line
 
 
 # Whatever Python writes, the number word check accepts, for a run and for a person who
@@ -220,6 +256,11 @@ def test_a_number_given_twice_counts_once():
         ("Owes 46 percent of it", "Owes percent of it"),
         ("A credit line of AED 500,000 from the bank", "A credit line of AED from the bank"),
         ("Cover of at least 1.25 times, tested yearly", "Cover of at least times, tested yearly"),
+        # The Gemini rerun of PR 56: the currency was left out too.
+        ("Guarantees of AED 75,000 were issued", "Guarantees of were issued"),
+        ("Guarantees of 75,000 were issued", "Guarantees of were issued"),
+        ("The bank gave guarantees of AED 75,000.", "The bank gave guarantees of."),
+        ("Fines in excess of AED 5,000 are due", "Fines in excess of are due"),
     ],
 )
 def test_each_form_of_a_lost_number_is_refused(line, written):
@@ -257,6 +298,9 @@ def test_each_form_of_a_changed_number_is_refused(line, written):
         ("The company met this covenant at the year end.", "Year end covenant met"),
         ("Leased for five years.", "Leased for five years."),
         ("A credit line of AED 500,000 from the bank", "A credit line from the bank"),
+        ("Guarantees of AED 5,000 on behalf of the company", "Guarantees of the company"),
+        ("Guarantees of the owner. Guarantees of AED 5", "Guarantees of the owner"),
+        ("The position as of 2025 was good", "The position as of was good"),
         ("Presented in AED. Sales in AED 5", "Presented in AED."),
         ("They owe 46% of it", "They owe forty-six percent of it"),
         ("More than 60 days past due 75,000", "Receivables past due more than sixty days"),

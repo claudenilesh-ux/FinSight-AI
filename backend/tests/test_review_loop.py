@@ -326,7 +326,7 @@ def test_the_risk_analyst_runs_its_normal_script(clock, case_a):
     for claim in end.claims:
         citation = claim["citations"][0]
         assert [citation["document_id"], citation["page"]] in end.pages_read
-    assert task_of(run_id, "risk_analyst")["prompt_version"] == "risk_analyst v6"
+    assert task_of(run_id, "risk_analyst")["prompt_version"] == "risk_analyst v7"
 
 
 # ---------- No connection while a model works (R5, M10) ----------
@@ -562,7 +562,7 @@ def test_a_task_keeps_its_first_successful_model_and_prompt(case_a):
     )
     step = StepRecord(2, "write_memo", {}, "ok", True, {}, 10, 1, 1, 5)
     save_review_step(
-        run_id, "writer", execution, step, 1, "model-b", "memo_writer v8", lease=None
+        run_id, "writer", execution, step, 1, "model-b", "memo_writer v9", lease=None
     )
     task = task_of(run_id, "writer")
     assert task["model"] == "model-a"

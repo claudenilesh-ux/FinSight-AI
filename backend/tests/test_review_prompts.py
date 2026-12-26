@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import agents.review_prompts
+from agents.claims import RATIO_NAMES
 from agents.prompt_data import CUT_MARKER, MOST_PROMPT_CHARACTERS, MOST_SECTION_CHARACTERS
 from agents.ready_claims import ready_claims
 from agents.review_agents import (
@@ -168,15 +169,34 @@ def test_a_chunk_cannot_close_the_data_tag(stub_prompts):
 
 # ---------- The risk analyst (R16) ----------
 
+RISK_LINE = {"document_id": DOCUMENT_ID, "page": 3, "untrusted_text": "The line is secured by stock."}
+
+
+# The longest risk lines never push a prompt over its limit, and the agent keeps its own.
+def test_the_risk_lines_fit_in_the_prompt():
+    context = context_of("risk_analyst")
+    context.known_pages = [PAGE] * 12
+    context.risk_lines = [dict(RISK_LINE, untrusted_text="x" * 300)] * 6
+    last_result = {"document_id": DOCUMENT_ID, "page": 1, "untrusted_text": "y" * 6000}
+    data = build_risk_data(context, RATIO_NAMES, 3, HISTORY * 7, last_result)
+    prompt = build_prompt(load_prompt("risk_analyst"), data)
+    assert len(prompt) <= MOST_PROMPT_CHARACTERS
+    assert len(data["risk_lines"]) == 6
+    # Enough of the page is left to read.
+    assert len(data["last_result"]["untrusted_text"]) > 400
+    assert len(context.risk_lines) == 6
+
 
 def test_the_exact_data_of_the_risk_analyst(stub_prompts):
     context = context_of("risk_analyst")
     context.known_pages = [PAGE]
+    context.risk_lines = [RISK_LINE]
     data = build_risk_data(context, ["current_ratio"], 2, HISTORY, None)
     assert data == {
         "agent": "risk_analyst",
         "case": {"company_name": "Dubai Star Trading LLC", "currency": "AED"},
         "ratios_needing_review": ["current_ratio"],
+        "risk_lines": [RISK_LINE],
         "tools": catalogue_of(["search_documents", "get_page", "submit_risks"]),
         "steps_left": 2,
         "known_pages": [PAGE],

@@ -70,6 +70,7 @@ from agents.tools import (
     ToolNotAllowed,
     ToolOutcome,
     check_action_for,
+    risk_lines_of_case,
     run_review_tool,
     validated_review_arguments,
 )
@@ -182,6 +183,9 @@ def agent_context(agent: str, case_id: UUID, trace_id: str, embedder: Embedder) 
     if agent in ANALYSTS:
         context.ratio_names = list(ANALYST_RATIOS[agent])
         context.figure_names = list(ANALYST_FIGURES[agent])
+    if agent == "risk_analyst":
+        with Session(engine) as session:
+            context.risk_lines = risk_lines_of_case(session, context)
     return context
 
 
