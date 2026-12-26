@@ -131,6 +131,7 @@ def section_problems(template: str, page: str, source: str = "agent") -> list[st
         ("Guarantees in the amount of AED 75,000 were issued", "Guarantees in the amount of AED 75,000 were issued"),
         ("Stock to the value of AED 5,000 is pledged", "Stock to the value of AED 5,000 is pledged"),
         ("An overdue balance of AED 50,000 or more", "An overdue balance of AED 50,000 or more"),
+        ("Balances of AED 50,000 and above are overdue", "Balances of AED 50,000 and above are overdue"),
         ("Rent of AED 5,000 a month is unpaid", "Rent of AED 5,000 a month is unpaid"),
         ("Rent of AED 5,000/month is unpaid", "Rent of AED 5,000/month is unpaid"),
         ("Fines of AED 5,000, AED 6,000 and AED 7,000 are due", "Fines of AED 5,000, AED 6,000 and AED 7,000 are due"),

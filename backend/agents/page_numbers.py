@@ -132,6 +132,7 @@ JOINED_AMOUNT = re.compile(
     r"(?P<before>\b[a-z]+)\s+(?P<joint>of|for|worth|totalling)\s+"
     rf"(?>{CURRENCY_PATTERN}\s?{AMOUNT_PATTERN}|{AMOUNT_PATTERN}\s?{CURRENCY_PATTERN})"
     rf"(?!\s*(?:to|and|,)\s*(?:{CURRENCY_PATTERN}\s?)?\d+(?!\d*\s*(?:day|week|month|year)))"
+    r"(?!\s+and\s+(?:above|over|more|up|upwards|below|under|less)\b)"
     r"(?=\s*(?:[.,;:)]|$)|\s+(?:" + "|".join(WORDS_AFTER) + r")\b)",
     re.IGNORECASE,
 )
