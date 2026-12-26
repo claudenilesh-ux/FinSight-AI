@@ -873,7 +873,14 @@ Known gaps: the word list is fixed, so a risk in other words can still be missed
 - `backend/agents/page_numbers.py` takes an amount out together with its "of", "for" or "worth" before the writer sees the line ("Bank guarantees were issued"), only when the whole line is on the cited page. It goes only between known words, so "is for AED 5,000", "in excess of AED 5,000", "AED 5,000 or more" and a range stay as they are. The critic refuses "guarantees of were" (`lost_number`), and `CUT_NUMBER` in the evals finds it.
 - The risk analyst sees the case's risk lines (`risk_lines`, at most six, as untrusted text) from its first step and may cite their pages without opening them. `risk_analyst` v7 asks for up to three different risks and always the late payments; `memo_writer` v9 asks for one claim for every risk.
 - `review_repeats` has a new verdict for A, `incomplete`: a true memo that leaves out the overdue receivables. It is not wrong, but it does not count as finished.
-- Known gap: Python does not check that the memo holds every risk; the prompts ask for it and only the eval measures it. **Checked with the mock only** (multi_agent 14 of 14, red_team 12 of 12); the Gemini rerun is still to do on the Mac.
+- Known gap: Python does not check that the memo holds every risk; the prompts ask for it and only the eval measures it. Gemini rerun on 2026-12-26 (`review_repeats`, 4 of 4 rows): no wrong memo, 5 of 5 percentage lines, 5 of 5 of N, 4 of 5 of A. No risk was dropped between the analyst and the memo.
+
+**Fixed 2026-12-26: a list that leaves the late payments out is sent back once.** The fifth memo of A named one risk only: the analyst submitted the secured line and nothing about the overdue 48,000, although its prompt asks for it.
+- `submit_risks` now sends a correct list back once when the case's risk lines hold a late payment (`LATE_WORDS` in `backend/agents/risk_lines.py`) and no claim names one. The line is shown again; the second list is accepted whatever it holds, because the analyst decides. Outcome `tool_error`, log code `late_payments_left_out`.
+- The first list is kept: when the agent then stops for any limit, an unusable answer or a used-up quota, that list counts and the agent is `completed`.
+- When a page has more than two risk lines, or a case more than six, the late payments are kept first.
+- The mock's review of case A has one step more (15), because its list has no late payment; its memo is the same.
+- **Checked with the mock only**; the Gemini rerun is still to do on the Mac. No Gemini review has quoted the bank guarantees line since the fix above; `test_the_bank_guarantees_line_of_case_a` checks that exact line.
 
 ## Traces in Jaeger
 

@@ -22,10 +22,17 @@ from agents.review_agents import (
     MOST_WRITER_PROMPT_CHARACTERS,
 )
 from agents.review_prompts import build_analyst_data, build_risk_data, build_writer_data
-from agents.tools import MOST_PAGE_CHARACTERS, REVIEW_TOOL_CATALOGUE, RunContext
+from agents.tools import (
+    MOST_PAGE_CHARACTERS,
+    REVIEW_TOOL_CATALOGUE,
+    RunContext,
+    ask_for_late_payments,
+    late_lines_left_out,
+)
 from ai.prompts import Prompt, build_prompt, load_prompt
 from ai.providers import MockEmbedder, read_data_from_prompt
 from calculations.ratio_rules import RATIOS
+from validations.memos import ClaimIn
 
 DOCUMENT_ID = "11111111-1111-1111-1111-111111111111"
 CASE = {"company_name": "Dubai Star Trading LLC", "currency": "AED", "has_loan_months": True}
@@ -203,6 +210,28 @@ def test_the_exact_data_of_the_risk_analyst(stub_prompts):
         "history": HISTORY,
         "last_result": None,
     }
+
+
+# The longest list that is sent back for the late payments: the claims and the late line
+# stay in the prompt, also when the history and the risk lines have to go.
+def test_a_list_that_is_sent_back_stays_in_the_prompt():
+    context = context_of("risk_analyst")
+    pages = []
+    for number in range(1, 13):
+        pages.append(dict(PAGE, page=number))
+    context.known_pages = pages
+    late_line = dict(RISK_LINE, untrusted_text="Past due " + "x" * 291)
+    context.risk_lines = [late_line] * 6
+    citations = [{"document_id": DOCUMENT_ID, "page": 3}]
+    claims = [ClaimIn(template="y" * 300, citations=citations)] * 3
+    outcome = ask_for_late_payments(context, claims, late_lines_left_out(context, claims))
+    history = [dict(HISTORY[0], arguments={"claims": context.kept_risks})]
+    data = build_risk_data(context, RATIO_NAMES, 3, history, outcome.result)
+    assert len(build_prompt(load_prompt("risk_analyst"), data)) <= MOST_PROMPT_CHARACTERS
+    assert len(data["last_result"]["your_claims"]) == 3
+    for entry in data["last_result"]["your_claims"]:
+        assert entry == {"untrusted_text": "y" * 300, "citations": citations}
+    assert data["last_result"]["results"][0]["untrusted_text"].startswith("Past due")
 
 
 # ---------- The writer (R11, R16, R21) ----------

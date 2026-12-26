@@ -351,8 +351,8 @@ def test_as_resume_reads_only_as_thread(clock, case_a, case_b):  # noqa: F811
 
     assert state_a["stop_reason"] == "completed"
     assert state_a["case_id"] == str(case_a["case_id"])
-    # Only the risk analyst (3), the writer (1) ran again: no analyst was repeated.
-    assert provider.calls == 4
+    # Only the risk analyst (4), the writer (1) ran again: no analyst was repeated.
+    assert provider.calls == 5
     assert task_of(lease_a.run_id, "risk_analyst", 2)["status"] == "completed"
     assert thread_contents(lease_b.run_id) == b_before
 

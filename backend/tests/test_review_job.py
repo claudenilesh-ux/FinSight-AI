@@ -223,7 +223,7 @@ def test_a_queued_review_runs_to_a_memo(clock, case_a, monkeypatch, caplog):  # 
     assert run.status == "completed"
     assert run.started_at is not None
     assert run.finished_at is not None
-    assert run.steps_used == 14
+    assert run.steps_used == 15
     assert memo_count(run_id) == 1
     for task in tasks_of(run_id):
         assert task.status == "completed", task.agent
@@ -232,7 +232,7 @@ def test_a_queued_review_runs_to_a_memo(clock, case_a, monkeypatch, caplog):  # 
     assert len(lines) == 1
     assert f"run_id={run_id}" in lines[0]
     assert "stop_reason=completed" in lines[0]
-    assert "steps=14 " in lines[0]
+    assert "steps=15 " in lines[0]
     assert "prompt=memo_writer v9" in lines[0]
     assert lines[0].endswith("kind=review stopped_agent=None resumes=0")
     # One "review agent:" line per execution (R19).
@@ -842,7 +842,7 @@ def test_a_resume_without_a_checkpoint_runs_the_whole_graph(clock, case_a):  # n
     assert resume_now(run_id, claim, provider) == "completed"
 
     run = run_row(run_id)
-    assert (run.steps_used, run.resumes) == (14, 1)
+    assert (run.steps_used, run.resumes) == (15, 1)
     assert memo_count(run_id) == 1
     assert all_rows(run_id) == (0, 0, 0)
 

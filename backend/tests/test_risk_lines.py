@@ -2,7 +2,7 @@
 
 import pytest
 
-from agents.risk_lines import MOST_LINES_PER_PAGE, is_risk_line, risk_lines_of
+from agents.risk_lines import MOST_LINES_PER_PAGE, is_about_late_payments, is_risk_line, risk_lines_of
 
 RISK_LINES = [
     "The line is secured by an assignment of receivables.",
@@ -89,6 +89,41 @@ def test_a_risk_phrase_over_two_lines_is_found(page, line):
     assert risk_lines_of(page) == [line]
 
 
+# The third risk line of a page, but the only one about late payments.
+def test_a_late_payment_line_is_kept_before_others():
+    page = (
+        "The loan is secured by stock.\n"
+        "A guarantee was given by the owner.\n"
+        "Receivables of 48,000 are past due."
+    )
+    assert risk_lines_of(page) == [
+        "The loan is secured by stock.",
+        "Receivables of 48,000 are past due.",
+    ]
+
+
 # The amount of the next row does not make a zero row a risk.
 def test_two_plain_rows_are_not_joined():
     assert risk_lines_of("Overdue receivables 0\nShort-term loan 180,000") == []
+
+
+# Each late payment word, and other risks that are not about late payments.
+@pytest.mark.parametrize(
+    "line, late",
+    [
+        ("More than 60 days past due 48,000", True),
+        ("More than sixty days past-due", True),
+        ("Overdue receivables", True),
+        ("The loan is in arrears", True),
+        ("A late payment was reported", True),
+        ("Late payments of the largest customer", True),
+        ("Rent was paid late", True),
+        ("The customer pays late", True),
+        ("They are paying late", True),
+        ("The line is secured by stock", False),
+        ("The five largest customers owe forty-six percent", False),
+        ("The amounts due from customers", False),
+    ],
+)
+def test_a_line_about_late_payments(line, late):
+    assert is_about_late_payments(line) is late

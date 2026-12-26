@@ -11,9 +11,10 @@ import pytest
 from sqlalchemy.orm import Session
 
 from agents.claims import NO_RISKS_TEMPLATE
+from agents.review_agents import AgentLimits
 from agents.review_graph import pages_without_risks_of
 from agents.review_loop import agent_context
-from agents.tools import DOCUMENTS_UNREAD, RISK_LINES_LEFT
+from agents.tools import DOCUMENTS_UNREAD, LATE_PAYMENTS_LEFT_OUT, RISK_LINES_LEFT
 from ai.providers import MockEmbedder, MockProvider, ProviderAnswer, read_data_from_prompt
 from database.connection import engine
 from database.tables import DocumentRow, PageRow
@@ -255,14 +256,16 @@ def test_an_empty_list_with_risk_lines_is_sent_back_with_the_lines(clock, case_a
     }
     quote = action("submit_risks", {"claims": [claim]})
     provider = RiskScriptProvider(
-        [SEARCH, read(case_a["notes"], 3), read(case_a["notes"], 4), NO_RISKS, quote]
+        [SEARCH, read(case_a["notes"], 3), read(case_a["notes"], 4), NO_RISKS, quote, quote]
     )
     run_id, state = review(case_a["case_id"], provider)
     steps = steps_of(run_id, "risk_analyst")
     assert steps[3]["outcome"] == "tool_error"
     assert steps[3]["summary"]["problems"] == [RISK_LINES_LEFT]
     # Page 2 was never opened: the shown line counts as read, so it may be cited.
-    assert steps[4]["outcome"] == "ok"
+    # It is a good claim, but not about the late payments: asked once, then accepted.
+    assert steps[4]["summary"]["problems"] == [LATE_PAYMENTS_LEFT_OUT]
+    assert steps[5]["outcome"] == "ok"
     assert state["stop_reason"] == "completed"
     memo = json.dumps(memos_of(run_id)[0])
     assert "forty-six percent" in memo
@@ -309,6 +312,97 @@ def test_a_shown_risk_line_may_be_cited_without_opening_its_page(clock, case_a):
     for claim in claims:
         citation = claim["citations"][0]
         assert [citation["document_id"], citation["page"]] in state["pages_read"]["risk_analyst"]
+
+
+# ---------- Late payments left out (Gemini rerun of PR 57, 2026-12-26) ----------
+
+
+def guarantee_risk(document_id) -> dict:
+    line = "The line is secured by an assignment of receivables and a personal guarantee of the owner."
+    citation = {"document_id": str(document_id), "page": 3}
+    return {"template": line, "citations": [citation]}
+
+
+def late_line_of(case_id) -> dict:
+    for line in agent_context("risk_analyst", case_id, "t", MockEmbedder()).risk_lines:
+        if "past due" in line["untrusted_text"]:
+            return line
+    raise AssertionError("the case has no late payment line")
+
+
+# What Gemini did with seed 242: one page, one risk, no late payments. Now it is asked.
+def test_a_list_without_the_late_payments_is_sent_back_once(clock, case_a):  # noqa: F811
+    late = late_line_of(case_a["case_id"])
+    citation = {"document_id": late["document_id"], "page": late["page"]}
+    late_risk = {"template": "More than 60 days past due", "citations": [citation]}
+    first = guarantee_risk(case_a["notes"])
+    provider = RiskScriptProvider(
+        [
+            read(case_a["notes"], 3),
+            action("submit_risks", {"claims": [first]}),
+            action("submit_risks", {"claims": [first, late_risk]}),
+        ]
+    )
+    run_id, state = review(case_a["case_id"], provider)
+    steps = steps_of(run_id, "risk_analyst")
+    assert steps[1]["outcome"] == "tool_error"
+    assert steps[1]["summary"] == {
+        "accepted": False,
+        "problems": [LATE_PAYMENTS_LEFT_OUT],
+        "lines": 1,
+    }
+    assert state["stop_reason"] == "completed"
+    assert "More than sixty days past due" in json.dumps(memos_of(run_id)[0])
+
+
+# A list that names them, in any of the words, is accepted at once.
+def test_a_list_with_the_late_payments_is_accepted_at_once(clock, case_a):  # noqa: F811
+    late = late_line_of(case_a["case_id"])
+    citation = {"document_id": late["document_id"], "page": late["page"]}
+    late_risk = {"template": "More than 60 days past due", "citations": [citation]}
+    provider = RiskScriptProvider([action("submit_risks", {"claims": [late_risk]})])
+    run_id, state = review(case_a["case_id"], provider)
+    assert state["stop_reason"] == "completed"
+    assert len(steps_of(run_id, "risk_analyst")) == 1
+
+
+# Whatever stops the agent after it was asked, its first list still counts.
+@pytest.mark.parametrize(
+    "limits, later_answers",
+    [
+        # No step left, no tokens left (a scripted step takes 55).
+        (AgentLimits(2, 2, 15000, 120), []),
+        (AgentLimits(4, 8, 110, 120), []),
+        # Answers that nobody can read, and empty lists until "no progress".
+        (AgentLimits(4, 8, 15000, 120), ["stop"] * 3),
+        (AgentLimits(4, 8, 15000, 120), [NO_RISKS] * 5),
+    ],
+)
+def test_the_first_list_is_never_lost(clock, case_a, limits, later_answers):  # noqa: F811
+    first = guarantee_risk(case_a["notes"])
+    submit = action("submit_risks", {"claims": [first]})
+    provider = RiskScriptProvider([read(case_a["notes"], 3), submit] + later_answers)
+    run_id, end = run_one("risk_analyst", case_a["case_id"], provider, limits=limits)
+    assert steps_of(run_id, "risk_analyst")[1]["outcome"] == "tool_error"
+    assert end.reason == "completed"
+    assert end.claims == [first]
+    assert task_of(run_id, "risk_analyst")["status"] == "completed"
+
+
+# The analyst sees at most six lines: a late payment line on the last page is one of them.
+def test_a_late_payment_line_is_shown_before_others(clock, case_a):  # noqa: F811
+    with Session(engine) as session:
+        for number in range(1, 5):
+            page = session.get(PageRow, (case_a["notes"], number))
+            page.text = "The loan is secured by stock.\nA guarantee was given.\n" + page.text
+        page.text = "The loan is secured by it.\nRent of the shop is in arrears.\n" + page.text
+        session.commit()
+    lines = agent_context("risk_analyst", case_a["case_id"], "t", MockEmbedder()).risk_lines
+    assert len(lines) == 6
+    texts = []
+    for line in lines:
+        texts.append(line["untrusted_text"])
+    assert "Rent of the shop is in arrears." in texts
 
 
 # Hard rule 5: the lines come from this case only, and only the risk analyst gets them.

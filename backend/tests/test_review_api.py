@@ -454,7 +454,7 @@ def test_a_posted_review_runs_in_the_job_and_shows_its_agents_and_memo(case_a, c
     detail = client.get(f"{runs_url(case_id)}/{run_id}").json()
     assert detail["status"] == "completed"
     assert detail["stop_message"] == "The memo is drafted."
-    assert detail["steps_used"] == 14
+    assert detail["steps_used"] == 15
     assert detail["prompt_version"] == "memo_writer v9"
     assert detail["memo_id"] is not None
     agents = []
@@ -469,7 +469,7 @@ def test_a_posted_review_runs_in_the_job_and_shows_its_agents_and_memo(case_a, c
         "writer",
         "critic",
     ]
-    assert len(detail["steps"]) == 14
+    assert len(detail["steps"]) == 15
     assert detail["steps"][-1]["tool"] == "check_memo"
     assert detail["steps"][-1]["agent_label"] == "Critic"
 

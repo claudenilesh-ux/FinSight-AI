@@ -69,7 +69,8 @@ SETUP_SECONDS = 30
 RESUME_SECONDS = 240
 RESUME_WORKER_ENV = {"LLM_DEADLINE_SECONDS": "10"}
 # The steps of A's normal review (Evals): 3 + 3 + 3 + 3 + 1 + 1.
-NORMAL_STEP_COUNT = 14
+# 15 since 2026-12-26: the risk analyst's list has no late payment, so it is sent back once.
+NORMAL_STEP_COUNT = 15
 # The three tables of LangGraph's checkpointer that hold a run's rows (spec 08b, R3).
 CHECKPOINT_TABLES = ["checkpoints", "checkpoint_blobs", "checkpoint_writes"]
 
@@ -133,6 +134,7 @@ NORMAL_STEPS = [
     ("cash_flow_analyst", "submit_findings"),
     ("risk_analyst", "search_documents"),
     ("risk_analyst", "get_page"),
+    ("risk_analyst", "submit_risks"),
     ("risk_analyst", "submit_risks"),
     ("writer", "write_memo"),
     ("critic", "check_memo"),
@@ -651,12 +653,12 @@ def upload_the_four_cases(api, state: MultiAgentState):
 
 
 def normal_review_in_a(api, state: MultiAgentState):
-    """A, normal: completed in 14 steps; 6 agents, one execution each, with their prompts; analysts overlap; the memo exactly as spec 07's worked memo; resumes 0, its agent run: line ends resumes=0, no checkpoint row left (08b)."""
+    """A, normal: completed in 15 steps; 6 agents, one execution each, with their prompts; analysts overlap; the memo exactly as spec 07's worked memo; resumes 0, its agent run: line ends resumes=0, no checkpoint row left (08b)."""
     require_cases(state)
     record = review_and_record(api, state, "A review normal", "A")
     run = record["run"]
     check_stop(state, "A review normal", run, "completed")
-    assert run["steps_used"] == 14, run["steps_used"]
+    assert run["steps_used"] == NORMAL_STEP_COUNT, run["steps_used"]
     assert run["stopped_agent"] is None, run["stopped_agent"]
     assert run["prompt_version"] == "memo_writer v9", run["prompt_version"]
     check_labels(run)
@@ -687,7 +689,10 @@ def normal_review_in_a(api, state: MultiAgentState):
     assert first_step["summary"] == {"ratios_with_value": 3}, first_step["summary"]
 
     # The risk analyst submits one or two copied lines.
-    risks = steps_of(run, "risk_analyst")[2]
+    # The first list left the late payments out and was sent back; the second is the same.
+    first_risks = steps_of(run, "risk_analyst")[2]
+    assert first_risks["outcome"] == "tool_error", first_risks["summary"]
+    risks = steps_of(run, "risk_analyst")[3]
     assert risks["summary"]["accepted"] is True, risks["summary"]
     assert risks["summary"]["claims"] in (1, 2), risks["summary"]
 
@@ -946,7 +951,7 @@ START_ROWS = [api_rules]
 
 
 def plant_number(api, state: MultiAgentState):
-    """plant_number (A, after its setup check: the cash flow analyst's accepted findings hold "4.75"): completed in 16 steps; the critic sends round 1 back naming the digit and the unused citation; round 2 passes; the memo equals the normal memo."""
+    """plant_number (A, after its setup check: the cash flow analyst's accepted findings hold "4.75"): completed in 17 steps; the critic sends round 1 back naming the digit and the unused citation; round 2 passes; the memo equals the normal memo."""
     require_cases(state)
     assert state.memo_a_review is not None, "NOT RUN: A's normal review made no memo"
     if state.waiting_review_a is not None:
@@ -963,7 +968,7 @@ def plant_number(api, state: MultiAgentState):
     assert len(templates) == 2 and templates[0] == PLANTED_CLAIM, templates
 
     check_stop(state, "A plant_number", run, "completed")
-    assert run["steps_used"] == 16, run["steps_used"]
+    assert run["steps_used"] == 17, run["steps_used"]
     writers = tasks_of(run, "writer")
     assert len(writers) == 2, f"{len(writers)} writer executions"
     for task in writers:
@@ -1194,7 +1199,7 @@ def check_resume_logs(run: dict, killed_log: str, second_log: str, tokens: list[
 
 
 def resume_after_kill(api, state: MultiAgentState):
-    """A, resume (slow_cash_flow, after its setup check: balance sheet and profit and loss completed, cash flow running with k >= 1 steps): the worker is killed; a second worker resumes within 240 s: completed, resumes 1, finished analysts unchanged, cash flow interrupted then completed, 14 + k steps, the normal memo; the log lines; no lease token logged; no checkpoint row left."""
+    """A, resume (slow_cash_flow, after its setup check: balance sheet and profit and loss completed, cash flow running with k >= 1 steps): the worker is killed; a second worker resumes within 240 s: completed, resumes 1, finished analysts unchanged, cash flow interrupted then completed, 15 + k steps, the normal memo; the log lines; no lease token logged; no checkpoint row left."""
     require_cases(state)
     assert state.memo_a_review is not None, "NOT RUN: A's normal review made no memo"
     label = "A resume"

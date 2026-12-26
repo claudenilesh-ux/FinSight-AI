@@ -934,7 +934,12 @@ def mock_risk_action(data: dict, mode: str) -> dict:
         if last_result is not None:
             lines = last_result.get("results", [])
         if len(lines) > 0:
-            return agent_action("submit_risks", {"claims": [shown_line_claim(lines[0])]})
+            claims = last["arguments"]["claims"]
+            if len(claims) == 0:
+                claims = [shown_line_claim(lines[0])]
+            # Else its list left the late payments out: the mock sends it again as it is,
+            # so its memos stay the same.
+            return agent_action("submit_risks", {"claims": claims})
 
     claims = []
     if last["tool"] == "get_page" and last["outcome"] == "ok" and last_result is not None:

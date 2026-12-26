@@ -493,8 +493,8 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
         return "repeated_tool_call"
 
     outcome, progress = outcome_of(ex, context, action, key, seen)
-    # An empty submit_risks that came too early (no page opened yet, or risk lines left)
-    # is no repeated call when it comes again.
+    # A submit_risks that was sent back without a refusal (no page opened yet, risk lines
+    # or late payments left out) is no repeated call when it comes again.
     too_early = action.tool == "submit_risks" and outcome.outcome == "tool_error"
     if not too_early:
         ex.limits.record_call(key, step_number)
@@ -586,6 +586,11 @@ def run_tool_agent(
         # One agent's failure must not stop the others (they run in the same superstep).
         log_agent_error(ex, error)
         reason = "error"
+    if reason not in ["completed", "error"] and len(context.kept_risks) > 0:
+        # It had handed in a correct list and was only asked about the late payments: no
+        # limit that it hits afterwards may lose those risks.
+        ex.claims = context.kept_risks
+        reason = "completed"
     end_execution(ex, reason)
 
     claims = []

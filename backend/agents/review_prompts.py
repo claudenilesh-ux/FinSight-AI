@@ -126,6 +126,10 @@ def build_risk_data(
         "history": history_for_prompt(history),
         "last_result": copy.deepcopy(last_result),
     }
+    if last_result is not None and "your_claims" in last_result:
+        # A list was sent back for its late payments: the late line is in the result, so
+        # the risk lines leave their place to it and to the agent's own claims.
+        data["risk_lines"] = []
     return fit_step_data(AGENT_PROMPTS[agent], data)
 
 

@@ -319,7 +319,12 @@ def test_an_analyst_sees_only_its_own_ratios(clock, case_a):
 def test_the_risk_analyst_runs_its_normal_script(clock, case_a):
     run_id, end = run_one("risk_analyst", case_a["case_id"], MockProvider())
     assert end.reason == "completed"
-    assert tools_of(steps_of(run_id)) == ["search_documents", "get_page", "submit_risks"]
+    assert tools_of(steps_of(run_id)) == ["search_documents", "get_page", "submit_risks", "submit_risks"]
+    # Its list left out the late payments: sent back once, then accepted as it is.
+    outcomes = []
+    for step in steps_of(run_id):
+        outcomes.append(step["outcome"])
+    assert outcomes == ["ok", "ok", "tool_error", "ok"]
     # The pages of the search results and the page it read (spec 07's "read" pages).
     assert len(end.pages_read) >= 1
     assert 1 <= len(end.claims) <= 2
@@ -828,12 +833,13 @@ def test_one_line_per_step_and_per_execution_without_text(clock, case_a, caplog)
             step_lines.append(message)
         if message.startswith("review agent:"):
             end_lines.append(message)
-    assert len(step_lines) == 3
+    assert len(step_lines) == 4
+    assert "problems=late_payments_left_out:1" in step_lines[2]
     for line in step_lines:
         assert f"run_id={run_id}" in line
         assert "agent=risk_analyst execution=1" in line
     assert len(end_lines) == 1
-    assert "agent=risk_analyst execution=1 status=completed stop_reason=completed steps=3" in end_lines[0]
+    assert "agent=risk_analyst execution=1 status=completed stop_reason=completed steps=4" in end_lines[0]
     assert "seconds=" in end_lines[0]
 
     lines = page_lines_of(case_a["case_id"])
