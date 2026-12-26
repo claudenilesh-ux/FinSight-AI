@@ -436,6 +436,15 @@ def ask_for_action(ex: Execution, context, provider, needs_review, step_number, 
     return result
 
 
+# False when the agent could not answer a list that is sent back: its good claims would
+# then be lost, which is worse than a memo without the late payments.
+def has_room_for_another_step(ex: Execution, tokens_of_step: int) -> bool:
+    if ex.limits.steps_used + 2 > ex.limits.most_steps:
+        return False
+    # The next prompt is about as long as this one; twice its tokens leaves a margin.
+    return ex.limits.tokens_left(ex.tokens_in + ex.tokens_out) >= 2 * tokens_of_step
+
+
 # Runs the tool, or answers a second identical call without running it (R6).
 # Returns the outcome and whether the step brought new information.
 def outcome_of(ex: Execution, context: RunContext, action: ReviewAction, key: str, seen: int):
@@ -492,9 +501,11 @@ def one_tool_step(ex: Execution, context: RunContext, provider, needs_review) ->
         record_step(ex, step, result.model, result.prompt_version)
         return "repeated_tool_call"
 
+    if not has_room_for_another_step(ex, result.tokens_in + result.tokens_out):
+        context.may_ask_for_late_payments = False
     outcome, progress = outcome_of(ex, context, action, key, seen)
-    # An empty submit_risks that came too early (no page opened yet, or risk lines left)
-    # is no repeated call when it comes again.
+    # A submit_risks that was sent back without a refusal (no page opened yet, risk lines
+    # or late payments left out) is no repeated call when it comes again.
     too_early = action.tool == "submit_risks" and outcome.outcome == "tool_error"
     if not too_early:
         ex.limits.record_call(key, step_number)

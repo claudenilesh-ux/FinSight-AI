@@ -42,6 +42,15 @@ RISK_WORDS = [
     r"\b(largest|main|biggest) (customer|customers|debtor|debtors)\b",
 ]
 RISK_PATTERN = re.compile("|".join(RISK_WORDS))
+# The risk words about payments that are late.
+LATE_WORDS = [
+    r"\bpast[ -]due\b",
+    r"\boverdue\b",
+    r"\barrears\b",
+    r"\blate payments?\b",
+    r"\bpa(id|ys|ying) late\b",
+]
+LATE_PATTERN = re.compile("|".join(LATE_WORDS))
 
 # "Note 5. " or "5. " in front of a heading or a sentence.
 NUMBERING = re.compile(r"(note )?\d+[.:)]? (?=[a-z])")
@@ -98,6 +107,11 @@ def plain_text(line: str) -> str:
     if numbering is not None:
         text = text[numbering.end() :]
     return text
+
+
+# True for a line, or a claim, about payments that are late.
+def is_about_late_payments(line: str) -> bool:
+    return LATE_PATTERN.search(plain_text(line)) is not None
 
 
 def is_risk_line(line: str) -> bool:

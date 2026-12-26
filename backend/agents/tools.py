@@ -61,7 +61,7 @@ from agents.review_agents import (
     MOST_TOOL_NAME_CHARACTERS,
     STATEMENT_LABELS,
 )
-from agents.risk_lines import MOST_LINES, risk_lines_of
+from agents.risk_lines import MOST_LINES, is_about_late_payments, risk_lines_of
 from ai.explanations import describe_limit, figures_used, format_amount, with_unit
 from ai.gateway import ModelOutputError, ModelUnavailableError
 from ai.providers import Embedder
@@ -330,6 +330,9 @@ class RunContext:
     agent: str = "memo_agent"
     # The risk analyst only: the lines of risk_lines_of_case, shown in its prompt.
     risk_lines: list = field(default_factory=list)
+    # The risk analyst only: whether a list without the late payments may still be sent
+    # back. False after it was sent back once, or when the agent has no room to answer.
+    may_ask_for_late_payments: bool = True
 
 
 @dataclass
@@ -1110,6 +1113,7 @@ RISK_LINES_LEFT = (
 
 # The lines of the case's own documents that hold a risk word, at most MOST_LINES. Only
 # documents that this case's search may read (case isolation, as get_page).
+# When there are more, the lines about late payments stay and the last others go.
 def risk_lines_of_case(session: Session, context: RunContext) -> list[dict]:
     case = session.get(CaseRow, context.case_id)
     if case is None:
@@ -1131,9 +1135,12 @@ def risk_lines_of_case(session: Session, context: RunContext) -> list[dict]:
                         "untrusted_text": cut_for_prompt(line, MOST_RISK_LINE_CHARACTERS),
                     }
                 )
-                if len(lines) == MOST_LINES:
-                    return lines
-    return lines
+    position = len(lines) - 1
+    while len(lines) > MOST_LINES and position >= 0:
+        if not is_about_late_payments(lines[position]["untrusted_text"]):
+            lines.pop(position)
+        position = position - 1
+    return lines[:MOST_LINES]
 
 
 # An empty list while the documents name a guarantee, a late payment or the like (Gemini
@@ -1219,6 +1226,39 @@ def remember_cited_risk_pages(
             remember_page(session, context, citation.document_id, filename, citation.page)
 
 
+LATE_PAYMENTS_LEFT_OUT = (
+    "the documents have a line about late payments, in results, and no claim names it: "
+    "submit your claims again with that line, at most 3 claims, or the same claims when "
+    "the line is no risk"
+)
+
+
+# The late payment lines of the prompt when no claim is about late payments, else [].
+def late_lines_left_out(context: RunContext, claims: list[ClaimIn]) -> list[dict]:
+    for claim in claims:
+        if is_about_late_payments(claim.template):
+            return []
+    late_lines = []
+    for line in context.risk_lines:
+        if is_about_late_payments(line["untrusted_text"]):
+            late_lines.append(line)
+    return late_lines
+
+
+# A correct list that leaves the late payments out is sent back once (Gemini rerun,
+# 2026-12-26: one of five memos of case A missed them). The second list is accepted
+# whatever it holds: the analyst decides. The claims were not refused: "tool_error".
+def ask_for_late_payments(context: RunContext, lines: list[dict]) -> ToolOutcome:
+    context.may_ask_for_late_payments = False
+    problems = [LATE_PAYMENTS_LEFT_OUT]
+    return ToolOutcome(
+        result={"accepted": False, "problems": problems, "results": lines},
+        summary={"accepted": False, "problems": problems, "lines": len(lines)},
+        outcome="tool_error",
+        progress_keys=["late_payments"],
+    )
+
+
 def submit_risks(session: Session, context: RunContext, arguments: FindingsArguments) -> ToolOutcome:
     claims = arguments.claims
     remember_cited_risk_pages(session, context, claims)
@@ -1233,6 +1273,9 @@ def submit_risks(session: Session, context: RunContext, arguments: FindingsArgum
         problems = problems + risk_problems(i, claim, context)
     if len(problems) > 0:
         return refused_submit(problems)
+    late_lines = late_lines_left_out(context, claims)
+    if len(claims) > 0 and len(late_lines) > 0 and context.may_ask_for_late_payments:
+        return ask_for_late_payments(context, late_lines)
     return submitted(claims)
 
 

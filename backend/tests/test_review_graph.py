@@ -246,7 +246,7 @@ def test_the_normal_review_of_case_a(clock, case_a):
 
     run = run_row(run_id)
     assert run["status"] == "completed"
-    assert run["steps_used"] == 14
+    assert run["steps_used"] == 15
     assert run["prompt_version"] == "memo_writer v9"
     assert run["model"] == "mock"
     steps = steps_of(run_id)
@@ -522,7 +522,7 @@ def test_a_planted_number_is_sent_back_and_repaired(clock, case_a):
         assert found, start
 
     run = run_row(run_id)
-    assert run["steps_used"] == 16
+    assert run["steps_used"] == 17
     assert memos_of(run_id) == memos_of(normal_run)
     assert "4.75" not in json.dumps(memos_of(run_id))
 

@@ -198,7 +198,7 @@ def test_a_killed_worker_is_resumed_without_repeating_finished_analysts(clock, c
     assert provider.calls.get("balance_sheet_analyst", 0) == 0
     assert provider.calls.get("profit_and_loss_analyst", 0) == 0
     assert provider.calls["cash_flow_analyst"] == 3
-    assert provider.calls["risk_analyst"] == 3
+    assert provider.calls["risk_analyst"] == 4
     assert provider.calls["memo_writer"] == 1
     for agent in FINISHED_ANALYSTS:
         rows, steps = at_kill[agent]
@@ -211,7 +211,7 @@ def test_a_killed_worker_is_resumed_without_repeating_finished_analysts(clock, c
     assert cash_flow[1][1:5] == (2, "completed", "completed", 3)
     run = run_row(run_id)
     assert run.resumes == 1
-    assert run.steps_used == 14 + interrupted_steps
+    assert run.steps_used == 15 + interrupted_steps
     assert memos_of(run_id) == [expected_memo]
     assert all_rows(run_id) == (0, 0, 0)
 

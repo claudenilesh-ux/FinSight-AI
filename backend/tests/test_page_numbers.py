@@ -149,6 +149,17 @@ def test_an_amount_goes_with_the_word_before_it(line, expected):
         assert page_number_problems([claim(expected)], {(DOCUMENT, 1): page}) == []
 
 
+# The exact line of dubai-star-notes-2025.pdf, page 4: no Gemini run has quoted it since.
+def test_the_bank_guarantees_line_of_case_a():
+    line = "Bank guarantees of AED 75,000 were issued to suppliers on behalf of the company."
+    pages = {(DOCUMENT, 1): line}
+    written = "Bank guarantees were issued to suppliers on behalf of the company."
+    assert risks_in_words([claim(line)], pages) == [claim(written)]
+    assert page_number_problems([claim(written)], pages) == []
+    cut = "Bank guarantees of were issued to suppliers on behalf of the company."
+    assert "leaves out a number" in page_number_problems([claim(cut)], pages)[0]
+
+
 # Python fills in the amount, so nothing was cut (PR 57 review).
 def test_a_placeholder_after_of_is_no_lost_amount():
     pages = {(DOCUMENT, 1): "Trade receivables of AED 500,000 are pledged to the bank."}
