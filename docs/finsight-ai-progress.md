@@ -880,7 +880,9 @@ Known gaps: the word list is fixed, so a risk in other words can still be missed
 - The first list is kept: when the agent then stops for any limit, an unusable answer or a used-up quota, that list counts and the agent is `completed`.
 - When a page has more than two risk lines, or a case more than six, the late payments are kept first.
 - The mock's review of case A has one step more (15), because its list has no late payment; its memo is the same.
-- **Checked with the mock only**; the Gemini rerun is still to do on the Mac. No Gemini review has quoted the bank guarantees line since the fix above; `test_the_bank_guarantees_line_of_case_a` checks that exact line.
+- **Verified with Gemini on 2026-12-27** (Mac, main 1095789): `review_repeats` 4 of 4 rows (run deb0f0dd; percentage lines, A and N each 5 of 5 finished, 0 wrong, 0 incomplete) and `multi_agent` 9 of 9 (run 5dec6e76; numbers 33 of 33, cited claims 33 of 33). One list of A was sent back for the late payments, and the second one named them.
+- Not seen with Gemini: the kept first list was never needed, and no review quoted the bank guarantees line (`test_the_bank_guarantees_line_of_case_a` checks that exact line).
+- Known gaps: one memo of A names only the overdue payments; E's memo has nothing from the management letter; the single memo agent used plain revenue and profit figures as its finding in A and stopped with `no_progress` in E. The sample is small and fictional: 5 seeds on two cases, one run each of B and E.
 
 ## Traces in Jaeger
 
