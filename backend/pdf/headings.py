@@ -27,6 +27,12 @@ LINES_ABOVE_YEARS = 5
 
 # A column of note numbers, when "Notes" stands in a column of its own.
 NOTES_CELL = re.compile(r"(?:notes?|ref|reference)\.?(?:\s+no\.?)?", re.IGNORECASE)
+# A page that mentions notes at all.
+MENTIONS_NOTES = re.compile(r"\b(?:notes?|ref)\b", re.IGNORECASE)
+# A line that starts another table or statement below a table of coming years.
+NEW_TITLE = re.compile(
+    r"\bstatement of\b|\bbalance sheet\b|\bincome statement\b", re.IGNORECASE
+)
 # "Note" or "Notes" as a word, and what follows it on the line.
 NOTE_WORD = re.compile(r"(?:^|\s)(?:notes?|ref)\b(.*)$", re.IGNORECASE)
 # The words of a column heading. A line made only of these is a heading.
@@ -110,8 +116,13 @@ def has_date(page_period: PagePeriod) -> bool:
 # Read a heading of year columns, or None when this line is not one.
 #   lines, number   the lines of the page, and the position of this line in them
 #   statement_year  the year of the statement, or None when no page says it
+#   year_is_own     False when that year comes from another file of the case
 def read_column_heading(
-    lines: list[str], number: int, page_period: PagePeriod, statement_year: int | None
+    lines: list[str],
+    number: int,
+    page_period: PagePeriod,
+    statement_year: int | None,
+    year_is_own: bool = True,
 ) -> ColumnHeading | None:
     line = lines[number].strip()
     heading = read_date_heading(line, page_period)
@@ -129,11 +140,21 @@ def read_column_heading(
 
     if statement_year is not None:
         later = [year for year in heading.years if year > statement_year]
-        if len(later) > 0 and len(later) == len(heading.years):
+        if len(later) > 0 and len(later) == len(heading.years) and year_is_own:
             heading.problem = "future"
         elif len(later) > 0:
             heading.problem = "unclear"
     return heading
+
+
+# True when a line below a table of coming years starts something else: a date or a title.
+def ends_future_table(line: str) -> bool:
+    if NEW_TITLE.search(line):
+        return True
+    for _, word in DAY_AND_MONTH.findall(line):
+        if word.lower() in MONTH_NUMBERS:
+            return True
+    return re.search(ONE_DATE, line, re.IGNORECASE) is not None
 
 
 # True when the nearest line above that names a day names two different ones:

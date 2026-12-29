@@ -15,8 +15,9 @@ from uuid import UUID
 
 from pdf.amounts import LOOKS_LIKE_AMOUNT, find_currency, parse_amount
 from pdf.headings import (
-    NOTE_WORD,
+    MENTIONS_NOTES,
     ColumnHeading,
+    ends_future_table,
     has_date,
     has_notes_column,
     looks_like_note,
@@ -32,9 +33,9 @@ from pdf.periods import (
 from pdf.wordings import (
     BORROWING,
     DEBT_FIGURES,
-    NOT_OWED,
     OTHER_WORDINGS,
     SECTION_WORDINGS,
+    is_not_owed,
     other_wordings,
     plain,
     same_debt_name,
@@ -244,7 +245,7 @@ def ends_with_amount(line: str) -> bool:
 # True when the line is an amount of borrowing that is not one of the lines we know,
 # such as "Trust receipts   900,000" (spec 16, R10).
 def is_other_borrowing(line: str, section: str | None) -> bool:
-    if BORROWING.search(line) is None or NOT_OWED.search(line) or line.startswith("total"):
+    if BORROWING.search(line) is None or is_not_owed(line) or line.startswith("total"):
         return False
     if not ends_with_amount(line):
         return False
@@ -255,12 +256,25 @@ def is_other_borrowing(line: str, section: str | None) -> bool:
     return True
 
 
+# True when a line of one debt stands in the section of the other: "Long-term loan" under
+# "Current liabilities". It may be the part due within a year, so neither debt is clear.
+def is_in_other_section(line: str, section: str | None) -> bool:
+    for name in DEBT_FIGURES:
+        if section is None or name == section:
+            continue
+        if is_row_of(line, FIGURES[name] + OTHER_WORDINGS[name]) and ends_with_amount(line):
+            return True
+    return False
+
+
 # True when the page shows borrowing that may belong to this debt and is not read.
 def has_other_borrowing(name: str, page: PageText) -> bool:
     section = None
     for line in page.text.splitlines():
         line = plain(line)
         section = section_after(line, section)
+        if is_in_other_section(line, section):
+            return True
         if section is not None and section != name:
             continue
         if line != "" and is_other_borrowing(line, section):
@@ -282,13 +296,17 @@ def with_heading_day(page_period: PagePeriod, heading: ColumnHeading | None) -> 
 #      and a row for each year:       FY 2025          180,000         60,000
 #   C. only a label and an amount:    Revenue        4,200,000
 # statement_year is the year of the statement, so a table of future years is not mixed in.
-def find_cells(name: str, page: PageText, statement_year: int | None = None) -> list[Cell]:
+# year_is_own is False when that year comes from another file. Then a later year is unclear:
+# this file may be the newer statement.
+def find_cells(
+    name: str, page: PageText, statement_year: int | None = None, year_is_own: bool = True
+) -> list[Cell]:
     page_labels = FIGURES[name] + other_wordings(name, page.text)
     only_year = find_only_year(page.text)
     page_period = read_page_period(page.text)
     notes = has_notes_column(page.text)
     hidden_note_times = NOTE_TIMES_WITHOUT_THE_WORD
-    if NOTE_WORD.search(page.text):
+    if MENTIONS_NOTES.search(page.text):
         hidden_note_times = NOTE_TIMES
     other_borrowing = name in DEBT_FIGURES and has_other_borrowing(name, page)
     cells = []
@@ -311,12 +329,17 @@ def find_cells(name: str, page: PageText, statement_year: int | None = None) -> 
         line = original.strip()
 
         # Layout A: this line is a heading with years or dates.
-        new_heading = read_column_heading(lines, number, page_period, statement_year)
+        new_heading = read_column_heading(
+            lines, number, page_period, statement_year, year_is_own
+        )
         if new_heading is not None:
             heading = new_heading
             # "Non-current liabilities   2025   2024" is also the start of a section.
             section = section_after(plain(line), section)
             continue
+        if heading is not None and heading.problem == "future" and ends_future_table(line):
+            # Another table starts here, and we have not seen its years.
+            heading = ColumnHeading([], problem="unclear")
 
         # Layout B: this line is a heading with figure names, and ours is one of them.
         columns = split_heading(line)
@@ -402,13 +425,33 @@ def fullest_period(cells: list[Cell]) -> Period:
     return cells[0].period
 
 
+# The second year of "31 December 2024 and 2025" or "31 December 2024 and 31 December 2025".
+SECOND_YEAR = re.compile(
+    r"\b(?:ended|ending|as at|as of)\s+\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+\.?,?\s+(20\d\d)\s+and\s+"
+    r"(?:\d{1,2}(?:st|nd|rd|th)?\s+[a-z]+\.?,?\s+)?(20\d\d)\b",
+    re.IGNORECASE,
+)
+
+
+# The years in the dates of one page: its date, and the second year of the same phrase.
+def years_of_page(page: PageText) -> list[int]:
+    period = read_page_period(page.text)
+    years = []
+    for year in (period.as_at_year, period.end_year):
+        if year is not None:
+            years.append(year)
+    for first, second in SECOND_YEAR.findall(page.text):
+        if int(first) in years:
+            years.append(int(second))
+    return years
+
+
 # The latest year that these pages name as their date, or None.
 def latest_statement_year(pages: list[PageText]) -> int | None:
     latest = None
     for page in pages:
-        period = read_page_period(page.text)
-        for year in (period.as_at_year, period.end_year):
-            if year is not None and (latest is None or year > latest):
+        for year in years_of_page(page):
+            if latest is None or year > latest:
                 latest = year
     return latest
 
@@ -438,11 +481,12 @@ def find_all_cells(name: str, pages: list[PageText]) -> list[Cell]:
     all_cells = []
     for document_pages in pages_by_document.values():
         statement_year = latest_statement_year(document_pages)
-        if statement_year is None:
+        year_is_own = statement_year is not None
+        if not year_is_own:
             statement_year = case_year
         cells = []
         for page in document_pages:
-            cells.extend(find_cells(name, page, statement_year))
+            cells.extend(find_cells(name, page, statement_year, year_is_own))
         all_cells.extend(cells_that_count(name, cells))
     return all_cells
 

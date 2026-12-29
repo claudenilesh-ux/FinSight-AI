@@ -120,8 +120,9 @@ DEBT_FIGURES = ["short_term_debt", "long_term_debt"]
 BORROWING = re.compile(
     r"\b(loans?|borrowings?|overdrafts?|financing|murabahah?|ijarah?|trust receipts?"
     r"|bills? discounted|due to (?:a )?banks?|debentures?|sukuk|bonds?|notes payable"
-    r"|(?:credit|bank|wakala|tawarruq) facilit(?:y|ies)|islamic finance|wakala payables?"
-    r"|tawarruq|revolving credit|commercial papers?|bills? discounting|discounted bills?"
+    r"|facilit(?:y|ies)|wakala payables?|tawarruq|musharakah?|mudarabah?|hire purchase"
+    r"|(?:islamic|bank|trade|vehicle|asset|(?:long|short)[- ]term) finance"
+    r"|revolving credit|commercial papers?|factoring|discounting|discounted bills?"
     r"|cheques? discounted|(?:long|short)[- ]term debts?)\b"
 )
 # Lines that name borrowing but are not an amount owed.
@@ -129,9 +130,21 @@ NOT_OWED = re.compile(
     r"^(?:repayments?|proceeds|settlements?|drawdowns?) "
     # "Interest on bank loans" is a cost. "Interest bearing loans" are owed.
     r"|^(?:interest|finance|profit) (?!bearing|free|based)"
-    r"|^(?:interest|profit)[- ]bearing deposits|\b(?:costs?|charges?|expenses?|income)\b"
+    r"|^(?:interest[- ]bearing|profit[- ]bearing|wakala|mudarabah?|murabahah?) deposits"
     r"|\bloans? (?:to|receivable)\b|\b(?:financing|finance) receivables?\b|financing activities"
 )
+# "Arrangement costs of loans" and "Loan arrangement costs   9" are costs. "Loans secured by
+# a charge   900" and "Loans net of arrangement costs   900" are owed.
+IS_COST = re.compile(
+    r"^(?!.*\bnet of\b)(?!.*\bsecured\b).*\b(?:costs?|charges?|expenses?|income)"
+    r"(?: on [a-z ]+| of [a-z ]+)?\s+[(\d–—-]"
+)
+
+
+# True when a line names borrowing but is not an amount owed.
+def is_not_owed(line: str) -> bool:
+    return NOT_OWED.search(line) is not None or IS_COST.search(line) is not None
+
 
 # New wordings of these figures count only on a page headed as a profit and loss (R8).
 # In a note, "Sales" may be the sales to one customer.

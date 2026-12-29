@@ -65,9 +65,9 @@ def test_a_table_of_future_years_is_not_read(heading):
     balance = DAY + "Long-term loan 700"
     maturity = f"Maturity of loans\nAED\n{heading}\nLong-term loan 100 200 400"
     assert_found(read("long_term_debt", balance, maturity), "700")
-    # The same when the balance sheet is another document of the case.
+    # In a file without a date of its own these may be the years of a newer statement.
     pages = document(balance) + document(maturity)
-    assert_found(read_figure("long_term_debt", pages), "700")
+    assert read_figure("long_term_debt", pages).status == "unclear"
 
 
 def test_a_heading_with_one_future_year_is_unclear():
@@ -604,3 +604,77 @@ def test_billions_are_unclear(text):
 def test_a_note_about_a_sold_part_is_not_the_revenue():
     page = "Discontinued operations\nStatement of profit or loss\nYear ended 31 December 2025\n"
     assert read("revenue", page + "AED   2025   2024\nSales   50   40\n").status == "missing"
+
+
+# --- What the code review found ---
+
+
+# A file without its own full date may be the newer statement.
+@pytest.mark.parametrize("heading", ["AED 2025 2024", "AED FY 2025 FY 2024"])
+def test_a_newer_file_without_a_date_is_never_dropped(heading):
+    old = document("Income statement\nYear ended 31 December 2023\nAED\nRevenue   100\n")
+    new = document(f"Income statement\nYear ended 31 December\n{heading}\nRevenue   300   200\n")
+    assert read_figure("revenue", old + new).status == "unclear"
+
+
+def test_a_page_that_mentions_notes_anywhere_is_read_with_care():
+    page = "Year ended 31 December 2025\nAED\nSee the attached notes to the accounts\n"
+    page += "AED 2025 2024\nRevenue   25   900\nCost   1   2\n"
+    assert read("revenue", page).status == "unclear"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Bank loans secured by a charge over property   900",
+        "Term loan net of arrangement costs   900",
+        "Invoice discounting   900",
+        "Short-term finance   900",
+        "Factoring   900",
+        "Musharaka   900",
+        "Mudaraba   900",
+        "Hire purchase   900",
+        "Islamic facilities   900",
+        "Long-term loan   900",
+    ],
+)
+def test_more_borrowing_that_makes_the_debt_unclear(line):
+    page = "As at 31 December 2025\nAED\nCurrent liabilities\nBank overdraft   50\n" + line
+    assert read("short_term_debt", page).status == "unclear"
+
+
+@pytest.mark.parametrize("line", ["Loan arrangement costs   9", "Bank facility charges   9"])
+def test_a_cost_of_a_loan_is_not_borrowing(line):
+    page = "As at 31 December 2025\nAED\nCurrent liabilities\nBank overdraft   50\n" + line
+    assert read("short_term_debt", page).amount == Decimal("50")
+
+
+def test_a_long_term_loan_under_current_liabilities_is_unclear():
+    page = "As at 31 December 2025\nAED\nCurrent liabilities\nLong-term loans   180\n"
+    assert read("long_term_debt", page).status == "unclear"
+
+
+def test_a_table_of_coming_years_ends_at_the_next_date():
+    first = "As at 31 December 2025\nAED\nLong-term loan   700\n"
+    second = "Maturity\nAED 2026 2027\nLong-term loan   100   200\n"
+    second += "As at 31 December 2025\nLong-term loan   900\n"
+    assert read("long_term_debt", first, second).status == "unclear"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [wording for wordings in OTHER_WORDINGS.values() for wording in wordings],
+)
+def test_no_percentage_is_written_beside_any_wording(words):
+    assert names_an_engine_value(f"{words} 12%")
+
+
+@pytest.mark.parametrize(
+    "years", ["31 December 2024 and 2025", "31 December 2024 and 31 December 2025"]
+)
+def test_a_title_with_the_older_year_first_is_read(years):
+    page = f"Income statement\nFor the year ended {years}\nAED 2024 2025\nRevenue   100   200\n"
+    figure = read("revenue", page)
+    assert (figure.amount, figure.year) == (Decimal("200"), 2025)
+    page = f"As at {years}\nAED 2024 2025\nTotal assets   100   200\n"
+    assert read("total_assets", page).amount == Decimal("200")

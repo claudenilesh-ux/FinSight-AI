@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 from ai.words import CONTEXT_ONLY_NUMBER_WORDS, NUMBER_WORDS
 from pdf.figures import FIGURES
+from pdf.wordings import OTHER_WORDINGS
 from rag.answer_checks import ratio_aliases_in
 from rag.routing import normalise
 
@@ -371,7 +372,8 @@ def names_an_engine_value(line: str) -> bool:
         if word in words:
             return True
     for name, labels in FIGURES.items():
-        for label in [name.replace("_", " ")] + labels:
+        # The other wordings that the reader knows name the same figures (spec 16, R14).
+        for label in [name.replace("_", " ")] + labels + OTHER_WORDINGS.get(name, []):
             if len(places_of(words_of(label), words)) > 0:
                 return True
     return False
