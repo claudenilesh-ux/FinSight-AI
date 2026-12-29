@@ -65,8 +65,11 @@ def test_a_table_of_future_years_is_not_read(heading):
     balance = DAY + "Long-term loan 700"
     maturity = f"Maturity of loans\nAED\n{heading}\nLong-term loan 100 200 400"
     assert_found(read("long_term_debt", balance, maturity), "700")
-    # In a file without a date of its own these may be the years of a newer statement.
+    # The same when the balance sheet is another document of the case.
     pages = document(balance) + document(maturity)
+    assert_found(read_figure("long_term_debt", pages), "700")
+    # Without the word "maturity" these may be the years of a newer statement.
+    pages = document(balance) + document(maturity.replace("Maturity of loans", "Loans"))
     assert read_figure("long_term_debt", pages).status == "unclear"
 
 

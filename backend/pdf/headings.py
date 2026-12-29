@@ -33,6 +33,10 @@ MENTIONS_NOTES = re.compile(r"\b(?:notes?|ref)\b", re.IGNORECASE)
 NEW_TITLE = re.compile(
     r"\bstatement of\b|\bbalance sheet\b|\bincome statement\b", re.IGNORECASE
 )
+# Words above a table of the years in which loans must be repaid.
+REPAYMENT_TABLE = re.compile(
+    r"\bmaturit(?:y|ies)\b|\brepayments?\b|\brepayable\b|\bfalling due\b", re.IGNORECASE
+)
 # "Note" or "Notes" as a word, and what follows it on the line.
 NOTE_WORD = re.compile(r"(?:^|\s)(?:notes?|ref)\b(.*)$", re.IGNORECASE)
 # The words of a column heading. A line made only of these is a heading.
@@ -140,11 +144,21 @@ def read_column_heading(
 
     if statement_year is not None:
         later = [year for year in heading.years if year > statement_year]
-        if len(later) > 0 and len(later) == len(heading.years) and year_is_own:
+        all_later = len(later) > 0 and len(later) == len(heading.years)
+        if all_later and (year_is_own or is_repayment_table(lines, number)):
             heading.problem = "future"
         elif len(later) > 0:
             heading.problem = "unclear"
     return heading
+
+
+# True when a line just above the years names repayments: "Maturity of loans". Without a
+# date in the file, only this tells such a table from a newer statement.
+def is_repayment_table(lines: list[str], number: int) -> bool:
+    for line in lines[max(0, number - LINES_ABOVE_YEARS) : number + 1]:
+        if REPAYMENT_TABLE.search(line):
+            return True
+    return False
 
 
 # True when a line below a table of coming years starts something else: a date or a title.
