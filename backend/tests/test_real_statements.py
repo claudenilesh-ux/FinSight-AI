@@ -137,7 +137,9 @@ def test_a_note_number_is_left_out(note):
     assert read_figure_for_year("revenue", document(page), 2024).amount == Decimal("3900")
 
 
-@pytest.mark.parametrize("heading", ["2025   2024\nNote", "2025 2024\nNotes AED AED", "Notes\n2025 2024"])
+@pytest.mark.parametrize(
+    "heading", ["2025   2024\nNote", "2025 2024\nNotes AED AED", "Notes\n2025 2024"]
+)
 def test_notes_on_their_own_line(heading):
     assert_found(read("revenue", f"{YEAR}{heading}\nRevenue 5 4,200 3,900"), "4200")
 
@@ -448,5 +450,157 @@ def test_new_wordings_are_engine_figures_for_the_memo(line):
 
 def test_a_long_page_is_read_quickly():
     # Thousands of lines and long runs of spaces must not slow the reader down.
-    page = YEAR + "2025   2024\n" + "Bank loan 5\n" * 5000 + " 1 " * 3000 + "\n" + "a" + " " * 3000 + "b"
+    page = YEAR + "2025   2024\n" * 3000 + "Bank loan 5\n" * 5000
+    page += " 1 " * 3000 + "\n" + "a" + " " * 3000 + "b"
     assert read("revenue", page).status == "missing"
+
+
+# --- What the independent check of the code found (V1 to V10) ---
+
+
+# The note number must never be read as money, however the heading is written.
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Notes   31 December   31 December\n2025   2024",
+        "2025   2024\nNotes   Dhs.   Dhs.",
+        "2025   2024\nNotes Dh Dh",
+        "2025   2024\nNote no. AED AED",
+        "2025   2024\nRef AED AED",
+        "2025   2024\nNotes   (Re-stated)",
+        "2025   2024\nNotes AED’000 AED’000 Change",
+        "2025   2024",
+    ],
+)
+def test_a_note_number_beside_an_empty_column_is_never_money(heading):
+    figure = read("revenue", YEAR + heading + "\nRevenue   5   4,200,000\n")
+    assert figure.status == "unclear"
+
+
+def test_a_notes_heading_with_days_is_read():
+    heading = "Notes   31 December   31 December\n2025   2024\n"
+    figure = read("revenue", YEAR + heading + "Revenue   5   4,200,000   3,900,000\n")
+    assert (figure.status, figure.amount, figure.year) == ("found", Decimal("4200000"), 2025)
+
+
+# In millions 12 and 150 can both be money, when the page never says "note".
+def test_a_small_amount_beside_a_larger_one_is_still_read():
+    page = DAY.replace("AED", "AED millions") + "2025   2024\nShort-term loan   12   150\n"
+    assert read("short_term_debt", page).amount == Decimal("12000000")
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Period ended 30 June   Year ended 31 December\n2025   2024",
+        "30 June   31 December\nDhs.   Dhs.\n2025   2024",
+        "30 June   31 December\n(un-audited)   (audited)\n2025   2024",
+    ],
+)
+def test_two_days_above_the_years_are_unclear(heading):
+    page = "Income statement (AED)\n" + heading + "\nRevenue   100   200\n"
+    assert read("revenue", page).status == "unclear"
+
+
+def test_a_range_of_days_is_one_period():
+    page = "Income statement\nFrom 1 January to 31 December 2025\nAED   2025   2024\n"
+    assert read("revenue", page + "Revenue   100   90\n").amount == Decimal("100")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Interest bearing loans   900   800",
+        "Interest free loan from shareholder   900   800",
+        "Profit bearing loans   900   800",
+        "Trust receipts   900   -",
+        "Trust receipts   900   Nil",
+        "Trust receipts   900   800   12%",
+        "Trust receipts   900   800 *",
+        "Term loan 2 from a bank   900   800",
+        "Islamic finance payable   900   800",
+        "Wakala payable   900   800",
+        "Tawarruq facility   900   800",
+        "Bank facilities   900   800",
+        "Revolving credit   900   800",
+        "Commercial paper   900   800",
+        "Bills discounting   900   800",
+        "Discounted bills   900   800",
+        "Cheques discounted   900   800",
+    ],
+)
+def test_other_borrowing_makes_the_debt_unclear(line):
+    page = DAY + "2025   2024\nCurrent liabilities\nBank overdraft   50   40\n" + line + "\n"
+    assert read("short_term_debt", page).status == "unclear"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Interest on bank loans   9   8",
+        "Finance costs on borrowings   9   8",
+        "Interest bearing deposits   9   8",
+        "Islamic finance income   9   8",
+        "The bank loan of 500 is repaid in 2027",
+    ],
+)
+def test_a_line_that_is_not_owed_leaves_the_debt(line):
+    page = DAY + "2025   2024\nCurrent liabilities\nBank overdraft   50   40\n" + line + "\n"
+    assert read("short_term_debt", page).amount == Decimal("50")
+
+
+def test_two_loans_with_one_name_and_one_amount_are_unclear():
+    page = DAY + "Notes   2025   2024\nNon-current liabilities\n"
+    page += "Term loan   1   500   400\nTerm loan   2   500   300\n"
+    assert read("long_term_debt", page).status == "unclear"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Noncurrent liabilities   5   5",
+        "Non–current liabilities   5   5",
+        "Non-current assets   2025   2024",
+        "Non-current assets   5   5",
+    ],
+)
+def test_a_new_section_ends_the_current_liabilities(line):
+    page = DAY + "2025   2024\nCurrent liabilities\n" + line + "\nBank borrowings   700   880\n"
+    assert read("short_term_debt", page).status != "found"
+
+
+# The answer check must know every unit that the reader accepts (R7).
+@pytest.mark.parametrize(
+    "header, unit",
+    [
+        ("AED in thousand", "thousand"),
+        ("in thousand of AED", "thousand"),
+        ("in '000 AED", "thousand"),
+        ("in 000 AED", "thousand"),
+        ("AED in million", "million"),
+        ("AED, in million", "million"),
+        ("in million of UAE Dirhams", "million"),
+    ],
+)
+def test_the_answer_check_knows_the_units_of_the_reader(header, unit):
+    assert find_currency(header) is not None
+    assert units_of(header) == [unit]
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["Saudi Riyals", "Omani Rials", "Euro", "Bahraini Dinars", "Egyptian Pounds", "Rupees", "€"],
+)
+def test_another_currency_in_words_is_unclear(words):
+    text = f"All amounts in {words}\nThe parent reports in US Dollars"
+    assert find_currency(text) is None
+
+
+@pytest.mark.parametrize("text", ["in billions of AED", "in billions of UAE Dirhams"])
+def test_billions_are_unclear(text):
+    assert find_currency(text) is None
+
+
+def test_a_note_about_a_sold_part_is_not_the_revenue():
+    page = "Discontinued operations\nStatement of profit or loss\nYear ended 31 December 2025\n"
+    assert read("revenue", page + "AED   2025   2024\nSales   50   40\n").status == "missing"

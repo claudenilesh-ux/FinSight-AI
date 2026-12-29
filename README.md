@@ -187,6 +187,17 @@ To try a document upload, select a case and choose `samples/dubai-star-trading-2
 
 Run the API tests with `python -m pytest` in `backend`. They use a separate `finsight_test` database and Redis database 3. Run the web tests with `npm test` in `frontend`.
 
+## Statements laid out like real annual reports (spec 16)
+
+Upload `samples/dubai-star-annual-report-2025.pdf`: Dubai Star's 2025 figures laid out as in a real report, with a Notes column, years on their own line, "in thousands of AED" and debt listed by section. It gives the same ratios as `dubai-star-trading-2025.pdf`. FinSight reads:
+
+- a **Notes column** (a note number is never read as money), and headings of only years or of dates ("31 December 2025"),
+- units in words: "In thousands of AED", "UAE Dirhams", "US Dollars",
+- other wordings, such as "Turnover", "Profit after tax", "Trade debtors" and "Bank overdraft",
+- "Bank borrowings" and "Term loans" as short-term or long-term debt, by the section they stand in.
+
+What is not clear stays "unclear" instead of being guessed: two different days above the years, two lines of the same debt, other borrowing that could not be placed, or another currency. Only AED and USD are read.
+
 ## Read a scanned statement (OCR, spec 03a)
 
 Upload `samples/dubai-star-trading-2025-scanned.pdf`: the Dubai Star statements as page pictures, with no text. The worker reads each page that has no text layer and is mostly a picture with OCR (Tesseract inside PyMuPDF, free and local), and the case gets the same ratios as the text file. The document shows "Pages 1, 2, 3 read from a scan (OCR). Check their figures.", because OCR can misread a digit. OCR only reads characters: the figures and ratios are still found by the same Python code. At most 20 pages of a file are read this way, each drawn at up to 4 million pixels, and reading stops after 45 seconds of OCR per file; pages left out show "… look scanned but were not read." `OCR=off` in `.env` switches it off.

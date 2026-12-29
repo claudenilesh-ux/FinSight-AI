@@ -20,7 +20,7 @@ CURRENCY_AND_SCALE = re.compile(
 
 # A scale anywhere on the page, with or without a currency beside it.
 # "000" counts only when it stands alone. In 1,000 it is part of a number.
-SCALE = re.compile(r"(?<![\d,.])000s?\b|\bthousands?\b|\bmillions?\b", re.IGNORECASE)
+SCALE = re.compile(r"(?<![\d,.])000s?\b|\bthousands?\b|\b[mb]illions?\b", re.IGNORECASE)
 
 # Short forms of a scale beside the currency, such as "AED k" or "USD mn".
 # We do not guess what they mean, so the amounts on that page are unclear.
@@ -73,7 +73,10 @@ SCALE_WORDS = r"(thousands?|millions?|['’‘]?000s?)"
 SCALE_THEN_CURRENCY = re.compile(rf"\bin\s+{SCALE_WORDS}\s+(?:of\s+)?(AED|USD)\b", re.IGNORECASE)
 CURRENCY_THEN_SCALE = re.compile(rf"\b(AED|USD)\s*,?\s+in\s+{SCALE_WORDS}(?!\w)", re.IGNORECASE)
 # Other currencies. A page read through words must not name one of them.
-FOREIGN_CURRENCY = re.compile(r"\b(?:SAR|QAR|OMR|BHD|KWD|EUR|GBP|INR)\b")
+FOREIGN_CURRENCY = re.compile(
+    r"\b(?:SAR|QAR|OMR|BHD|KWD|EUR|GBP|INR|EGP|JOD|PKR|CHF|JPY|CNY)\b|[€£¥₹]"
+    r"|(?i:\b(?:riyals?|rials?|dinars?|euros?|pounds?|rupees?|francs?|yen|yuan|renminbi)\b)"
+)
 
 
 # Put the codes in place of the words: "UAE Dirhams (AED)" becomes "AED".
@@ -109,6 +112,16 @@ def unit_of_phrases(text: str) -> tuple[str, int] | None:
     if CURRENCY_AND_SCALE.search(rest) or SCALE.search(rest) or FOREIGN_CURRENCY.search(rest):
         return None
     return answers.pop()
+
+
+# The multipliers that such phrases name, such as {1000}. The answer check uses them too.
+def multipliers_of_phrases(text: str) -> set[int]:
+    multipliers = set()
+    for scale, _ in SCALE_THEN_CURRENCY.findall(text):
+        multipliers.add(scale_to_multiplier(scale))
+    for _, scale in CURRENCY_THEN_SCALE.findall(text):
+        multipliers.add(scale_to_multiplier(scale))
+    return multipliers
 
 
 def has_unit_phrase(text: str) -> bool:

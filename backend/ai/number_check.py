@@ -24,7 +24,7 @@
 import re
 from decimal import Decimal
 
-from pdf.amounts import SHORT_SCALE, with_currency_codes
+from pdf.amounts import SHORT_SCALE, multipliers_of_phrases, with_currency_codes
 
 # One number. Read it as:
 #   \d{1,3}(?:,\d{3})+    1 to 3 digits, then groups of ",ddd" ...
@@ -65,6 +65,7 @@ MILLIONS_HEADER = re.compile(
 
 # The scale word of each unit header, as find_scaled_numbers writes it.
 UNIT_HEADERS = {"thousand": THOUSANDS_HEADER, "million": MILLIONS_HEADER}
+UNIT_MULTIPLIERS = {"thousand": 1_000, "million": 1_000_000}
 
 
 # Turn the text of one number, such as "880,000.00", into a Decimal.
@@ -115,7 +116,11 @@ def find_plain_numbers(text: str) -> list[Decimal]:
 # True when the text has a header of this unit ("thousand" or "million").
 def has_unit_header(text: str, unit: str) -> bool:
     # "UAE Dirhams '000" counts like "AED '000" (spec 16, R7).
-    return UNIT_HEADERS[unit].search(with_currency_codes(text)) is not None
+    text = with_currency_codes(text)
+    if UNIT_HEADERS[unit].search(text) is not None:
+        return True
+    # Every phrase that the reader accepts, such as "AED in million".
+    return UNIT_MULTIPLIERS[unit] in multipliers_of_phrases(text)
 
 
 # True when the text has a short scale beside the currency, such as "AED mn", "AED k",

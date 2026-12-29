@@ -928,7 +928,7 @@ What it does, in plain words:
 - `backend/main.py`: starts the API and adds the routes
 - `backend/routes/`: endpoints. `cases.py` for cases and their analysis, `documents.py` for PDF upload and page text
 - `backend/validations/`: Pydantic request and response models for cases, documents and results
-- `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures and `amounts.py` reads amounts and currencies, `periods.py` works out each figure's period, with no AI
+- `backend/pdf/`: `reader.py` checks a PDF and extracts its text, `figures.py` finds the figures, `headings.py` reads column headings, `wordings.py` holds other wordings and debt sections, `amounts.py` reads amounts and currencies, `periods.py` works out each figure's period, with no AI
 - `backend/calculations/`: `loan.py` for the new loan's payments, `ratio_rules.py` for the formulas and limits, `ratios.py` for the calculation, `figure_checks.py` for whether figures can be used together, `charts.py` for the amounts in the charts, `sanity.py` for figures that cannot be true together
 - `backend/checks/`: decides which documents may feed the ratios. `document_type.py` (statement, policy, notes, unknown), `ownership.py` (does it name the case's company), `document_checks.py` (both together)
 - `backend/database/`: `connection.py` for the connection and per-request session, `tables.py` for the tables
@@ -1109,6 +1109,16 @@ What it does, in plain words:
 | Verifier | PASS | 8 break checks each failed a test; browser at 1280 and 375 px, light and dark, no overflow; a 2025-only case shows no block |
 
 Known gaps: ratios are not shown over years; quarters are never points; a balance sheet's comparative column is compared only when both columns end on the same day of the year.
+
+## Statements laid out like real annual reports
+
+Spec `specs/16-real-statements.md`. The size of the change is full process, because it decides which amounts are read: two spec checks, one build verifier, one PR review. **Implemented.**
+
+- **What is new.** Notes columns, headings of only years or of dates, units in words, other wordings (`pdf/wordings.py`), debt by section, and tables of future years left out. Column headings are in `pdf/headings.py`.
+- **Evidence.** Made-up three-page statements: a Notes column, bare years, dated headings, "In thousands of AED" and "UAE Dirhams" each gave 0 of 16 figures before and give 16 of 16 now. `samples/dubai-star-annual-report-2025.pdf` gives the same six ratios as `dubai-star-trading-2025.pdf`. All 6,421 backend tests pass. The hard-coded sample counts are now 13 samples and 43 files.
+- **Build verifier: FAIL, then fixed.** It compared the old and the new reader on 150,000 random pages and found six layouts with a wrong amount, day or currency (a note number read as money under "31 December" or "Dhs.", two days above the years, "Interest bearing loans" left out of the debt, units the answer check did not know, Saudi Riyals beside US Dollars). Each has a test in `test_real_statements.py`. After the fixes the same 150,000 pages were compared again: in the 39 pages where an amount or year changed, the new reader took the nearest heading above the row or left out years after the statement's date.
+
+Known gaps: SAR and other currencies (a case can only be in AED or USD); debt lines are not added up, so a company with two loans in one section gets "unclear"; labels broken over two lines; quarterly columns; two-digit years; a single-year statement with a Notes column; a section that goes on over the next page; lease liabilities are not counted as debt; "Total bank borrowings" beside a smaller line is not noticed; "Trade and other receivables", "Revenue from contracts with customers" and "Purchase of property, plant and equipment" are left out on purpose, because they can mean something else; with a Notes column and two values that both look like note numbers ("25   26   200"), 26 is read.
 
 ## Audit log of a case
 

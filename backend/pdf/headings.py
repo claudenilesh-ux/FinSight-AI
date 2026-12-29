@@ -17,12 +17,22 @@ DATE_HEADING = re.compile(rf"(?:^|\s)({ONE_DATE}(?:\s+{ONE_DATE})+)$", re.IGNORE
 # A day and a month, with or without a year: "30 June".
 DAY_AND_MONTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+([a-z]{3,9})\b", re.IGNORECASE)
 
+# The first day of a range: "1 January to" or "1 January 2025 to".
+RANGE_START = re.compile(
+    r"\b\d{1,2}(?:st|nd|rd|th)?[\s-]+[a-z]{3,9}(?:\s+20\d\d)?\s+(?:to|until|through)\b",
+    re.IGNORECASE,
+)
+# How many lines above the years may still belong to the same heading.
+LINES_ABOVE_YEARS = 5
+
+# A column of note numbers, when "Notes" stands in a column of its own.
+NOTES_CELL = re.compile(r"(?:notes?|ref|reference)\.?(?:\s+no\.?)?", re.IGNORECASE)
 # "Note" or "Notes" as a word, and what follows it on the line.
-NOTE_WORD = re.compile(r"(?:^|\s)notes?\b(.*)$", re.IGNORECASE)
+NOTE_WORD = re.compile(r"(?:^|\s)(?:notes?|ref)\b(.*)$", re.IGNORECASE)
 # The words of a column heading. A line made only of these is a heading.
 HEADING_WORDS = {
     "note", "notes", "aed", "usd", "us", "u.s", "uae", "u.a.e", "dirham", "dirhams", "dollar",
-    "dollars", "000", "000s", "thousand", "thousands", "million", "millions", "in", "of",
+    "dollars", "dh", "dhs", "no", "ref", "change", "un", "re", "stated", "000", "000s", "thousand", "thousands", "million", "millions", "in", "of",
     "audited", "unaudited", "reviewed", "restated", "group", "company", "consolidated",
     "fy", "year", "years", "ended", "as", "at",
 }  # fmt: skip
@@ -126,14 +136,13 @@ def read_column_heading(
     return heading
 
 
-# True when the nearest line above that is not only heading words names two different
-# days: "30 June   31 December". The years below then belong to different dates.
+# True when the nearest line above that names a day names two different ones:
+# "30 June   31 December". The years below then belong to different dates.
 def names_two_days(lines: list[str], number: int) -> bool:
-    for position in range(number - 1, -1, -1):
-        line = lines[position]
-        # A sentence, such as "from 1 January to 31 December 2025", is not a heading.
-        if not only_heading_words(line):
-            return False
+    first = max(0, number - LINES_ABOVE_YEARS)
+    for position in range(number - 1, first - 1, -1):
+        # In "from 1 January to 31 December 2025" only the last day counts.
+        line = RANGE_START.sub(" ", lines[position])
         days = set()
         for day, word in DAY_AND_MONTH.findall(line):
             month = MONTH_NUMBERS.get(word.lower())
@@ -156,16 +165,38 @@ def only_heading_words(text: str) -> bool:
     return True
 
 
-# True when the page has a Notes column: "Notes" followed by nothing or only by heading
-# words, or alone on a line of heading words. "Notes to the financial statements" and "Note 5. Bank facilities" are not one.
+# True when "Notes" stands in a column of its own: "Notes   Dhs.   Dhs.".
+def has_notes_cell(line: str) -> bool:
+    cells = re.split(r"\s{2,}", line.strip())
+    if len(cells) < 2:
+        return False
+    for cell in cells:
+        if NOTES_CELL.fullmatch(cell):
+            return True
+    return False
+
+
+# True when a text starts with a date, with or without a year: "31 December   2025".
+def starts_with_date(text: str) -> bool:
+    if re.match(ONE_DATE, text, re.IGNORECASE):
+        return True
+    match = DAY_AND_MONTH.match(text)
+    return match is not None and match.group(2).lower() in MONTH_NUMBERS
+
+
+# True when the page has a Notes column: "Notes" in a column of its own, followed only by
+# heading words, or alone on a line of heading words. "Notes to the financial statements"
+# and "Note 5. Bank facilities" are not one.
 def has_notes_column(page_text: str) -> bool:
     for line in page_text.splitlines():
+        if has_notes_cell(line):
+            return True
         match = NOTE_WORD.search(line.strip())
         if match is None:
             continue
         rest = match.group(1).strip()
         # "Note 5" names a note. A Notes column is followed by a year or a word.
-        if re.match(r"\d{1,2}(?:\D|$)", rest) and not re.match(ONE_DATE, rest, re.IGNORECASE):
+        if re.match(r"\d{1,2}(?:\D|$)", rest) and not starts_with_date(rest):
             continue
         # A sentence that ends with "the attached notes" is not a heading.
         if rest == "" and not only_heading_words(line):

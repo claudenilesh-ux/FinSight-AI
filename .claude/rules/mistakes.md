@@ -4,6 +4,8 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **When a column has to be recognised by its heading, also check the numbers below it: a list of heading words is never complete.** "Notes   Dhs.   Dhs." was not seen as a Notes column, so note 5 became a revenue of 5 dirhams, "found". Found by the build verifier (2026-12-29).
+- **When a parser accepts more forms, run the old and the new one on the same random pages and explain every changed answer.** That comparison and hand-made pages found six wrong readings that 250 new tests had missed. Found by the build verifier (2026-12-29).
 - **When Python shortens a sentence, list the few cases where it may (known words before and after), not the cases where it may not; and check a new refusal against claims with placeholders.** The first version made "The guarantee is." and "a balance or more" itself, and refused "of {figure:trade_receivables} are". Found by the GitHub review (2026-12-26).
 - **When something is cut out of a sentence, cut the words that need it too, and let the check compare what is left with the page; a check for one leftover word ("AED") misses the others ("of").** "Bank guarantees of AED 75,000 were issued" became "Bank guarantees of were issued", and the critic and the eval both passed it. Found by the Mac's Gemini rerun (2026-12-26).
 - **Before repeating a run to measure variation, check that the runs can differ (seed, temperature), and stop at a used-up quota: "not run" is not "unfinished".** Five Gemini repeats all sent seed 42 and were copies, and quota stops were counted as unfinished reviews. Found by the Mac's Gemini rerun (2026-12-25).

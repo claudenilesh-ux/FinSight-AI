@@ -9,6 +9,8 @@
 
 import re
 
+from pdf.headings import ONE_DATE
+
 OTHER_WORDINGS = {
     "revenue": [
         "turnover",
@@ -105,9 +107,12 @@ SECTIONS = {
     "short term liabilities": "short_term_debt",
     "non-current liabilities": "long_term_debt",
     "non current liabilities": "long_term_debt",
+    "noncurrent liabilities": "long_term_debt",
     "long-term liabilities": "long_term_debt",
     "long term liabilities": "long_term_debt",
 }
+# These end a section of liabilities, also with an amount on the same line.
+OTHER_SECTIONS = ("current assets", "non-current assets", "non current assets", "noncurrent assets")
 DEBT_FIGURES = ["short_term_debt", "long_term_debt"]
 
 # Words of borrowing. A line with one of them that we cannot place means that the debt
@@ -115,12 +120,17 @@ DEBT_FIGURES = ["short_term_debt", "long_term_debt"]
 BORROWING = re.compile(
     r"\b(loans?|borrowings?|overdrafts?|financing|murabahah?|ijarah?|trust receipts?"
     r"|bills? discounted|due to (?:a )?banks?|debentures?|sukuk|bonds?|notes payable"
-    r"|credit facilit(?:y|ies)|(?:long|short)[- ]term debts?)\b"
+    r"|(?:credit|bank|wakala|tawarruq) facilit(?:y|ies)|islamic finance|wakala payables?"
+    r"|tawarruq|revolving credit|commercial papers?|bills? discounting|discounted bills?"
+    r"|cheques? discounted|(?:long|short)[- ]term debts?)\b"
 )
 # Lines that name borrowing but are not an amount owed.
 NOT_OWED = re.compile(
-    r"^(?:repayments?|proceeds|settlements?|drawdowns?|interest|finance|profit) "
-    r"|\bloans? (?:to|receivable)\b|financing activities|^interest-bearing deposits"
+    r"^(?:repayments?|proceeds|settlements?|drawdowns?) "
+    # "Interest on bank loans" is a cost. "Interest bearing loans" are owed.
+    r"|^(?:interest|finance|profit) (?!bearing|free|based)"
+    r"|^(?:interest|profit)[- ]bearing deposits|\b(?:costs?|charges?|expenses?|income)\b"
+    r"|\bloans? (?:to|receivable)\b|\b(?:financing|finance) receivables?\b|financing activities"
 )
 
 # New wordings of these figures count only on a page headed as a profit and loss (R8).
@@ -140,9 +150,10 @@ OTHER_OWNERS = re.compile(r"non[- ]controlling|minority interest")
 
 
 # One way to write a line, so that small differences do not matter: lower case, a
-# straight apostrophe, no spaces around "/".
+# straight apostrophe, a plain hyphen inside a word, no spaces around "/".
 def plain(line: str) -> str:
     text = line.strip().lower().replace("’", "'").replace("‘", "'")
+    text = re.sub(r"(?<=[a-z])[‐‑–—](?=[a-z])", "-", text)
     parts = []
     for part in text.split("/"):
         parts.append(part.strip())
@@ -156,6 +167,9 @@ def is_profit_and_loss(page_text: str) -> bool:
         if line.strip() != "":
             lines.append(line)
     heading = "\n".join(lines[:HEADING_LINES])
+    # A note about a part of the company that was sold is not the company's statement.
+    if "discontinued operation" in heading:
+        return False
     for words in PROFIT_AND_LOSS_HEADINGS:
         if words in heading:
             return True
@@ -182,8 +196,14 @@ def section_after(line: str, section: str | None) -> str | None:
             return debt
     if line.startswith(("total", "net ")):
         return None
-    # A line without any digit is another heading, such as "Equity".
-    if re.search(r"\d", line) is None:
+    if line.startswith(OTHER_SECTIONS):
+        return None
+    # The years of a heading say nothing about the section.
+    words = re.sub(rf"{ONE_DATE}|\b20\d\d\b", " ", line, flags=re.IGNORECASE).strip()
+    if words == "":
+        return section
+    # A line without any other digit is another heading, such as "Equity".
+    if re.search(r"\d", words) is None:
         return None
     return section
 

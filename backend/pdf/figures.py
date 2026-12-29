@@ -15,6 +15,7 @@ from uuid import UUID
 
 from pdf.amounts import LOOKS_LIKE_AMOUNT, find_currency, parse_amount
 from pdf.headings import (
+    NOTE_WORD,
     ColumnHeading,
     has_date,
     has_notes_column,
@@ -155,7 +156,11 @@ def split_amounts(text: str) -> list[str]:
 #   text          the row after its label, such as "5   4,200,000   3,900,000"
 #   column_count  how many year columns the page has here (0: no such heading)
 #   notes         True when the page has a Notes column
-def read_row(text: str, column_count: int, notes: bool) -> list[str] | None:
+#   hidden_note_times  how many times larger the next amount must be before a small first
+#                      number is taken for a note, when no Notes column was seen
+def read_row(
+    text: str, column_count: int, notes: bool, hidden_note_times: int
+) -> list[str] | None:
     words = text.split()
     if notes and len(words) > 1 and looks_like_note(words[0]) and parse_amount(words[0]) is None:
         # "5(a)" and "12b" can only be a note number.
@@ -171,6 +176,9 @@ def read_row(text: str, column_count: int, notes: bool) -> list[str] | None:
         if next_is_note_too(amounts):
             return None
 
+    # A column of notes that we did not see: "Revenue   5   4,200,000". Never read the 5.
+    if len(amounts) > 1 and next_is_note_too(amounts, hidden_note_times):
+        return None
     if len(amounts) == 0 or len(amounts) == column_count:
         return amounts
     if len(amounts) == 1 and column_count == 0:
@@ -179,15 +187,21 @@ def read_row(text: str, column_count: int, notes: bool) -> list[str] | None:
     return None
 
 
+# How many times larger the next amount is when the first number is probably a note.
+# On a page that never says "note" we ask for more, because 12 and 150 can both be money.
+NOTE_TIMES = 10
+NOTE_TIMES_WITHOUT_THE_WORD = 100
+
+
 # "6   4,200,000" after a note number: 6 is probably a second note, because another
-# amount of the row is at least 10 times as large.
-def next_is_note_too(amounts: list[str]) -> bool:
+# amount of the row is many times as large.
+def next_is_note_too(amounts: list[str], times: int = NOTE_TIMES) -> bool:
     first = parse_amount(amounts[0])
-    if first is None or not looks_like_note(amounts[0]):
+    if first is None or first == 0 or not looks_like_note(amounts[0]):
         return False
     for text in amounts[1:]:
         amount = parse_amount(text)
-        if amount is not None and abs(amount) >= 10 * first:
+        if amount is not None and abs(amount) >= times * first:
             return True
     return False
 
@@ -203,10 +217,27 @@ def labels_on_line(name: str, page_labels: list[str], section: str | None) -> li
 # True when the line starts with one of the labels and then holds only amounts.
 def is_row_of(line: str, labels: list[str]) -> bool:
     for label in labels:
-        if line.startswith(label) and len(line[len(label) :].split()) > 0:
-            rest = line[len(label) :].split()
-            if looks_like_note(rest[0]) or len(split_amounts(" ".join(rest))) > 0:
-                return True
+        rest = line[len(label) :].split()
+        if not line.startswith(label) or len(rest) == 0:
+            continue
+        if len(split_amounts(" ".join(rest))) > 0:
+            return True
+        # "Bank loans   5(a)   900   800": a note number, and then only amounts.
+        if looks_like_note(rest[0]) and len(split_amounts(" ".join(rest[1:]))) > 0:
+            return True
+    return False
+
+
+# True when a line ends with an amount. "900   -", "900   Nil", "900   800   12%" and
+# "900   800 *" count too. A year at the end is not an amount.
+def ends_with_amount(line: str) -> bool:
+    for word in reversed(line.split()):
+        word = word.strip("*")
+        if parse_amount(word) is not None and YEAR.fullmatch(word) is None:
+            return True
+        is_filler = word in ("", "nil") or word.endswith("%") or looks_like_note(word)
+        if not is_filler and LOOKS_LIKE_AMOUNT.fullmatch(word) is None:
+            return False
     return False
 
 
@@ -215,8 +246,7 @@ def is_row_of(line: str, labels: list[str]) -> bool:
 def is_other_borrowing(line: str, section: str | None) -> bool:
     if BORROWING.search(line) is None or NOT_OWED.search(line) or line.startswith("total"):
         return False
-    last_word = line.split()[-1]
-    if parse_amount(last_word) is None or YEAR.fullmatch(last_word):
+    if not ends_with_amount(line):
         return False
     for name in DEBT_FIGURES:
         known = FIGURES[name] + OTHER_WORDINGS[name]
@@ -257,6 +287,9 @@ def find_cells(name: str, page: PageText, statement_year: int | None = None) -> 
     only_year = find_only_year(page.text)
     page_period = read_page_period(page.text)
     notes = has_notes_column(page.text)
+    hidden_note_times = NOTE_TIMES_WITHOUT_THE_WORD
+    if NOTE_WORD.search(page.text):
+        hidden_note_times = NOTE_TIMES
     other_borrowing = name in DEBT_FIGURES and has_other_borrowing(name, page)
     cells = []
 
@@ -313,7 +346,7 @@ def find_cells(name: str, page: PageText, statement_year: int | None = None) -> 
         for label in labels_on_line(name, page_labels, section):
             if not line.startswith(label):
                 continue
-            amounts = read_row(line[len(label) :], len(years), notes)
+            amounts = read_row(line[len(label) :], len(years), notes, hidden_note_times)
             if amounts == []:
                 continue
             if amounts is None or (heading is not None and heading.problem != ""):
@@ -418,7 +451,13 @@ def find_all_cells(name: str, pages: list[PageText]) -> list[Cell]:
 # one line can already hold the other.
 def debt_problem(cells: list[Cell]) -> str | None:
     names_by_document = {}
+    rows = set()
     for cell in cells:
+        # Two "Term loan" rows on one page are two loans, also with equal amounts.
+        row = (cell.page.document_id, cell.page.page_number, cell.year, cell.label)
+        if row in rows and cell.label not in FIGURES["short_term_debt"] + FIGURES["long_term_debt"]:
+            return f"{cell.page.place()} shows this debt on more than one line."
+        rows.add(row)
         if cell.other_borrowing:
             return f"{cell.page.place()} also shows other borrowing that could not be placed."
         if cell.amount is not None and cell.amount < 0:
