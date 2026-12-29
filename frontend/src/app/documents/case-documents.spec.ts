@@ -300,7 +300,7 @@ describe('CaseDocuments', () => {
     };
     await reply(ANALYSIS, { ...NOTHING, figures: [figure] });
 
-    page.querySelector<HTMLButtonElement>('app-case-analysis button')!.click();
+    page.querySelector<HTMLButtonElement>('app-case-analysis .figures button')!.click();
     fixture.detectChanges();
     // While the pages load, the focus is already in the panel, so Escape closes it.
     expect(document.activeElement!.id).toBe('source');

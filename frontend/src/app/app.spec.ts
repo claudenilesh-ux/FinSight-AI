@@ -396,6 +396,8 @@ describe('App', () => {
     expect(button('Older').disabled).toBe(true);
 
     click('Newer');
+    // The buttons stay while the page loads.
+    expect(button('Older').disabled).toBe(true);
     http.expectOne(FIRST_PAGE).flush(makeCases(21));
     await render();
     expect(page.querySelector('.pager')!.textContent).toContain('Cases 1 to 20');
@@ -406,8 +408,8 @@ describe('App', () => {
     await render();
     http.expectOne('/api/cases/case-1/documents').flush([]);
     expect(page.querySelectorAll('nav li').length).toBe(20);
-    expect(button('Older').disabled).toBe(true);
-    expect(button('Newer').disabled).toBe(true);
+    // One page only: there is nothing to turn, so the two buttons are not shown.
+    expect(page.querySelector('.pager')).toBeNull();
   });
 
   it('keeps the open case when it is not on the shown page', async () => {

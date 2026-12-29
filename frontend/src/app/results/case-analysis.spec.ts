@@ -739,3 +739,19 @@ it('loads the trends after the document list, and again when a document becomes 
   expect(page.textContent).toContain('Revenue: up 10.5% from 2024 to 2025');
   http.verify();
 });
+
+it('goes straight to a table and takes the focus along', async () => {
+  const { page } = await showResults();
+  document.body.append(page); // Only attached elements can take focus.
+  const title = page.querySelector<HTMLElement>('#figures')!;
+  // The test browser cannot scroll, so we only look at which title is asked for.
+  const scroll = vi.fn();
+  title.scrollIntoView = scroll;
+  const button = [...page.querySelectorAll<HTMLButtonElement>('.jumps button')].find(
+    (one) => one.textContent === 'Figures',
+  );
+  button!.click();
+  expect(scroll).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(title);
+  page.remove();
+});

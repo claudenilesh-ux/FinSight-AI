@@ -4,7 +4,7 @@
     aria-label="Use the computer's theme"
     title="Use the computer's theme"
     [attr.aria-pressed]="theme() === 'system'"
-    (click)="choose('system')"
+    (click)="choose('system', $event)"
   >
     <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M2 3h12v8H2zM6 13.5h4M8 11v2.5" />
@@ -15,7 +15,7 @@
     aria-label="Light theme"
     title="Light theme"
     [attr.aria-pressed]="theme() === 'light'"
-    (click)="choose('light')"
+    (click)="choose('light', $event)"
   >
     <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r="2.75" />
@@ -29,7 +29,7 @@
     aria-label="Dark theme"
     title="Dark theme"
     [attr.aria-pressed]="theme() === 'dark'"
-    (click)="choose('dark')"
+    (click)="choose('dark', $event)"
   >
     <svg class="icon" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M13.5 9.6A5.75 5.75 0 0 1 6.4 2.5a5.75 5.75 0 1 0 7.1 7.1Z" />

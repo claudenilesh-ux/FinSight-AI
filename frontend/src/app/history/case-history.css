@@ -40,6 +40,12 @@ time {
   font-variant-numeric: tabular-nums;
 }
 
+@media (max-width: 40rem) {
+  .label {
+    flex-basis: 100%;
+  }
+}
+
 .empty {
   color: var(--muted);
 }

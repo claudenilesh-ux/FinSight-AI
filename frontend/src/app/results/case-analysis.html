@@ -16,7 +16,15 @@
 
   <!-- The main finding in words, then the amounts behind the ratios as charts. -->
   <section class="panel" aria-labelledby="glance">
-    <h2 id="glance">At a glance</h2>
+    <div class="glance-head">
+      <h2 id="glance">At a glance</h2>
+      <!-- This tab is long, so these go straight to a table further down. -->
+      <div class="jumps" role="group" aria-label="Go to">
+        <button type="button" (click)="jumpTo(ratiosTitle)">Ratios</button>
+        <button type="button" (click)="jumpTo(checksTitle)">Documents</button>
+        <button type="button" (click)="jumpTo(figuresTitle)">Figures</button>
+      </div>
+    </div>
     <p class="summary">{{ summary() }}</p>
     <!-- One block per ratio, in the order of the table: the sentence above as a picture. -->
     <div class="tally" aria-hidden="true">
@@ -40,7 +48,7 @@
 
   <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
   <section class="panel" aria-labelledby="ratios">
-    <h2 id="ratios">Ratios</h2>
+    <h2 #ratiosTitle id="ratios" tabindex="-1">Ratios</h2>
     <table class="ratios">
       <thead>
         <tr>
@@ -140,9 +148,9 @@
 
   <!-- Table 2: which documents were used, and why some were left out. -->
   <section class="panel" aria-labelledby="checks">
-    <h2 id="checks">Documents checked</h2>
+    <h2 #checksTitle id="checks" tabindex="-1">Documents checked</h2>
     <div class="table-scroll">
-      <table>
+      <table class="stacked">
         <thead>
           <tr>
             <th scope="col">Document</th>
@@ -154,13 +162,13 @@
         <tbody>
           @for (check of analysis.value().documents; track check.document_id) {
             <tr>
-              <th scope="row">{{ check.filename }}</th>
+              <th scope="row" class="wide">{{ check.filename }}</th>
               <td>{{ typeText(check) }}</td>
               <td>{{ check.company_found ?? 'None found' }}</td>
               @if (check.use_for_calculations) {
-                <td class="used">Yes</td>
+                <td class="used wide">Yes</td>
               } @else {
-                <td class="problem">No. {{ check.problem }}</td>
+                <td class="problem wide">No. {{ check.problem }}</td>
               }
             </tr>
           }
@@ -171,9 +179,9 @@
 
   <!-- Table 3: the figures from the PDFs. Click a source to see its page. -->
   <section class="panel" aria-labelledby="figures">
-    <h2 id="figures">Figures used</h2>
+    <h2 #figuresTitle id="figures" tabindex="-1">Figures used</h2>
     <div class="table-scroll">
-      <table>
+      <table class="stacked figures">
         <thead>
           <tr>
             <th scope="col">Figure</th>
@@ -189,19 +197,21 @@
               @if (figure.amount !== null) {
                 <td class="number">{{ figure.currency }} {{ figure.amount | number: '1.2-2' }}</td>
                 @if (figure.document_id) {
-                  <td>{{ periodText(figure.period) }}</td>
-                  <td>
+                  <td class="period wide">{{ periodText(figure.period) }}</td>
+                  <td class="source wide">
                     <button type="button" class="link" (click)="showSource.emit(figure)">
                       {{ figure.filename }}, page&nbsp;{{ figure.page_number }}
                     </button>
                   </td>
                 } @else {
                   <!-- The new loan is the only figure that does not come from a PDF. -->
-                  <td>First year</td>
-                  <td>Calculated from the loan amount, length and interest rate</td>
+                  <td class="period wide">First year</td>
+                  <td class="source wide">
+                    Calculated from the loan amount, length and interest rate
+                  </td>
                 }
               } @else {
-                <td colspan="3" class="problem">{{ figure.problem }}</td>
+                <td colspan="3" class="problem wide">{{ figure.problem }}</td>
               }
             </tr>
           }
