@@ -113,6 +113,12 @@ ENGINE_WORDS = [
     "receivables",
     "coverage",
     "cover",
+    # Other wordings that the reader knows (spec 16, R14).
+    "overdraft",
+    "overdrafts",
+    "debtors",
+    "receivable",
+    "capex",
 ]
 # An amount of money with the word that joins it to the line: " of AED 75,000", " worth
 # USD 2.5 million". It goes only when one of WORDS_AFTER, a full stop or the end follows,

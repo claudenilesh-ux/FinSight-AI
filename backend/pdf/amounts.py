@@ -60,27 +60,92 @@ def scale_to_multiplier(scale: str) -> int:
     return 1_000
 
 
+# Currencies written in words (spec 16, R6). "Dirhams" alone could be Moroccan.
+CURRENCY_NAMES = {
+    "AED": re.compile(r"\b(?:united arab emirates|u\.?a\.?e\.?)\s+dirhams?\b", re.IGNORECASE),
+    "USD": re.compile(r"\b(?:united states|u\.?s\.?)\s+dollars?\b|\bUS\$", re.IGNORECASE),
+}
+# The same currency twice: "AED (AED)" or 'AED ("AED")'.
+TWICE = re.compile(r"\b(AED|USD)\s*\(\s*[\"'“”‘’]*\1[\"'“”‘’]*\s*\)")
+
+# The unit in words: "in thousands of AED" or "AED in thousands".
+SCALE_WORDS = r"(thousands?|millions?|['’‘]?000s?)"
+SCALE_THEN_CURRENCY = re.compile(rf"\bin\s+{SCALE_WORDS}\s+(?:of\s+)?(AED|USD)\b", re.IGNORECASE)
+CURRENCY_THEN_SCALE = re.compile(rf"\b(AED|USD)\s*,?\s+in\s+{SCALE_WORDS}(?!\w)", re.IGNORECASE)
+# Other currencies. A page read through words must not name one of them.
+FOREIGN_CURRENCY = re.compile(r"\b(?:SAR|QAR|OMR|BHD|KWD|EUR|GBP|INR)\b")
+
+
+# Put the codes in place of the words: "UAE Dirhams (AED)" becomes "AED".
+def with_currency_codes(text: str) -> str:
+    for code, name in CURRENCY_NAMES.items():
+        # The space keeps "US$500" readable as "USD 500".
+        text = name.sub(code + " ", text)
+    return TWICE.sub(r"\1", text)
+
+
+# The different units that the currency codes of a text give, such as [("AED", 1000)].
+def units_at_codes(text: str) -> list[tuple[str, int]]:
+    answers = []
+    for currency, scale in CURRENCY_AND_SCALE.findall(text):
+        answer = (currency.upper(), scale_to_multiplier(scale))
+        if answer not in answers:
+            answers.append(answer)
+    return answers
+
+
+# The unit of a page that says "in thousands of AED". The phrase must be the only place
+# that names a currency or a scale, or we cannot be sure.
+# Returns None when it is not clear.
+def unit_of_phrases(text: str) -> tuple[str, int] | None:
+    answers = set()
+    for scale, currency in SCALE_THEN_CURRENCY.findall(text):
+        answers.add((currency.upper(), scale_to_multiplier(scale)))
+    for currency, scale in CURRENCY_THEN_SCALE.findall(text):
+        answers.add((currency.upper(), scale_to_multiplier(scale)))
+    rest = CURRENCY_THEN_SCALE.sub(" ", SCALE_THEN_CURRENCY.sub(" ", text))
+    if len(answers) != 1:
+        return None
+    if CURRENCY_AND_SCALE.search(rest) or SCALE.search(rest) or FOREIGN_CURRENCY.search(rest):
+        return None
+    return answers.pop()
+
+
+def has_unit_phrase(text: str) -> bool:
+    return (
+        SCALE_THEN_CURRENCY.search(text) is not None
+        or CURRENCY_THEN_SCALE.search(text) is not None
+    )
+
+
 # Find the currency of a page and what its amounts must be multiplied by.
 # Example: a page that says "AED '000" gives ("AED", 1000).
 # Returns None if the page does not say it clearly.
 def find_currency(page_text: str) -> tuple[str, int] | None:
-    # Collect the different answers on this page.
-    answers = []
-    for currency, scale in CURRENCY_AND_SCALE.findall(page_text):
-        answer = (currency.upper(), scale_to_multiplier(scale))
-        if answer not in answers:
-            answers.append(answer)
+    text = with_currency_codes(page_text)
+    if SHORT_SCALE.search(text):
+        return None
+    if has_unit_phrase(text):
+        return unit_of_phrases(text)
+
+    answers = units_at_codes(text)
+    written_as_codes = units_at_codes(page_text)
+    if len(answers) == 2 and len(written_as_codes) == 1:
+        # "AED '000" in the heading and "UAE Dirhams" in a sentence: the heading counts.
+        currency, multiplier = written_as_codes[0]
+        if multiplier > 1 and (currency, 1) in answers:
+            answers = written_as_codes
 
     # No answer, or two different answers? Then we cannot be sure.
     if len(answers) != 1:
         return None
-
-    if SHORT_SCALE.search(page_text):
+    # The unit comes only from words: no other currency may be named.
+    if len(written_as_codes) == 0 and FOREIGN_CURRENCY.search(text):
         return None
 
     currency, multiplier = answers[0]
-    # The page mentions thousands or millions, but not beside the currency,
-    # for example "In thousands of AED". That is not clear enough.
-    if multiplier == 1 and SCALE.search(page_text):
+    # The page mentions thousands or millions, but not beside the currency.
+    # That is not clear enough.
+    if multiplier == 1 and SCALE.search(text):
         return None
     return currency, multiplier

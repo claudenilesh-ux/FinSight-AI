@@ -24,7 +24,7 @@
 import re
 from decimal import Decimal
 
-from pdf.amounts import SHORT_SCALE
+from pdf.amounts import SHORT_SCALE, with_currency_codes
 
 # One number. Read it as:
 #   \d{1,3}(?:,\d{3})+    1 to 3 digits, then groups of ",ddd" ...
@@ -53,12 +53,13 @@ SCALE_WORD = re.compile(
 THOUSANDS_HEADER = re.compile(
     r"\b(?:AED|USD)\s*\(?\s*['’‘]?\s*000s?\b"
     r"|\b(?:AED|USD)\s*\(?\s*thousands?\b"
-    r"|\bin\s+thousands\b"
+    r"|\bin\s+(?:thousands\b|thousand\s+(?:AED|USD)\b|['’‘]?000s?\s+of\b)"
+    r"|\b(?:AED|USD)\s*,?\s+in\s+['’‘]?000s?\b"
     r"|\bthousands\s+of\b",
     re.IGNORECASE,
 )
 MILLIONS_HEADER = re.compile(
-    r"\b(?:AED|USD)\s*\(?\s*millions?\b|\bin\s+millions\b|\bmillions\s+of\b",
+    r"\b(?:AED|USD)\s*\(?\s*millions?\b|\bin\s+(?:millions\b|million\s+(?:AED|USD)\b)|\bmillions\s+of\b",
     re.IGNORECASE,
 )
 
@@ -113,7 +114,8 @@ def find_plain_numbers(text: str) -> list[Decimal]:
 
 # True when the text has a header of this unit ("thousand" or "million").
 def has_unit_header(text: str, unit: str) -> bool:
-    return UNIT_HEADERS[unit].search(text) is not None
+    # "UAE Dirhams '000" counts like "AED '000" (spec 16, R7).
+    return UNIT_HEADERS[unit].search(with_currency_codes(text)) is not None
 
 
 # True when the text has a short scale beside the currency, such as "AED mn", "AED k",
@@ -122,7 +124,7 @@ def has_unit_header(text: str, unit: str) -> bool:
 # unclear. We do not guess what such a header means, so the answer checks allow no bare
 # number of that text.
 def has_unclear_unit_header(text: str) -> bool:
-    return SHORT_SCALE.search(text) is not None
+    return SHORT_SCALE.search(with_currency_codes(text)) is not None
 
 
 # The units whose header is in the text: [], ["thousand"], ["million"] or both.

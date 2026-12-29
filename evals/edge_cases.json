@@ -115,5 +115,63 @@
     "ratios": {"overdue_share": null},
     "needs_review": [],
     "warnings": 1
+  },
+  {
+    "name": "a note number is never read as money: 2025 is blank (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of profit or loss\nYear ended 31 December 2025\nAED\nNotes 2025 2024\nRevenue 5 4,200,000"}
+    ],
+    "ratios": {},
+    "figures": {"revenue": null}
+  },
+  {
+    "name": "columns of two different days are not mixed (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of financial position\nAED\n30 June 2025 31 December 2024\nTotal current assets 1,400 1,300"}
+    ],
+    "ratios": {},
+    "figures": {"total_current_assets": null}
+  },
+  {
+    "name": "thousands in the title and plain AED in the columns: the unit is not clear (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of profit or loss\nYear ended 31 December 2025\nIn thousands of AED\nAED 2025 2024\nRevenue 4,200 3,900"}
+    ],
+    "ratios": {},
+    "figures": {"revenue": null}
+  },
+  {
+    "name": "two lines of the same debt are not one (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nShort-term loan 100\nBank overdraft 100"}
+    ],
+    "ratios": {},
+    "figures": {"short_term_debt": null}
+  },
+  {
+    "name": "other borrowing makes the debt unclear, not small (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nBank overdraft 50\nTrust receipts 900"}
+    ],
+    "ratios": {},
+    "figures": {"short_term_debt": null}
+  },
+  {
+    "name": "a table of future repayments does not replace the balance sheet (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nLong-term loan 700"},
+      {"text": "Dubai Star Trading LLC\nFinancial statements\nMaturity of loans\nAED 2026 2027 2028\nLong-term loan 100 200 400"}
+    ],
+    "ratios": {},
+    "figures": {"long_term_debt": "700"}
+  },
+  {
+    "name": "two files disagree in different words (spec 16)",
+    "upload": [
+      {"text": "Dubai Star Trading LLC\nStatement of profit or loss\nYear ended 31 December 2025\nAED 2025\nRevenue 100"},
+      {"text": "Dubai Star Trading LLC\nStatement of profit or loss\nYear ended 31 December 2025\nAED 2025\nTurnover 200"}
+    ],
+    "ratios": {},
+    "figures": {"revenue": null}
   }
 ]

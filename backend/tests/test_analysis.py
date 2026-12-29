@@ -172,7 +172,7 @@ def test_unclear_amount_is_never_guessed(line):
         ("AED ('000)", "250000"),
         ("AED '000s", "250000"),
         ("AED 000's", "250000"),
-        ("Amounts in '000s of AED", None),
+        ("Amounts in '000s of AED", "250000"),  # Read since spec 16.
         ("AED thousands", "250000"),
         ("AED k", None),
         ("AED (k)", None),
@@ -181,7 +181,7 @@ def test_unclear_amount_is_never_guessed(line):
         ("AED billion", None),
         ("AED, minimum order 1,000", "250"),  # 1,000 is a number, not a scale.
         ("USD millions", "250000000"),
-        ("In thousands of AED", None),
+        ("In thousands of AED", "250000"),  # Read since spec 16.
         ("AED and USD", None),
         ("No currency here", None),
     ],

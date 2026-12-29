@@ -42,6 +42,13 @@ MONTH_NUMBERS = {
     "november": 11,
     "december": 12,
 }
+# Short names: "Dec" and "Sept" (spec 16, R11).
+for full_name, number in list(MONTH_NUMBERS.items()):
+    MONTH_NUMBERS[full_name[:3]] = number
+MONTH_NUMBERS["sept"] = 9
+
+# Every word that can stand in a date.
+DATE_WORDS = set(MONTH_NUMBERS) | {"st", "nd", "rd", "th"}
 
 # The words that start a period, and how many months that period lasts.
 # The longer phrases come first, so "six months ended" is not read as "month ended".
@@ -49,11 +56,14 @@ PERIOD_WORDS = [
     ("twelve months ended", "annual", 12),
     ("12 months ended", "annual", 12),
     ("year ended", "annual", 12),
+    ("years ended", "annual", 12),
     ("year ending", "annual", 12),
     ("six months ended", "half_year", 6),
     ("6 months ended", "half_year", 6),
     ("half year ended", "half_year", 6),
     ("half-year ended", "half_year", 6),
+    ("half years ended", "half_year", 6),
+    ("half-years ended", "half_year", 6),
     ("three months ended", "quarterly", 3),
     ("3 months ended", "quarterly", 3),
     ("quarter ended", "quarterly", 3),
@@ -62,9 +72,11 @@ PERIOD_WORDS = [
 ]
 
 # A date such as "31 December 2025" or "31 December" (the year may be missing).
-DATE = r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+),?(?:\s+(20\d\d))?"
+DATE = r"(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\.?,?(?:\s+(20\d\d))?"
 # "as at 31 December 2025" or "as of 31 December 2025": the day of a balance sheet.
 AS_AT = re.compile(r"\bas (?:at|of) " + DATE)
+# A line that is only "At 31 December 2025" (spec 16, R11).
+AT_LINE = re.compile(r"^\s*at " + DATE + r"\s*$", re.MULTILINE)
 # "Q1 2025" or "Q3 FY2025": a quarter without an exact date.
 QUARTER = re.compile(r"\bq[1-4]\s*(?:fy\s*)?(20\d\d)\b")
 
@@ -156,6 +168,13 @@ def read_page_period(page_text: str) -> PagePeriod:
         parts = read_date_parts(as_at_match, 1)
         if parts is not None:
             found.as_at_day, found.as_at_month, found.as_at_year = parts
+    else:
+        # Lines such as "At 31 December 2025", only when they all name the same day.
+        days = set()
+        for match in AT_LINE.finditer(text):
+            days.add(read_date_parts(match, 1))
+        if len(days) == 1 and None not in days:
+            found.as_at_day, found.as_at_month, found.as_at_year = days.pop()
 
     # A page that names a quarter and a year (for example) cannot tell us which one an
     # amount belongs to.
