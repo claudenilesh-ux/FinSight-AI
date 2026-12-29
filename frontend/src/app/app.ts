@@ -63,12 +63,13 @@ export class App {
   // On a phone the case list is folded away. This opens it.
   protected readonly listOpen = signal(false);
 
-  protected readonly tabs: { id: TabId; name: string }[] = [
-    { id: 'analysis', name: 'Analysis' },
-    { id: 'ask', name: 'Ask the documents' },
-    { id: 'memo', name: 'Credit memo' },
-    { id: 'graph', name: 'Knowledge graph' },
-    { id: 'history', name: 'History' },
+  // "short" is the name on a phone, where the full names do not fit next to each other.
+  protected readonly tabs: { id: TabId; name: string; short: string }[] = [
+    { id: 'analysis', name: 'Analysis', short: 'Analysis' },
+    { id: 'ask', name: 'Ask the documents', short: 'Ask' },
+    { id: 'memo', name: 'Credit memo', short: 'Memo' },
+    { id: 'graph', name: 'Knowledge graph', short: 'Graph' },
+    { id: 'history', name: 'History', short: 'History' },
   ];
   protected readonly tab = signal<TabId>('analysis');
   // The row of tabs, to move the focus with the arrow keys.
@@ -134,6 +135,8 @@ export class App {
 
   // "Newer": go back one page, but never before the first one.
   protected showNewer() {
+    // The page we leave is an older one. This keeps the buttons on the screen while it loads.
+    this.hasOlder.set(true);
     const offset = this.offset() - PAGE_SIZE;
     if (offset < 0) {
       this.offset.set(0);

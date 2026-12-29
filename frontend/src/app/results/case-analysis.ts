@@ -326,4 +326,10 @@ export class CaseAnalysis {
     if (position > 97) return 97;
     return position;
   }
+
+  // Go to a table further down. The focus goes along, so the keyboard continues from there.
+  protected jumpTo(title: HTMLElement) {
+    title.scrollIntoView();
+    title.focus({ preventScroll: true });
+  }
 }

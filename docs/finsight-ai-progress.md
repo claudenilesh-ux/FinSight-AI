@@ -436,6 +436,33 @@ Follow-up: `index.html` now asks for the newest case's documents and results whi
 
 The largest content is not the same thing in each version: before the redesign it was the company name, now it is a line of the ratios, which needs the results from the API. The first comparison of the redesign (median of 7, separate runs) wrongly showed the ratios as slightly faster.
 
+## ARCHLOOM look
+
+Restyle of the whole web app in the look of Nilesh's ARCHLOOM app ("Clear Glass"), asked for on 2026-12-29. The colours, corners, movement and font come from ARCHLOOM's own style files, which were only read. No API or calculation change. Light path (no spec).
+
+| Item | Status | Evidence (2026-12-29) |
+|---|---|---|
+| Grey ground, see-through white panels, black buttons (white in the dark theme) and lime for the Ask button and working agents; Plus Jakarta Sans font; green, orange and red still only mean a status, and the chart colours did not change | Verified | Browser, light and dark; all visible text of the Analysis tab has a contrast of at least 4.5 to 1 against its fill |
+| A new theme opens in a circle from the pressed button; at once with "reduce motion" or in an older browser | Verified | `theme-switch.spec.ts`; browser |
+| "Ratios", "Documents" and "Figures" buttons go straight to a table further down the long Analysis tab | Verified | `case-analysis.spec.ts`; browser at 1440 and 375 px |
+| Phone: all five tabs fit with short names (screen readers still get the long ones); the documents and figures tables are lists instead of scrolling sideways | Verified | Browser at 375 px |
+| The ratios table changes to blocks where its own space is small, so names are no longer squeezed | Verified | Browser at 17 widths from 320 to 1920 px, no page overflow |
+| Newer and Older show only when there is another page; Upload turns black only when a file is chosen; a stopped agent run has an orange line of its own | Verified | `app.spec.ts`; browser |
+| Test totals | Verified | 277 web tests pass; production build without budget warnings (the warning for one component's styles was raised from 4 to 5.5 kB) |
+
+Performance against the version before, production build, loaded in turn, median of 9 loads each with a slow connection (150 ms, 200 kB/s) and a 4 times slower processor:
+
+| Measure | Before | After |
+|---|---|---|
+| First content on screen | 332 ms | 356 ms |
+| Company name on screen | 1,244 ms | 1,288 ms |
+| Ratios on screen (**worse**) | 1,587 ms | 1,705 ms |
+| Layout shift | 0 | 0 |
+| All code and styles, compressed | 135.9 kB | 137.9 kB |
+| Font | 20.4 kB | 23.2 kB |
+
+Scrolling the phone page with a 4 times slower processor drew a frame every 16.7 ms in both versions (longest 16.8 ms). Blurring is used on two bars at most, and the panels are not blurred.
+
 ## Multi-agent credit review
 
 **Build verifier (one round): PASS**, 2026-12-22: 3,202 API tests in 292 s, 145 web tests, every eval suite passes (all suites 10 min 14 s; `multi_agent` alone 50 s), `alembic check` clean, no LangSmith request even with `LANGSMITH_TRACING=true`, no overflow at 375 px. Four minor findings are in Known gaps (V1 to V4).
@@ -1261,7 +1288,8 @@ Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can writ
 - Resume (spec 08b): The checkpoint tables have no foreign key to the runs. No route deletes a case today; a case deleted in the database by hand (or by a test) leaves its runs' checkpoints until the next sweep (at most a minute). A future case-delete route must delete them in its own transaction (M13).
 - Resume (spec 08b): LangGraph's checkpoint format is the library's: our tests check what it stores (no page text outside claims, no error messages), but a library upgrade must re-run them.
 - Interface: `index.html` names the first page of cases; if `PAGE_SIZE` in `app.ts` changes, the early answers are not used and the app is only slower.
-- Interface: the font adds 20 kB.
+- Interface: the font adds 23 kB.
+- Interface: the demo videos and their previews in `docs/demo/` still show the look before 2026-12-29.
 - Multi-agent review: the "Running: <agents>" line was not seen in the real app with the mock, because a mock review ends in about 1.3 s and the panel polls every 2 s; the web unit tests cover it (verifier V1).
 - Multi-agent review: `test_the_runs_prompt_version_is_always_the_writers` takes about 14 s against the 20 s per-test limit; shorten its setup if CI gets slower, never raise the limit (verifier V2).
 - Multi-agent review: the critic does not check the run's deadline (it is plain Python and fast) (verifier V3).

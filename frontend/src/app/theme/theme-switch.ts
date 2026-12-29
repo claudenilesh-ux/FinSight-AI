@@ -28,7 +28,23 @@ function savedTheme(): Theme {
 export class ThemeSwitch {
   protected readonly theme = signal<Theme>(savedTheme());
 
-  protected choose(theme: Theme) {
+  // Change the theme. The new colours open in a circle from the pressed button.
+  protected choose(theme: Theme, event: MouseEvent) {
+    const lessMovement = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Older browsers cannot do this movement: there the colours change at once.
+    if (lessMovement || !document.startViewTransition) {
+      this.use(theme);
+      return;
+    }
+    // styles.css draws the circle and reads its middle from these two values.
+    const button = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const page = document.documentElement;
+    page.style.setProperty('--circle-x', `${button.left + button.width / 2}px`);
+    page.style.setProperty('--circle-y', `${button.top + button.height / 2}px`);
+    document.startViewTransition(() => this.use(theme));
+  }
+
+  private use(theme: Theme) {
     this.theme.set(theme);
     // styles.css reads data-theme on the html element.
     if (theme === 'system') {

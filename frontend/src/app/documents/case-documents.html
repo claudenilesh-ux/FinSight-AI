@@ -76,7 +76,8 @@
           <!-- Hidden text (white on white, tiny letters...) was removed: a person should check the page. -->
           @if (document.status === 'ready' && document.pages_with_hidden_text.length) {
             <p class="error">
-              Hidden text removed from page {{ document.pages_with_hidden_text.join(', ') }}. Needs review.
+              Hidden text removed from page {{ document.pages_with_hidden_text.join(', ') }}. Needs
+              review.
             </p>
           }
           <!-- Text read from a picture (OCR) can be misread: a person should check its figures. -->
@@ -121,7 +122,8 @@
         (change)="choose(picker.files)"
       />
     </div>
-    <button type="submit" class="primary" [disabled]="!!uploading() || deleting()">
+    <!-- Black only when files are chosen, so it does not ask for a click that does nothing. -->
+    <button type="submit" [class.primary]="chosen()" [disabled]="!!uploading() || deleting()">
       {{ uploading() || 'Upload' }}
     </button>
   </form>

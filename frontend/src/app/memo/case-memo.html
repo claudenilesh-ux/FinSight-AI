@@ -11,7 +11,14 @@
         Run a multi-agent review
       </button>
       <!-- Read out by screen readers when it changes. -->
-      <p class="run-line" [class.busy]="working()" aria-live="polite">{{ runText() }}</p>
+      <p
+        class="run-line"
+        [class.busy]="working()"
+        [class.stopped]="run()?.status === 'stopped'"
+        aria-live="polite"
+      >
+        {{ runText() }}
+      </p>
     </div>
     @if (run() === null) {
       <dl class="choices">

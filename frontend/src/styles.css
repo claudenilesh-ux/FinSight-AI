@@ -1,38 +1,64 @@
 /* Styles shared by the whole app: colours, text, forms, buttons, tables and movement. */
 
 /* The font is a file of ours, so the app looks the same on every computer and asks no
-   other website for anything. All its digits have equal width, so amounts line up. */
+   other website for anything. */
 @font-face {
-  font-family: 'Hanken Grotesk';
-  src: url('/fonts/hanken-grotesk.woff2') format('woff2');
-  font-weight: 400 700;
+  font-family: 'Plus Jakarta Sans';
+  src: url('/fonts/plus-jakarta-sans.woff2') format('woff2');
+  font-weight: 300 700;
   font-display: swap;
 }
 
 :root {
   color-scheme: light dark;
 
-  /* Colour names used everywhere. light-dark() holds the light and the dark theme colour. */
-  --page: light-dark(#f4f6f9, #0d1118);
-  --rail: light-dark(#fbfcfd, #0a0d13);
-  --panel: light-dark(#ffffff, #151a24);
-  --ink: light-dark(#121a2b, #e8ecf4);
-  --muted: light-dark(#59647a, #9ba6ba);
-  --line: light-dark(#e2e6ed, #262e3d);
-  --field: light-dark(#8791a5, #667189);
-  --field-fill: light-dark(#ffffff, #10151e);
-  --quiet: light-dark(#f6f8fb, #1a2130);
-  --hover: light-dark(#edf1f8, #1f2838);
-  --accent: light-dark(#2347ad, #93b1ff);
-  --accent-strong: light-dark(#1a3788, #b5caff);
-  --accent-soft: light-dark(#e6ecfb, #1d2b4d);
-  --on-accent: light-dark(#ffffff, #0c1530);
+  /* The look is ARCHLOOM's "Clear Glass": a grey ground, see-through white panels, black
+     buttons and one lime highlight. light-dark() holds the light and the dark theme colour. */
+  --page: light-dark(#eceef0, #0b0b0c);
+  --ground: linear-gradient(
+    180deg,
+    light-dark(#f7f8f9, #17181a),
+    light-dark(#e6e8eb, #0b0b0c) 55%,
+    light-dark(#d6d9dd, #050506)
+  );
+  /* A solid colour. It is used where something must cover what is behind it. */
+  --panel: light-dark(#ffffff, #1c1c20);
+  /* The see-through fill of a panel, and the light that falls on it from the top left. */
+  --glass: light-dark(rgb(255 255 255 / 72%), rgb(30 30 34 / 72%));
+  --glass-strong: light-dark(rgb(255 255 255 / 86%), rgb(22 22 26 / 88%));
+  --sheen: linear-gradient(
+    155deg,
+    light-dark(rgb(255 255 255 / 72%), rgb(255 255 255 / 9%)),
+    light-dark(rgb(255 255 255 / 18%), rgb(255 255 255 / 2%)) 52%,
+    light-dark(rgb(255 255 255 / 38%), rgb(255 255 255 / 4%))
+  );
+  --rim: light-dark(rgb(255 255 255 / 92%), rgb(255 255 255 / 13%));
+  --ink: light-dark(#0f0f10, #f5f5f6);
+  /* Large, thin text. */
+  --display: light-dark(#44474d, #c3c6cc);
+  --muted: light-dark(#53565c, #a9acb4);
+  --line: light-dark(rgb(15 15 16 / 9%), rgb(255 255 255 / 10%));
+  --field: light-dark(#8b8f97, #8f939b);
+  --field-fill: light-dark(#ffffff, #151518);
+  --quiet: light-dark(rgb(15 15 16 / 4%), rgb(255 255 255 / 5%));
+  --hover: light-dark(rgb(15 15 16 / 7%), rgb(255 255 255 / 9%));
+  /* Black in the light theme, white in the dark one: buttons, links and what is chosen. */
+  --accent: light-dark(#0f0f10, #f5f5f6);
+  --accent-strong: light-dark(#2a2b2e, #d9dadd);
+  --accent-soft: light-dark(rgb(15 15 16 / 7%), rgb(255 255 255 / 10%));
+  --on-accent: light-dark(#ffffff, #0c0c0e);
+  /* Lime is only a fill with black text on it, for one thing at a time: asking a question
+     and agents that work. On white it is too light to be the only sign of something. */
+  --lime: #d4f55a;
+  --lime-strong: #c9ea45;
+  --on-lime: #0f0f10;
+  --focus: light-dark(#2463eb, #8ab4ff);
   /* Status colours are never used for buttons or links, so they always mean something. */
-  --ok: light-dark(#0f6b48, #6fd3a5);
-  --ok-soft: light-dark(#dcf1e7, #16352c);
-  --review: light-dark(#954603, #ffb869);
-  --review-soft: light-dark(#fcebd8, #3a2a19);
-  --danger: light-dark(#b3261e, #ff9d92);
+  --ok: light-dark(#0f6b32, #4ade80);
+  --ok-soft: light-dark(#dcf1e2, #17351f);
+  --review: light-dark(#954603, #fbbf24);
+  --review-soft: light-dark(#fcebd8, #3a2d12);
+  --danger: light-dark(#b42318, #ff8f85);
   --danger-soft: light-dark(#fbe7e5, #3d1f1f);
   /* Chart colours. Blue: what the company has. Pink: what it owes or is late.
      Violet: the new loan. Teal: what is left for the owners. Checked for colour blindness,
@@ -44,22 +70,30 @@
   --chart-new: light-dark(#6a4ce2, #8f7bee);
   --chart-left: light-dark(#00917f, #14a58f);
 
-  --ring: 0 0 0 3px light-dark(rgb(35 71 173 / 20%), rgb(147 177 255 / 28%));
-  --shadow-panel: 0 1px 2px light-dark(rgb(18 26 43 / 5%), rgb(0 0 0 / 30%));
-  --shadow-float: 0 1rem 3rem light-dark(rgb(18 26 43 / 20%), rgb(0 0 0 / 60%));
+  --highlight:
+    inset 0 1px 0 light-dark(#ffffff, rgb(255 255 255 / 12%)),
+    0 0 0 1px light-dark(rgb(15 15 16 / 4%), transparent);
+  --shadow-panel:
+    var(--highlight), 0 1px 2px light-dark(rgb(16 18 24 / 5%), transparent),
+    0 0.875rem 2.25rem light-dark(rgb(16 18 24 / 7%), rgb(0 0 0 / 35%));
+  --shadow-float: 0 1.125rem 3rem light-dark(rgb(16 18 24 / 20%), rgb(0 0 0 / 60%));
 
-  --radius: 0.625rem;
-  --radius-small: 0.4375rem;
+  --radius: 1.375rem;
+  --radius-small: 0.875rem;
+  /* Buttons and fields are fully round at their ends. */
+  --round: 62.5rem;
   /* Buttons and fields. Bigger on touch screens, see below. */
-  --control: 2.25rem;
+  --control: 2.5rem;
+  /* The case list with the space on its left. Wider on a large screen, see below. */
+  --rail-width: 15.75rem;
 
   /* Movement: quick for a press, a little slower when something appears.
      Only opacity and position (translate, scale) move, because the graphics card
      does those without measuring the page again. That is what keeps it smooth. */
-  --quick: 120ms;
-  --calm: 220ms;
-  --slow: 420ms;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --quick: 160ms;
+  --calm: 240ms;
+  --slow: 480ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* The theme switch sets this. Without it the computer's own setting decides. */
@@ -69,6 +103,12 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
+}
+
+@media (min-width: 86rem) {
+  :root {
+    --rail-width: 17.5rem;
+  }
 }
 
 @media (pointer: coarse) {
@@ -94,11 +134,31 @@ body {
   background: var(--page);
   color: var(--ink);
   font:
-    0.9375rem/1.5 'Hanken Grotesk',
+    0.9375rem/1.5 'Plus Jakarta Sans',
     system-ui,
     sans-serif;
+  /* All digits get equal width, so amounts line up. */
+  font-variant-numeric: tabular-nums;
+  /* The space of this font is narrow, which makes small words run together. */
+  word-spacing: 0.06em;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* The grey ground. It has its own layer that stays still, so scrolling never draws it again. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--ground);
+}
+
+/* Jumping to a part of the page glides there. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 h1,
@@ -110,10 +170,10 @@ p {
 }
 
 h1 {
-  font-size: 1.625rem;
-  font-weight: 650;
-  line-height: 1.2;
-  letter-spacing: -0.015em;
+  font-size: clamp(1.625rem, 1.25rem + 1.5vw, 2.375rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
   text-wrap: balance;
 }
 
@@ -121,7 +181,16 @@ h2 {
   font-size: 1.0625rem;
   font-weight: 650;
   line-height: 1.35;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.015em;
+}
+
+/* A small label in capitals above or beside something. */
+.eyebrow {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 /* Message lines take no space while they are empty. */
@@ -157,16 +226,16 @@ p:empty {
 
 /* A clear outline for people who use the keyboard. */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
-/* A white box with a thin edge. */
+/* A sheet of glass. The ground behind it is smooth, so it needs no blur, which is slow to draw. */
 .panel {
   min-width: 0;
   padding: 1.25rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: var(--sheen), var(--glass);
+  border: 1px solid var(--rim);
   border-radius: var(--radius);
   box-shadow: var(--shadow-panel);
 }
@@ -204,7 +273,7 @@ button {
   min-height: var(--control);
   font: inherit;
   border: 1px solid var(--field);
-  border-radius: var(--radius-small);
+  border-radius: var(--round);
   transition:
     background-color var(--quick),
     border-color var(--quick),
@@ -215,7 +284,7 @@ button {
 input,
 textarea {
   width: 100%;
-  padding: 0.375rem 0.75rem;
+  padding: 0.375rem 1rem;
   background: var(--field-fill);
   color: inherit;
 }
@@ -223,7 +292,8 @@ textarea {
 textarea {
   display: block;
   min-height: 4.5rem;
-  padding-block: 0.5rem;
+  padding-block: 0.625rem;
+  border-radius: var(--radius-small);
   resize: vertical;
   /* The box grows with its text, so nothing has to be scrolled inside it. */
   field-sizing: content;
@@ -241,10 +311,8 @@ textarea:hover {
 
 input:focus-visible,
 textarea:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  outline-offset: 1px;
   border-color: var(--accent);
-  box-shadow: var(--ring);
 }
 
 input[aria-invalid='true'] {
@@ -264,9 +332,9 @@ button {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  padding: 0.375rem 0.875rem;
+  padding: 0.375rem 1.125rem;
   background: var(--panel);
-  border-color: color-mix(in srgb, var(--field) 55%, var(--panel));
+  border-color: color-mix(in srgb, var(--field) 45%, transparent);
   color: var(--ink);
   font-size: 0.875rem;
   font-weight: 600;
@@ -275,7 +343,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  background: var(--hover);
+  background: linear-gradient(var(--hover), var(--hover)), var(--panel);
   border-color: var(--field);
 }
 
@@ -289,7 +357,7 @@ button:disabled {
   cursor: default;
 }
 
-/* The main button of a form, filled with colour. */
+/* The main button of a form: black, or white in the dark theme. */
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -299,6 +367,18 @@ button.primary {
 button.primary:hover:not(:disabled) {
   background: var(--accent-strong);
   border-color: var(--accent-strong);
+}
+
+/* The lime button: the one place where the user asks the AI something. */
+button.lime,
+button.lime:hover:not(:disabled) {
+  background: var(--lime);
+  border-color: var(--lime);
+  color: var(--on-lime);
+}
+
+button.lime:hover:not(:disabled) {
+  background: var(--lime-strong);
 }
 
 /* Small buttons that show only an icon. */
@@ -432,6 +512,46 @@ thead th {
   white-space: nowrap;
 }
 
+/* On a phone a table with this class becomes a list: each row is a small block of its own. */
+@media (max-width: 40rem) {
+  table.stacked,
+  .stacked tbody {
+    display: block;
+  }
+
+  .stacked thead {
+    display: none;
+  }
+
+  .stacked tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.125rem 1rem;
+    padding-block: 0.75rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stacked tr:last-child {
+    border-bottom: 0;
+  }
+
+  .stacked :is(th, td) {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* The headings are hidden here, so a value that needs one carries it in data-label. */
+  .stacked [data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--muted);
+  }
+
+  .stacked .wide {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Numbers line up on the right. */
 .number {
   text-align: right;
@@ -497,10 +617,10 @@ thead th {
 /* A thin line that runs from left to right while something works. */
 .running-line {
   display: block;
-  height: 2px;
+  height: 3px;
   overflow: hidden;
   background: var(--line);
-  border-radius: 1px;
+  border-radius: 2px;
 }
 
 .running-line::before {
@@ -536,7 +656,26 @@ thead th {
   padding: 1rem;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 0.625rem;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+
+/* A new theme opens in a circle, see theme/theme-switch.ts. */
+::view-transition-old(root) {
+  animation: none;
+}
+
+::view-transition-new(root) {
+  animation: circle 520ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes circle {
+  from {
+    clip-path: circle(0 at var(--circle-x) var(--circle-y));
+  }
+  to {
+    clip-path: circle(150vmax at var(--circle-x) var(--circle-y));
+  }
 }
 
 /* No movement for people who turned it off on their computer. */
@@ -565,14 +704,17 @@ thead th {
 .boot-rail {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  height: calc(var(--control) + 1.25rem);
-  padding-inline: 1rem;
-  background: var(--rail);
-  border-bottom: 1px solid var(--line);
+  gap: 0.625rem;
+  height: calc(var(--control) + 1rem);
+  margin: 0.5rem;
+  padding-inline: 0.75rem;
+  background: var(--sheen), var(--glass-strong);
+  border: 1px solid var(--rim);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
   font-size: 1.0625rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .boot-main {
@@ -584,7 +726,7 @@ thead th {
 
 .boot-title {
   width: min(18rem, 100%);
-  height: 2rem;
+  height: 2.5rem;
 }
 
 .boot-facts {
@@ -597,15 +739,14 @@ thead th {
 
 @media (min-width: 56rem) {
   .boot {
-    grid-template-columns: 16.5rem minmax(0, 1fr);
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
     align-content: stretch;
   }
 
   .boot-rail {
     align-items: start;
-    height: auto;
+    height: calc(100vh - 1.5rem);
+    margin: 0.75rem 0 0.75rem 0.75rem;
     padding: 1.125rem;
-    border-right: 1px solid var(--line);
-    border-bottom: 0;
   }
 }

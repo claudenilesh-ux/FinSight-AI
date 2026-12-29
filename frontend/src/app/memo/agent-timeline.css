@@ -8,7 +8,7 @@
 
 .agent-row {
   display: grid;
-  grid-template-columns: 11.5rem minmax(0, 1fr) 3.5rem;
+  grid-template-columns: 13rem minmax(0, 1fr) 3.5rem;
   align-items: center;
   gap: 0.75rem;
   min-height: 1.875rem;
@@ -49,9 +49,9 @@
   background: var(--field);
 }
 
-/* A light runs along the bar of an agent that is working. */
+/* A lime light runs along the bar of an agent that is working. */
 .bar.running {
-  background: color-mix(in srgb, var(--accent) 45%, var(--panel));
+  background: var(--accent);
 }
 
 .bar.running::after {
@@ -59,7 +59,7 @@
   position: absolute;
   inset: 0;
   width: 35%;
-  background: var(--accent);
+  background: var(--lime);
   border-radius: inherit;
   animation: run 1.4s ease-in-out infinite;
 }
@@ -72,7 +72,7 @@
 
 @media (max-width: 40rem) {
   .agent-row {
-    grid-template-columns: 7.5rem minmax(0, 1fr) 3rem;
+    grid-template-columns: 7.5rem minmax(0, 1fr) 3.5rem;
     gap: 0.5rem;
     padding-block: 0.25rem;
     font-size: 0.8125rem;
