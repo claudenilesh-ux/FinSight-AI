@@ -127,5 +127,37 @@
     "case": {"requested_amount": "100000", "interest_rate": "0"},
     "upload": [],
     "figures": {"new_loan_payments": "33333.36"}
+  },
+  {
+    "name": "laid out like a real annual report: Notes column, thousands of UAE Dirhams, other words (spec 16)",
+    "case": {"company_name": "Dubai Star Trading LLC"},
+    "upload": ["dubai-star-annual-report-2025.pdf"],
+    "ratios": {
+      "debt_service_coverage": "1.89",
+      "debt_service_coverage_with_new_loan": "1.40",
+      "current_ratio": "2.33",
+      "overdue_share": "7.50",
+      "debt_to_equity": "0.88",
+      "net_profit_margin": "13.33"
+    },
+    "needs_review": [],
+    "figures": {"revenue": "4200000", "short_term_debt": "180000", "long_term_debt": "700000"},
+    "warnings": 0
+  },
+  {
+    "name": "the annual report and the simple statements agree (spec 16)",
+    "case": {"company_name": "Dubai Star Trading LLC"},
+    "upload": ["dubai-star-annual-report-2025.pdf", "dubai-star-trading-2025.pdf"],
+    "ratios": {
+      "debt_service_coverage": "1.89",
+      "debt_service_coverage_with_new_loan": "1.40",
+      "current_ratio": "2.33",
+      "overdue_share": "7.50",
+      "debt_to_equity": "0.88",
+      "net_profit_margin": "13.33"
+    },
+    "needs_review": [],
+    "figures": {"revenue": "4200000", "short_term_debt": "180000", "long_term_debt": "700000"},
+    "warnings": 0
   }
 ]

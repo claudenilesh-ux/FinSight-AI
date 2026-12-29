@@ -308,6 +308,99 @@ def save_years(path: Path, company: str, title: str, years, rows) -> None:
         pdf.save(path, no_new_id=True)
 
 
+# Dubai Star's 2025 statements laid out like a real annual report (spec 16): a Notes
+# column, two years, amounts in thousands, and other words for the same figures. The 2025
+# amounts are those of DUBAI_STAR, so the ratios are the same.
+# Each page: title, date line, column headings, then rows of label, note, 2025 and 2024.
+# A row with only a label is a heading, such as "Current liabilities".
+ANNUAL_REPORT_UNIT = "Expressed in thousands of UAE Dirhams"
+ANNUAL_REPORT = [
+    (
+        "Statement of financial position",
+        "As at 31 December 2025",
+        [("Notes", "31 December 2025", "31 December 2024")],
+        [
+            ("Current assets",),
+            ("Cash and bank balances", "5", "310", "265"),
+            ("Trade receivables", "6", "640", "600"),
+            ("Inventory", "7", "450", "435"),
+            ("Total current assets", "", "1,400", "1,300"),
+            ("Non-current assets",),
+            ("Property and equipment", "8", "900", "920"),
+            ("Total assets", "", "2,300", "2,220"),
+            ("Current liabilities",),
+            ("Trade payables", "9", "420", "430"),
+            ("Bank borrowings", "10", "180", "180"),
+            ("Total current liabilities", "", "600", "610"),
+            ("Non-current liabilities",),
+            ("Bank borrowings", "10", "700", "880"),
+            ("Total liabilities", "", "1,300", "1,490"),
+            ("Total shareholders' equity", "", "1,000", "730"),
+            ("Total liabilities and equity", "", "2,300", "2,220"),
+        ],
+    ),
+    (
+        "Statement of profit or loss",
+        "For the year ended 31 December 2025",
+        [("", "2025", "2024"), ("Notes", "", "")],
+        [
+            ("Turnover", "11", "4,200", "3,800"),
+            ("Cost of sales", "12", "(2,730)", "(2,500)"),
+            ("Gross profit", "", "1,470", "1,300"),
+            ("Operating expenses", "13", "(820)", "(760)"),
+            ("Operating profit", "", "650", "540"),
+            ("Finance costs", "14", "(90)", "(95)"),
+            ("Profit after tax", "", "560", "445"),
+        ],
+    ),
+    (
+        "Statement of cash flows and notes",
+        "For the year ended 31 December 2025",
+        [("", "2025", "2024"), ("Notes", "", "")],
+        [
+            ("Net cash generated from operating activities", "", "480", "430"),
+            ("Finance costs paid", "14", "(90)", "(95)"),
+            ("Maintenance capital expenditure", "8", "(60)", "(50)"),
+            ("Principal due", "10", "180", "180"),
+            ("Interest due", "10", "90", "95"),
+            ("Past due more than 60 days", "6", "48", "40"),
+        ],
+    ),
+]
+
+# Where the note number, 2025 and 2024 are written on a page of the annual report.
+REPORT_COLUMNS_X = [320, 380, 480]
+
+
+# Create the annual report PDF.
+def save_report(path: Path, company: str, pages) -> None:
+    with pymupdf.open() as pdf:
+        for title, date_line, headings, rows in pages:
+            page = pdf.new_page()
+            page.insert_text((60, 70), company, fontsize=16)
+            page.insert_text((60, 90), title, fontsize=13)
+            page.insert_text((60, 106), date_line, fontsize=9)
+            page.insert_text((60, 120), ANNUAL_REPORT_UNIT, fontsize=9)
+            page.insert_text((60, 134), "FICTIONAL SAMPLE. Not a real company.", fontsize=9)
+            y = 160
+            for heading in headings:
+                write_columns(page, y, heading)
+                y = y + 16
+            for label, *cells in rows:
+                page.insert_text((60, y), label, fontsize=10)
+                write_columns(page, y, cells)
+                y = y + 22
+        # no_new_id keeps the bytes the same on every run, so git sees no change.
+        pdf.save(path, no_new_id=True)
+
+
+# Write the note, 2025 and 2024 cells of one line. An empty cell stays blank.
+def write_columns(page: pymupdf.Page, y: int, cells) -> None:
+    for x, cell in zip(REPORT_COLUMNS_X, cells):
+        if cell != "":
+            page.insert_text((x, y), cell, fontsize=9)
+
+
 # Everything below runs when you start this file. It writes the PDFs next to it.
 # The test of save_years imports this file, and then nothing is written.
 if __name__ == "__main__":
@@ -331,4 +424,7 @@ if __name__ == "__main__":
         "Statement of profit or loss",
         DUBAI_STAR_YEARS,
         DUBAI_STAR_THREE_YEARS,
+    )
+    save_report(
+        here / "dubai-star-annual-report-2025.pdf", "Dubai Star Trading LLC", ANNUAL_REPORT
     )

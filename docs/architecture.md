@@ -73,7 +73,7 @@ The worker has two job functions: `process_document` (read the pages) and `index
 **Both sweeps use 2 × `worker_lock_seconds`** before they treat a running job as lost: 1,520 s at the defaults. This corrects spec 04, whose documents sweep used 2 × (its own arq timeout + 10) = 1,160 s; that was right only while `process_document` was the worker's only function.
 
 ### 2.3 Deterministic analysis engine *(built)*
-`backend/pdf/figures.py` and `backend/calculations/`: typed figures with source page and year, conflict detection, six ratios (four with limits), "Needs review" flags. Exposed to agents as **tools**, so agents ask for numbers instead of computing them. Coverage is also calculated with the requested loan. Next: configurable limits per lender or industry, label synonyms.
+`backend/pdf/figures.py` and `backend/calculations/`: typed figures with source page and year, conflict detection, six ratios (four with limits), "Needs review" flags. Exposed to agents as **tools**, so agents ask for numbers instead of computing them. Coverage is also calculated with the requested loan. Other wordings, Notes columns and units in words are read (spec 16). Next: configurable limits per lender or industry.
 
 ### 2.4 Retrieval (RAG)
 - **Hybrid search** *(built, spec 05)*: `GET /cases/{id}/search?q=…&k=5&mode=hybrid|vector|keyword`, in `backend/rag/search.py`. Two candidate lists of 50:

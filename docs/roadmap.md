@@ -17,7 +17,7 @@ FastAPI, Pydantic, PostgreSQL with Alembic, PDF upload with page text, determini
 
 ## Phase 3: Read more kinds of documents
 - OCR for scanned pages (Tesseract or OCRmyPDF). **Done (spec 03a):** Tesseract inside PyMuPDF; the scanned Dubai Star sample gives the text file's ratios.
-- Table extraction; label synonyms so other wording is understood.
+- Table extraction. Label synonyms and real statement layouts: done in spec 16.
 - Limits configurable per lender or industry, stored in the database.
 - **Concepts:** document AI, multimodal input, data quality.
 - **Done when:** a scanned sample gives the same ratios as the text sample.
