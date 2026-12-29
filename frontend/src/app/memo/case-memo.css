@@ -121,6 +121,7 @@ dd {
   background: var(--quiet);
   border-radius: var(--radius-small);
   font-size: 0.8125rem;
+  word-spacing: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

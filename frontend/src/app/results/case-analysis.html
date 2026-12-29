@@ -163,12 +163,14 @@
           @for (check of analysis.value().documents; track check.document_id) {
             <tr>
               <th scope="row" class="wide">{{ check.filename }}</th>
-              <td>{{ typeText(check) }}</td>
-              <td>{{ check.company_found ?? 'None found' }}</td>
+              <td class="wide" data-label="Type">{{ typeText(check) }}</td>
+              <td class="wide" data-label="Company named">
+                {{ check.company_found ?? 'None found' }}
+              </td>
               @if (check.use_for_calculations) {
-                <td class="used wide">Yes</td>
+                <td class="used wide" data-label="Used for ratios">Yes</td>
               } @else {
-                <td class="problem wide">No. {{ check.problem }}</td>
+                <td class="problem wide" data-label="Used for ratios">No. {{ check.problem }}</td>
               }
             </tr>
           }

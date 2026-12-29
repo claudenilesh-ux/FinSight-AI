@@ -541,6 +541,12 @@ thead th {
     overflow-wrap: anywhere;
   }
 
+  /* The headings are hidden here, so a value that needs one carries it in data-label. */
+  .stacked [data-label]::before {
+    content: attr(data-label) ': ';
+    color: var(--muted);
+  }
+
   .stacked .wide {
     grid-column: 1 / -1;
   }

@@ -337,11 +337,6 @@ td.gauge {
 
 /* The other two tables become lists on a phone, see .stacked in styles.css. */
 @media (max-width: 40rem) {
-  .used::before {
-    content: 'Used for ratios: ';
-    color: var(--muted);
-  }
-
   .figures :is(td, th) {
     padding-right: 0;
     font-size: 0.875rem;

@@ -82,7 +82,7 @@ p.error + button {
   padding: 0.3125rem 0.875rem;
   border-radius: 0.75rem;
   /* The tabs stick to the top. Scrolling to a box stops below them. */
-  scroll-margin-block: 7rem 1rem;
+  scroll-margin-block: 9rem 1rem;
   text-align: left;
   line-height: 1.35;
   transition:

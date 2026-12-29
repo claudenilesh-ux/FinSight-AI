@@ -178,8 +178,9 @@ main {
   padding: 1.5rem 1rem 3rem;
 }
 
-/* The page fades out behind the bars at the top, so no cut-off text shows around them. */
-main::before {
+/* The page fades out behind the bars at the top, so no cut-off text shows around them.
+   Only with an open case: the loading shape and the help text would be under the fade. */
+main:has(.case-header)::before {
   content: '';
   position: fixed;
   inset: 0 0 auto;
@@ -363,7 +364,7 @@ dd {
     display: none;
   }
 
-  main::before {
+  main:has(.case-header)::before {
     left: calc(var(--rail-width) + 0.75rem);
     height: 4.25rem;
   }

@@ -299,6 +299,8 @@ pre {
   font:
     0.75rem/1.65 ui-monospace,
     monospace;
+  /* Its spaces keep the amounts in columns, so they must not get wider. */
+  word-spacing: 0;
   transition: border-color var(--slow);
 }
 
