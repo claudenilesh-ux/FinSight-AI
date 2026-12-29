@@ -79,9 +79,10 @@ p.error + button {
   justify-content: space-between;
   gap: 0.125rem 0.75rem;
   width: 100%;
-  padding: 0.3125rem 0.75rem;
+  padding: 0.3125rem 0.875rem;
+  border-radius: 0.75rem;
   /* The tabs stick to the top. Scrolling to a box stops below them. */
-  scroll-margin-block: 7rem 1rem;
+  scroll-margin-block: 9rem 1rem;
   text-align: left;
   line-height: 1.35;
   transition:
@@ -150,7 +151,7 @@ p.error + button {
 @container (min-width: 54rem) {
   .map {
     grid-template-columns:
-      minmax(0, 1.3fr) 3rem minmax(0, 1.8fr) 3rem minmax(0, 0.8fr)
+      minmax(0, 1.3fr) 3rem minmax(0, 2fr) 3rem minmax(0, 0.8fr)
       3rem minmax(0, 1.2fr);
     gap: 0;
     align-items: end;
@@ -198,6 +199,7 @@ p.error + button {
     align-items: center;
     justify-content: space-between;
     height: 2.25rem;
+    font-size: 0.8125rem;
     min-height: 0;
     padding-block: 0;
   }

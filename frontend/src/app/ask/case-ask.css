@@ -19,6 +19,13 @@ form {
 .row input {
   flex: 1;
   min-width: 0;
+  min-height: 3rem;
+  padding-inline: 1.25rem;
+}
+
+.row button {
+  min-height: 3rem;
+  padding-inline: 1.5rem;
 }
 
 /* Questions to start with. */
@@ -88,7 +95,7 @@ p.error {
 /* A citation number: a small button when its text can be shown, plain text otherwise. */
 .cite {
   color: var(--accent);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 /* A citation that cannot be opened looks quieter than one that can. */
@@ -106,7 +113,7 @@ button.cite {
   border: 0;
   border-radius: 0.25rem;
   font: inherit;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 button.cite:hover:not(:disabled) {

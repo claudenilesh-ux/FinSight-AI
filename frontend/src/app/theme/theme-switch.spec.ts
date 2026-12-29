@@ -46,3 +46,17 @@ it('ignores a saved value it does not know', () => {
   localStorage.setItem(KEY, 'purple');
   expect(pressedLabel(makeSwitch())).toBe("Use the computer's theme");
 });
+
+it('opens the new theme from the pressed button when the browser can', () => {
+  // The test browser cannot do this, so we give it a stand-in that changes the page at once.
+  const start = vi.fn((change: () => void) => change());
+  Object.assign(document, { startViewTransition: start });
+  try {
+    press(makeSwitch(), 'Dark theme');
+    expect(start).toHaveBeenCalledOnce();
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+    expect(document.documentElement.style.getPropertyValue('--circle-x')).toBe('0px');
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});

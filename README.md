@@ -58,7 +58,7 @@ The Analysis tab at phone width (375 px). The case list folds into the "Cases" b
 
 ![Phone width. The main finding, then the charts one below the other.](docs/screenshots/charts-phone.png)
 
-![Phone width. The Cases and New case buttons on top, the three tabs, and the ratios one below the other with their limit lines.](docs/screenshots/ratios-phone.png)
+![Phone width. The Cases and New case buttons on top, the five tabs with short names, and the ratios one below the other with their limit lines.](docs/screenshots/ratios-phone.png)
 
 The case list shows 20 cases at a time with Newer and Older buttons:
 
@@ -106,7 +106,7 @@ The memo tab in the dark theme and at phone width (375 px), where the review com
 
 "Run a multi-agent review" starts a small team instead of one agent. A timeline shows one bar per agent, from when it started to when it ended. The three statement analysts run at the same time. "Run details" holds the full tables with status, steps and tokens:
 
-![A finished review. The bars of the three statement analysts lie side by side (0.9 s each), then the risk analyst, the writer and the critic. Run details lists every agent and each of its steps with tool, outcome, tokens and time.](docs/screenshots/review-parallel.png)
+![A finished review. The bars of the three statement analysts lie side by side (0.7 s each), then the risk analyst, the writer and the critic. Run details lists every agent and each of its steps with tool, outcome, tokens and time.](docs/screenshots/review-parallel.png)
 
 If the worker stops in the middle of a review, the review goes on from its last checkpoint. Here the cash flow analyst was stopped and runs again:
 
@@ -114,7 +114,7 @@ If the worker stops in the middle of a review, the review goes on from its last 
 
 When the critic passes the writer's draft, the memo appears as a draft, exactly as for the single agent. The three analysts' bars lie side by side in time, and the risk analyst starts after them. This review was resumed once after its worker was killed (see "Resume a review after a crash" below), so the cash flow analyst has a stopped bar and a second one:
 
-![A finished review of 15 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.8 s), the cash flow analyst's stopped first attempt and its second attempt (10.5 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
+![A finished review of 16 steps, "(resumed once)". The timeline shows the balance sheet and profit and loss analysts (0.7 s), the cash flow analyst's stopped first attempt and its second attempt (9.1 s), then the risk analyst, the writer and the critic. Below, the draft memo and the review column.](docs/screenshots/review-memo.png)
 
 The finished review in the dark theme and at phone width (375 px):
 

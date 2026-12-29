@@ -26,6 +26,17 @@ h2 {
   color: var(--muted);
 }
 
+/* A run that stopped early has a line of its own, so nobody misses it. */
+.run-line.stopped {
+  flex-basis: 100%;
+  margin-top: 0.25rem;
+  padding: 0.625rem 1rem;
+  background: var(--review-soft);
+  border-radius: var(--radius-small);
+  color: var(--review);
+  font-weight: 500;
+}
+
 /* What the two buttons do, until the first run. */
 .choices {
   display: grid;
@@ -110,6 +121,7 @@ dd {
   background: var(--quiet);
   border-radius: var(--radius-small);
   font-size: 0.8125rem;
+  word-spacing: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -117,8 +129,8 @@ dd {
 /* The memo is a sheet of paper: the text, and the review next to it. */
 .memo-document {
   display: grid;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: var(--sheen), var(--glass);
+  border: 1px solid var(--rim);
   border-radius: var(--radius);
   box-shadow: var(--shadow-panel);
 }
@@ -293,7 +305,7 @@ dd {
   /* Below the row of tabs, which also stays at the top. */
   .review {
     position: sticky;
-    top: 2.75rem;
+    top: 4.5rem;
     align-self: start;
     border-top: 0;
   }

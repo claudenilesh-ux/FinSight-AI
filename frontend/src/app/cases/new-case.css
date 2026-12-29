@@ -5,7 +5,7 @@ dialog {
   background: var(--panel);
   color: inherit;
   border: 1px solid var(--line);
-  border-radius: 0.875rem;
+  border-radius: 1.5rem;
   box-shadow: var(--shadow-float);
   /* The window grows a little while it fades in, and fades out when it closes.
      allow-discrete keeps it on the screen until that is finished. */
@@ -32,7 +32,7 @@ dialog[open] {
 
 /* The dark layer behind the window. */
 dialog::backdrop {
-  background: rgb(9 13 22 / 50%);
+  background: light-dark(rgb(15 15 16 / 36%), rgb(0 0 0 / 60%));
   opacity: 0;
   transition:
     opacity var(--calm),
@@ -81,7 +81,7 @@ legend {
   gap: 0.1875rem;
   padding: 0.1875rem;
   background: var(--hover);
-  border-radius: var(--radius-small);
+  border-radius: var(--round);
 }
 
 .segments label {
@@ -103,7 +103,7 @@ legend {
 .segments span {
   display: block;
   padding: 0.3125rem 0.5rem;
-  border-radius: 0.3125rem;
+  border-radius: var(--round);
   color: var(--muted);
   text-align: center;
   transition:
@@ -116,13 +116,13 @@ legend {
 }
 
 .segments input:checked + span {
-  background: var(--panel);
-  box-shadow: var(--shadow-panel);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .segments input:focus-visible + span {
-  outline: 2px solid var(--accent);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 /* The amount field with the currency written inside it. */
@@ -133,7 +133,7 @@ legend {
 .with-prefix span {
   position: absolute;
   inset-block: 0;
-  left: 0.75rem;
+  left: 1rem;
   display: grid;
   place-items: center;
   color: var(--muted);
@@ -142,7 +142,7 @@ legend {
 }
 
 .with-prefix input {
-  padding-left: 3.25rem;
+  padding-left: 3.5rem;
 }
 
 /* Two short fields side by side. */

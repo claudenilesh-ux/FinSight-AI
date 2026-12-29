@@ -2,7 +2,7 @@
 <aside class="rail">
   <div class="rail-top">
     <p class="brand">
-      <img src="favicon.svg" alt="" width="26" height="26" />
+      <img src="favicon.svg" alt="" width="30" height="30" />
       FinSight AI
     </p>
     <!-- Only on small screens: opens and closes the case list. -->
@@ -30,6 +30,7 @@
       <button type="button" (click)="loadCases()">Try again</button>
     } @else if (cases().length) {
       <nav aria-label="Cases">
+        <p class="eyebrow">Cases</p>
         <ul>
           <!-- Repeat this block for every case. -->
           @for (case of cases(); track case.id) {
@@ -57,8 +58,9 @@
       <p>No more cases</p>
     }
 
-    <!-- Paging: 20 cases at a time. Both buttons wait while a page loads. -->
-    @if (cases().length || offset() > 0) {
+    <!-- Paging: 20 cases at a time. Both buttons wait while a page loads.
+         With only one page there is nothing to turn, so nothing is shown. -->
+    @if (offset() > 0 || hasOlder()) {
       <div class="pager">
         @if (listState() === 'ready' && cases().length) {
           <p>Cases {{ offset() + 1 }} to {{ offset() + cases().length }}</p>
@@ -99,12 +101,12 @@
       <span class="pill">{{ case.status | titlecase }}</span>
       <dl>
         <div>
-          <dt>Loan amount requested</dt>
+          <dt class="eyebrow">Loan amount requested</dt>
           <dd>{{ case.currency }} {{ case.requested_amount | number: '1.2-2' }}</dd>
         </div>
         @if (case.loan_months !== null && case.interest_rate !== null) {
           <div>
-            <dt>Loan terms</dt>
+            <dt class="eyebrow">Loan terms</dt>
             <dd>
               {{ case.loan_months }} {{ case.loan_months === 1 ? 'month' : 'months' }} at
               {{ case.interest_rate | number: '1.0-2' }}% a year
@@ -112,7 +114,7 @@
           </div>
         }
         <div>
-          <dt>Created</dt>
+          <dt class="eyebrow">Created</dt>
           <dd>{{ case.created_at | date: 'd MMM y, HH:mm' }}</dd>
         </div>
       </dl>
@@ -136,7 +138,8 @@
           [tabIndex]="tab() === item.id ? 0 : -1"
           (click)="tab.set(item.id)"
         >
-          {{ item.name }}
+          <!-- A phone shows the short name, see app.css. -->
+          <span class="tab-name" [attr.data-short]="item.short">{{ item.name }}</span>
           @if (item.id === 'memo' && memoWorking()) {
             <span class="working"><span class="unseen">, agents are working</span></span>
           }
