@@ -149,6 +149,7 @@ it.each([
     'short_term_debt',
     'Figure from the documents used again: Short term debt',
   ],
+  ['case_deleted', 'Dubai Star Trading LLC', 'Case deleted: Dubai Star Trading LLC'],
   ['some_new_action', '<b>raw</b>', 'Other action'],
 ])('shows %s (%s) as "%s"', (action, detail, label) => {
   const { fixture, api, panel } = setUp();

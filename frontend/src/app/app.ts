@@ -2,9 +2,19 @@
 // The HTML for it is in app.html. The "New case" window is in cases/new-case.ts.
 
 import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
-import { Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
+import {
+  afterNextRender,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  Injector,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { Subscription } from 'rxjs';
 import { CaseAsk } from './ask/case-ask';
+import { DeleteCase } from './cases/delete-case';
 import { NewCase } from './cases/new-case';
 import { CaseDocuments } from './documents/case-documents';
 import { CaseGraphPanel } from './graph/case-graph';
@@ -31,6 +41,7 @@ type TabId = 'analysis' | 'ask' | 'memo' | 'graph' | 'history';
     CaseMemo,
     DatePipe,
     DecimalPipe,
+    DeleteCase,
     NewCase,
     NgTemplateOutlet,
     ThemeSwitch,
@@ -43,6 +54,7 @@ type TabId = 'analysis' | 'ask' | 'memo' | 'graph' | 'history';
 export class App {
   // Ask Angular for the shared CasesApi object.
   private readonly api = inject(CasesApi);
+  private readonly injector = inject(Injector);
 
   // A signal is a value that the screen watches.
   // When we change it with set(), Angular updates the screen by itself.
@@ -60,6 +72,10 @@ export class App {
   protected readonly savedMessage = signal('');
   // True while the "New case" window is open.
   protected readonly newCaseOpen = signal(false);
+  // The case the window asks about before it is deleted. undefined: the window is closed.
+  protected readonly caseToDelete = signal<CreditCase | undefined>(undefined);
+  // The line with "Case created" or "Case deleted".
+  private readonly statusLine = viewChild.required<ElementRef<HTMLElement>>('status');
   // On a phone the case list is folded away. This opens it.
   protected readonly listOpen = signal(false);
 
@@ -150,6 +166,8 @@ export class App {
   // cases is easy to compare.
   protected openCase(chosen: CreditCase) {
     this.selected.set(chosen);
+    // The code of the delete window may still be loading: it must not open for another case.
+    this.caseToDelete.set(undefined);
     this.savedMessage.set('');
     this.listOpen.set(false);
   }
@@ -157,6 +175,7 @@ export class App {
   // "New case": forget the message about the last one and open the window.
   protected startNewCase() {
     this.savedMessage.set('');
+    this.caseToDelete.set(undefined);
     this.newCaseOpen.set(true);
   }
 
@@ -171,6 +190,28 @@ export class App {
     // row here, so the list always matches the database.
     this.offset.set(0);
     this.loadCases();
+  }
+
+  // "Delete case": forget the last message and ask first.
+  protected startDelete(chosen: CreditCase) {
+    this.savedMessage.set('');
+    this.caseToDelete.set(chosen);
+  }
+
+  // The open case was deleted, or it may have been and nobody knows (an empty message).
+  // Close it, and open the newest case of a fresh list.
+  protected showGone(message: string) {
+    this.savedMessage.set(message);
+    this.selected.set(undefined);
+    // Empty the list too, so the deleted case cannot be opened while the new list loads.
+    this.cases.set([]);
+    this.listOpen.set(false);
+    this.tab.set('analysis');
+    this.offset.set(0);
+    this.loadCases();
+    // The button that had the focus is gone. Move it to the message, so the keyboard goes on
+    // from there and not from the start of the page.
+    afterNextRender(() => this.statusLine().nativeElement.focus(), { injector: this.injector });
   }
 
   // "Reload the page", when the code of a part could not be downloaded.

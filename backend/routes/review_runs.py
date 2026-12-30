@@ -51,5 +51,5 @@ def start_review_run(case_id: UUID, session: DbSession, queue: JobQueue) -> Agen
         end_unqueued_review(case_id, run.id, run.trace_id)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=QUEUE_NOT_REACHABLE)
 
-    session.refresh(run)
+    # Not read again from the database: the case may be deleted by now (spec 19).
     return AgentRun(**run_fields(run, None))

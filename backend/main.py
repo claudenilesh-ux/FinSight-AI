@@ -33,6 +33,8 @@ import logging
 from fastapi import FastAPI, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from ai.settings import read_settings, warn_if_prompts_folder_changed
 from analysis_cache import cache_is_on
@@ -46,7 +48,12 @@ from routes.agent_runs import router as agent_runs_router
 from routes.ask import router as ask_router
 from routes.audit import router as audit_router
 from routes.cases import router as cases_router
-from routes.common import database_down_answer, validation_error_answer
+from routes.common import (
+    database_down_answer,
+    deleted_row_answer,
+    refused_row_answer,
+    validation_error_answer,
+)
 from routes.corrections import router as corrections_router
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
@@ -106,6 +113,9 @@ app.add_exception_handler(RequestValidationError, validation_error_answer)
 # When the database does not work, every endpoint answers 503 "Please try again in a minute".
 for database_error in DATABASE_DOWN_ERRORS:
     app.add_exception_handler(database_error, database_down_answer)
+# A case deleted while another request works on it gives a 404, never a 500 (spec 19).
+app.add_exception_handler(IntegrityError, refused_row_answer)
+app.add_exception_handler(ObjectDeletedError, deleted_row_answer)
 # Add the endpoints from the routes folder.
 app.include_router(cases_router)
 # Spec 13a: how each figure moved over the years.

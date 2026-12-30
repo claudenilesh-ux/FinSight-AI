@@ -205,6 +205,22 @@ main:has(.case-header)::before {
   gap: 0.75rem;
 }
 
+/* Quiet, at the far end: it is rarely needed. */
+.delete-case {
+  margin-left: auto;
+}
+
+.delete-case:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: transparent;
+  color: var(--danger);
+}
+
+/* The message gets the focus after a delete, but it is not a control. */
+.saved:focus {
+  outline: none;
+}
+
 /* One quiet row of facts, divided by thin lines. */
 dl {
   display: flex;

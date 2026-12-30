@@ -5,7 +5,8 @@
 # The database refuses any UPDATE or DELETE of a saved event (a trigger, R4).
 #
 # Never put a question, a memo text or a comment in detail: only a file name, a ratio
-# name with its outcome, an ask's status word or a reviewer's name.
+# name with its outcome, an entered amount, an ask's status word, a reviewer's name, or the
+# company name of a deleted case (without it nobody could tell which case it was).
 
 from uuid import UUID, uuid4
 

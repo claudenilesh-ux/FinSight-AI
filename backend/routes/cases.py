@@ -1,21 +1,27 @@
-# The endpoints for cases: create one, list them, open one, and get its results.
+# The endpoints for cases: create one, list them, open one, delete one, and get its results.
 
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import delete, select
 
-from analysis_cache import fingerprint_of, saved_or_new
+from agents.review_checkpoints import delete_checkpoints
+from agents.store import ACTIVE_STATUSES
+from ai.cache import clear_case_cache
+from analysis_cache import fingerprint_of, forget_analysis, saved_or_new
 from audit import record_event
 from calculations.loan import loan_payments
 from calculations.ratios import analyse
 from checks.document_checks import check_document
 from database.connection import DbSession
-from database.tables import CaseRow, DocumentRow, FigureCorrectionRow, PageRow
+from database.tables import AgentRunRow, CaseRow, DocumentRow, FigureCorrectionRow, PageRow
 from pdf.figures import PageText
+from routes.common import reject_body
 from validations.cases import Case, CaseCreate
 from validations.results import Analysis, DocumentCheck
+
+AGENTS_WORKING = "Agents are working on this case. Wait until they finish, then delete it."
 
 # A router is a group of endpoints. main.py adds it to the app.
 router = APIRouter()
@@ -73,6 +79,46 @@ def get_case(case_id: UUID, session: DbSession) -> CaseRow:
     if case is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Case not found")
     return case
+
+
+# Delete a case and everything that belongs to it (spec 19). Only its history stays.
+@router.delete(
+    "/cases/{case_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(reject_body)],
+)
+def delete_case(case_id: UUID, session: DbSession) -> None:
+    # Step 1: lock the case. A new upload, run or entered figure now waits for this delete.
+    case = session.scalar(select(CaseRow).where(CaseRow.id == case_id).with_for_update())
+    if case is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Case not found")
+
+    # Step 2: stop when agents still work on it. This is read after the lock, so no new
+    # run can start in between.
+    runs = list(
+        session.execute(
+            select(AgentRunRow.id, AgentRunRow.status).where(AgentRunRow.case_id == case_id)
+        )
+    )
+    for run in runs:
+        if run.status in ACTIVE_STATUSES:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=AGENTS_WORKING)
+
+    # Step 3: delete. The saved states of its reviews have no link to the run, so they are
+    # removed one by one. The database removes the rest by itself (ON DELETE CASCADE):
+    # pages and search pieces with their document; runs, memos and entered figures with the case.
+    # A file being read is no problem: the worker then finds no document and gives up.
+    for run in runs:
+        delete_checkpoints(session, run.id)
+    company_name = case.company_name
+    session.execute(delete(DocumentRow).where(DocumentRow.case_id == case_id))
+    session.execute(delete(CaseRow).where(CaseRow.id == case_id))
+    record_event(session, case_id, "case_deleted", subject_id=case_id, detail=company_name)
+    session.commit()
+
+    # Step 4: saved answers and the saved analysis hold text and figures of the case too.
+    clear_case_cache(case_id)
+    forget_analysis(case_id)
 
 
 # Documents whose pages the worker has not read yet ("queued" or "processing").

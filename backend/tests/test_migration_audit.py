@@ -209,8 +209,10 @@ def test_the_migration_writes_the_names_by_hand():
     assert "from database" not in source
     assert "from audit" not in source
     assert f"down_revision: Union[str, Sequence[str], None] = '{PREVIOUS_REVISION}'" in source
-    # Spec 17 added two words with its own migration.
-    later = list(script_folder.glob("*_add_figure_corrections.py"))
-    assert len(later) == 1
+    # Spec 17 added two words and spec 19 one, each with its own migration.
+    for name in ("*_add_figure_corrections.py", "*_add_case_deleted_event.py"):
+        later = list(script_folder.glob(name))
+        assert len(later) == 1
+        source = source + later[0].read_text()
     for action in AUDIT_ACTIONS:
-        assert f"'{action}'" in source + later[0].read_text()
+        assert f"'{action}'" in source

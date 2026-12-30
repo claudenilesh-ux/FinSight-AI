@@ -238,7 +238,7 @@
       "value": 25.0
     },
     {
-      "detail": "18 of 18",
+      "detail": "19 of 19",
       "higher_is_better": true,
       "metric": "rows_passed",
       "pass_mark": 1.0,
@@ -246,12 +246,12 @@
       "value": 1.0
     },
     {
-      "detail": "18",
+      "detail": "19",
       "higher_is_better": true,
       "metric": "rows_total",
       "pass_mark": null,
       "suite": "end_to_end",
-      "value": 18.0
+      "value": 19.0
     },
     {
       "detail": "7 of 7",

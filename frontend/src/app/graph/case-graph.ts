@@ -7,6 +7,7 @@
 import {
   Component,
   computed,
+  DestroyRef,
   effect,
   ElementRef,
   inject,
@@ -164,6 +165,9 @@ export class CaseGraphPanel {
   protected readonly curve = curveOf;
 
   constructor() {
+    // The case was deleted: stop waiting for an answer about it (spec 19).
+    inject(DestroyRef).onDestroy(() => this.request?.unsubscribe());
+
     // Load the graph when the tab opens, and when another case is chosen while it is open.
     // When the tab is closed, stop waiting for an answer.
     effect(() => {

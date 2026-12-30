@@ -1163,6 +1163,17 @@ Spec `specs/17-manual-corrections.md`. Full process, because it changes which am
 
 Known gaps: a correction is for one year only, so trends do not use it; it cannot be linked to a page; earlier corrections are kept in the table but not shown on a screen; the History tab shows the amount, not the reason; an excluded document still cannot be accepted by hand; the memo agents see an entered figure only through the ratios; in the graph a long figure name can be cut with "…" next to "By hand" (the whole name is in the tooltip and the panel).
 
+## Delete a case
+
+Spec 19 (`specs/19-delete-case.md`), asked for by Nilesh on 2026-12-30. **Verified.**
+
+- `DELETE /cases/{id}` locks the case, refuses with 409 while a run is queued or running, then deletes everything in one transaction: checkpoints and documents by hand, the rest by cascade. After the commit the case's saved answers and saved analysis leave Redis.
+- One new audit word, `case_deleted` (migration `b4d9e1f7a326`). The history lines stay.
+- A request that meets a case deleted at the same moment answers 404, no longer 500 (two handlers in `main.py`).
+- The window names the case, starts on "Cancel", and says "may not have been deleted" when no clear answer came.
+
+Evidence (cloud container, 2026-12-30): full backend suite 6,624 tests, 2 failed and were fixed and run again with every test file they touch (189 passed); web tests 305 passed; end-to-end eval 19 of 19 (new story D1); `evals/tests` and `.claude/loop` 509 passed; `alembic check` clean. In Chrome: light, dark and 375 px without overflow, keyboard only, Escape twice during a slow delete, a lost connection and then a second try, agents at work, and the last case.
+
 ## Repayment questions
 
 **Fixed 2026-12-30.** "Can it pay back loan withing 36 months?" searched the documents and found nothing, although the engine has the answer. Such questions now get debt service coverage, with and without the new loan, and a sentence on what these ratios do not show (`backend/rag/repayment.py`; no spec, a small fix). Tests: `test_repayment.py`, `test_routing.py`, `test_ratio_answers.py`, `test_ask.py`; ask eval: 6 new routing rows and one worked answer.
@@ -1402,7 +1413,8 @@ Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can writ
 - Currencies are limited to AED and USD.
 - Offset paging can show a case twice or skip one when cases are added while paging (keyset paging would fix it).
 - A document delete cannot be undone; since spec 02b it is recorded in the case's history.
-- Audit log (spec 02b): the actor is always `analyst` (no login); page views and searches are not recorded; a client that disconnects during an ask's model call may still get a `question_asked` event; an integrity error on upload other than the same-file rule (such as a case deleted during the upload) answers 500, not 404; offset paging of the history can repeat a line when events arrive (the web list skips ids it already shows).
+- Case delete (spec 19): no undo and no screen for the history of deleted cases. A question, explanation or analysis that is being worked out during the delete can still leave a history line and a saved result in Redis (a day by default); nobody can reach them. With the worker off, a queued run keeps blocking the delete until the worker is on again. Screenshots older than 2026-12-30 do not show the button.
+- Audit log (spec 02b): the actor is always `analyst` (no login); page views and searches are not recorded; a client that disconnects during an ask's model call may still get a `question_asked` event; offset paging of the history can repeat a line when events arrive (the web list skips ids it already shows).
 - While "Newer" or "Older" loads, the button is disabled, so keyboard focus can be lost until the page arrives.
 - A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
 - A read stuck inside the PDF library can only be ended by replacing the whole process pool, which also restarts other jobs' reads (they get their try back).

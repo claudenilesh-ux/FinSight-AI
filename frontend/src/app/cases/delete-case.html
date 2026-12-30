@@ -1,0 +1,32 @@
+<!-- The window that asks before a case is deleted (spec 19). -->
+<dialog
+  #dialog
+  aria-labelledby="delete-case"
+  aria-describedby="delete-case-text"
+  (cancel)="keepOpenWhileDeleting($event)"
+  (close)="windowClosed()"
+>
+  <h2 id="delete-case">Delete this case?</h2>
+  <div id="delete-case-text" class="text">
+    <p>
+      <strong>{{ case().company_name }}</strong>, loan of {{ case().currency }}
+      {{ case().requested_amount | number: '1.2-2' }}
+    </p>
+    <p>
+      Its documents, the figures entered by hand and its credit memos are deleted, approved memos
+      too. This cannot be undone.
+    </p>
+    <p class="kept">
+      Only the record of what was done stays in the database, such as file names and who approved a
+      memo.
+    </p>
+  </div>
+
+  <p role="alert" class="error">{{ error() }}</p>
+  <div class="actions">
+    <button type="button" autofocus [disabled]="deleting()" (click)="dialog.close()">Cancel</button>
+    <button type="button" class="danger" [disabled]="deleting()" (click)="deleteCase()">
+      {{ deleting() ? 'Deleting…' : 'Delete case' }}
+    </button>
+  </div>
+</dialog>

@@ -86,7 +86,7 @@ def clean_filename(filename: str | None) -> str:
 )
 def upload_document(
     case_id: UUID, file: UploadFile, session: DbSession, queue: JobQueue
-) -> DocumentRow:
+) -> Document:
     require_case(session, case_id)
 
     # Step 1: read the file and run the quick checks. No page text is read here.
@@ -137,6 +137,9 @@ def upload_document(
         session, case_id, "document_uploaded", subject_id=document.id, detail=document.filename
     )
     try:
+        session.flush()
+        # Built before the commit: right after it, the case and its documents may be deleted.
+        answer = Document.model_validate(document, from_attributes=True)
         session.commit()
     except IntegrityError as error:
         session.rollback()
@@ -150,11 +153,11 @@ def upload_document(
     # Step 4: ask the worker to read it. Only after the commit, so the worker always
     # finds the row. If Redis is down, the document stays "queued" and the worker's
     # sweep picks it up later, so the upload still succeeds.
-    queued = queue.enqueue_document(document.id)
+    queued = queue.enqueue_document(answer.id)
     if not queued:
         # The id only: never anything from the file.
-        logger.warning("Document %s was saved but not queued.", document.id)
-    return document
+        logger.warning("Document %s was saved but not queued.", answer.id)
+    return answer
 
 
 # List the documents of a case, oldest first.

@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from database.connection import try_again_message
 
@@ -62,3 +63,28 @@ def database_down_answer(request: Request, error: Exception) -> JSONResponse:
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
+
+
+# ---------- The case was deleted while another request worked on it (spec 19, R7) ----------
+
+# PostgreSQL gives every link to a case this ending, such as "agent_runs_case_id_fkey".
+CASE_LINK_ENDING = "_case_id_fkey"
+
+
+def not_found_answer(detail: str) -> JSONResponse:
+    return JSONResponse({"detail": detail}, status_code=status.HTTP_404_NOT_FOUND)
+
+
+# The database refused a new row. When its case is gone, the answer is the same 404 as for
+# an unknown case. Any other refusal is a bug, so it goes on as an error.
+def refused_row_answer(request: Request, error: IntegrityError) -> JSONResponse:
+    diagnostics = getattr(error.orig, "diag", None)
+    constraint = getattr(diagnostics, "constraint_name", None)
+    if constraint is not None and constraint.endswith(CASE_LINK_ENDING):
+        return not_found_answer("Case not found")
+    raise error
+
+
+# A row that this request had already read or saved was deleted by another request.
+def deleted_row_answer(request: Request, error: Exception) -> JSONResponse:
+    return not_found_answer("This was deleted in the meantime.")

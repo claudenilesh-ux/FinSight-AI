@@ -93,12 +93,13 @@
 <!-- The right side: the open case, or a short help text if there are no cases. -->
 <main>
   <!-- Not in the bar at the top: a message there would make the bar higher and cover the tabs. -->
-  <p role="status" class="saved success">{{ savedMessage() }}</p>
+  <p #status role="status" class="saved success" tabindex="-1">{{ savedMessage() }}</p>
 
   @if (selected(); as case) {
     <header class="case-header">
       <h1>{{ case.company_name }}</h1>
       <span class="pill">{{ case.status | titlecase }}</span>
+      <button type="button" class="delete-case" (click)="startDelete(case)">Delete case</button>
       <dl>
         <div>
           <dt class="eyebrow">Loan amount requested</dt>
@@ -241,6 +242,21 @@
 } @error {
   <!-- The code can fail to load long before "New case" is pressed, so wait for the press. -->
   @if (newCaseOpen()) {
+    <div class="load-failed-window">
+      <ng-container [ngTemplateOutlet]="loadFailed" />
+    </div>
+  }
+}
+
+<!-- Asks before the open case is deleted: cases/delete-case.ts. -->
+@if (caseToDelete(); as case) {
+  @defer (on immediate) {
+    <app-delete-case
+      [case]="case"
+      (gone)="showGone($event)"
+      (closed)="caseToDelete.set(undefined)"
+    />
+  } @error {
     <div class="load-failed-window">
       <ng-container [ngTemplateOutlet]="loadFailed" />
     </div>

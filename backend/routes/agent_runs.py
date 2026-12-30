@@ -257,7 +257,7 @@ def start_agent_run(case_id: UUID, session: DbSession, queue: JobQueue) -> Agent
         log_run_end(case_id, run.id, run.trace_id, "queue_unavailable", None, time.monotonic())
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=QUEUE_NOT_REACHABLE)
 
-    session.refresh(run)
+    # Not read again from the database: the case may be deleted by now (spec 19).
     return AgentRun(**run_fields(run, None))
 
 
