@@ -251,7 +251,11 @@
 <!-- Asks before the open case is deleted: cases/delete-case.ts. -->
 @if (caseToDelete(); as case) {
   @defer (on immediate) {
-    <app-delete-case [case]="case" (gone)="showGone($event)" (closed)="caseToDelete.set(undefined)" />
+    <app-delete-case
+      [case]="case"
+      (gone)="showGone($event)"
+      (closed)="caseToDelete.set(undefined)"
+    />
   } @error {
     <div class="load-failed-window">
       <ng-container [ngTemplateOutlet]="loadFailed" />
