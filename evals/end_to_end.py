@@ -555,3 +555,30 @@ def story_trends_stay_in_their_case(api):
     case_b, _ = case_with_files(api, DUBAI_STAR_2025_FILES)
     assert_no_trends(get_trends(api, case_b), "case B")
     assert get_trends(api, case_a) == trends_a
+
+
+# ---- Spec 19: delete a case ----
+
+def story_a_deleted_case_leaves_another_case_alone(api):
+    """D1: a case is deleted with everything in it; a case with the same file keeps its results."""
+    deleted_case = create_case(api)
+    kept_case = create_case(api)
+    for case_id in (deleted_case, kept_case):
+        upload_sample(api, case_id, "dubai-star-trading-2025.pdf")
+        wait_for_documents(api, case_id)
+    before = api.get(f"/cases/{kept_case}/analysis").json()
+
+    response = api.delete(f"/cases/{deleted_case}")
+    assert response.status_code == 204, response.text
+    assert response.content == b""
+
+    for part in ("", "/documents", "/analysis", "/audit-events"):
+        gone = api.get(f"/cases/{deleted_case}{part}")
+        assert gone.status_code == 404, f"{part}: {gone.status_code}"
+    listed = [case["id"] for case in api.get("/cases").json()]
+    assert deleted_case not in listed
+    assert kept_case in listed
+    assert api.delete(f"/cases/{deleted_case}").status_code == 404
+
+    assert len(api.get(f"/cases/{kept_case}/documents").json()) == 1
+    assert api.get(f"/cases/{kept_case}/analysis").json() == before

@@ -15,6 +15,7 @@ import { AL_NOOR } from './graph/sample-graphs';
 
 // The API's answer when its database is down.
 const DOWN = { detail: 'The database is not available right now. Please try again in a minute.' };
+const NO_CONTENT = { status: 204, statusText: 'No Content' };
 const UNAVAILABLE = { status: 503, statusText: 'Service Unavailable' };
 
 // A made-up case that the pretend API returns.
@@ -57,6 +58,7 @@ describe('App', () => {
   beforeEach(async () => {
     // jsdom has no modal dialogs yet.
     HTMLDialogElement.prototype.close ??= () => {};
+    HTMLDialogElement.prototype.showModal ??= () => {};
     TestBed.configureTestingModule({
       imports: [App],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -359,6 +361,158 @@ describe('App', () => {
     http.expectOne('/api/cases/case-2/documents').flush([]);
     expect(page.querySelector('h1')!.textContent).toBe('Company 2');
     expect(openPanels()).toEqual(['panel-ask']);
+  });
+
+  // --- Deleting a case (spec 19) ---
+
+  const FIRST_CASE = '/api/cases/case-1';
+
+  // Two cases, the first one open, and the window that asks before it is deleted.
+  async function askToDelete(count = 2) {
+    http.expectOne(FIRST_PAGE).flush(makeCases(count));
+    await render();
+    http.expectOne(`${FIRST_CASE}/documents`).flush([]);
+    click('Delete case');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(deleteWindow()).not.toBeNull();
+    });
+  }
+
+  function deleteWindow() {
+    return page.querySelector<HTMLDialogElement>('app-delete-case dialog');
+  }
+
+  // A button inside the window.
+  function windowButton(index: number) {
+    return deleteWindow()!.querySelectorAll<HTMLButtonElement>('.actions button')[index];
+  }
+
+  // jsdom's stand-in for close() does not tell the page, so the test sends the event.
+  async function closeWindow() {
+    deleteWindow()?.dispatchEvent(new Event('close'));
+    await render();
+  }
+
+  it('asks first, and "Cancel" deletes nothing', async () => {
+    await askToDelete();
+    expect(deleteWindow()!.textContent).toContain('Company 1');
+    expect(deleteWindow()!.textContent).toContain('AED 250,000.50');
+    windowButton(0).click();
+    await closeWindow();
+    expect(deleteWindow()).toBeNull();
+    expect(page.querySelector('h1')!.textContent).toBe('Company 1');
+  });
+
+  it('deletes the case once, says so and opens the newest one left', async () => {
+    await askToDelete();
+    windowButton(1).click();
+    windowButton(1).click();
+    fixture.detectChanges();
+    expect(windowButton(0).disabled).toBe(true);
+    http.expectOne({ method: 'DELETE', url: FIRST_CASE }).flush(null, NO_CONTENT);
+    await closeWindow();
+    // Nothing of the deleted case is left while the list loads.
+    expect(page.querySelector('main')!.textContent).not.toContain('Company 1 ');
+    expect(page.querySelector('.case-header')).toBeNull();
+    http.expectOne(FIRST_PAGE).flush(makeCases(1, 2));
+    await render();
+    http.expectOne('/api/cases/case-2/documents').flush([]);
+    expect(page.querySelector('[role=status]')!.textContent).toBe('Case deleted: Company 1.');
+    expect(page.querySelector('h1')!.textContent).toBe('Company 2');
+    expect(deleteWindow()).toBeNull();
+  });
+
+  it('shows the help text after the last case was deleted', async () => {
+    await askToDelete(1);
+    windowButton(1).click();
+    http.expectOne({ method: 'DELETE', url: FIRST_CASE }).flush(null, NO_CONTENT);
+    await closeWindow();
+    http.expectOne(FIRST_PAGE).flush([]);
+    await render();
+    expect(page.querySelector('main')!.textContent).toContain('No cases yet');
+  });
+
+  it('goes back to the first page of the list', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(21));
+    await render();
+    http.expectOne(`${FIRST_CASE}/documents`).flush([]);
+    click('Older');
+    http.expectOne(SECOND_PAGE).flush(makeCases(1, 21));
+    await render();
+    click('Delete case');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(deleteWindow()).not.toBeNull();
+    });
+    windowButton(1).click();
+    http.expectOne({ method: 'DELETE', url: FIRST_CASE }).flush(null, NO_CONTENT);
+    await closeWindow();
+    http.expectOne(FIRST_PAGE).flush(makeCases(20, 2));
+    await render();
+    http.expectOne('/api/cases/case-2/documents').flush([]);
+    expect(page.querySelector('h1')!.textContent).toBe('Company 2');
+  });
+
+  it('keeps the case when agents are working on it', async () => {
+    await askToDelete();
+    windowButton(1).click();
+    const detail = 'Agents are working on this case. Wait until they finish, then delete it.';
+    http
+      .expectOne({ method: 'DELETE', url: FIRST_CASE })
+      .flush({ detail }, { status: 409, statusText: 'Conflict' });
+    fixture.detectChanges();
+    expect(deleteWindow()!.querySelector('[role=alert]')!.textContent).toBe(detail);
+    await closeWindow();
+    // Nothing changed, so nothing is loaded again (http.verify checks it).
+    expect(page.querySelector('h1')!.textContent).toBe('Company 1');
+  });
+
+  it('treats a case that is already gone like a deleted one', async () => {
+    await askToDelete();
+    windowButton(1).click();
+    http
+      .expectOne({ method: 'DELETE', url: FIRST_CASE })
+      .flush({ detail: 'Case not found' }, { status: 404, statusText: 'Not Found' });
+    await closeWindow();
+    http.expectOne(FIRST_PAGE).flush([]);
+    await render();
+    expect(page.querySelector('[role=status]')!.textContent).toBe('This case was already deleted.');
+  });
+
+  it('says "may not" without a clear answer, and loads the list when the window closes', async () => {
+    await askToDelete();
+    windowButton(1).click();
+    http.expectOne({ method: 'DELETE', url: FIRST_CASE }).flush(DOWN, UNAVAILABLE);
+    fixture.detectChanges();
+    expect(deleteWindow()!.querySelector('[role=alert]')!.textContent).toBe(
+      `The case may not have been deleted. ${DOWN.detail}`,
+    );
+    // The window can be used again.
+    expect(windowButton(1).disabled).toBe(false);
+    await closeWindow();
+    http.expectOne(FIRST_PAGE).flush(makeCases(1, 2));
+    await render();
+    http.expectOne('/api/cases/case-2/documents').flush([]);
+    expect(page.querySelector('h1')!.textContent).toBe('Company 2');
+    expect(page.querySelector('[role=status]')!.textContent).toBe('');
+  });
+
+  it('opens the window again when Escape closed it during the delete', async () => {
+    await askToDelete();
+    const opened = vi.fn();
+    deleteWindow()!.showModal = opened;
+    windowButton(1).click();
+    const escape = new Event('cancel', { cancelable: true });
+    deleteWindow()!.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    await closeWindow();
+    expect(opened).toHaveBeenCalledOnce();
+    http.expectOne({ method: 'DELETE', url: FIRST_CASE }).flush(null, NO_CONTENT);
+    await closeWindow();
+    http.expectOne(FIRST_PAGE).flush([]);
+    await render();
+    expect(page.querySelector('[role=status]')!.textContent).toBe('Case deleted: Company 1.');
   });
 
   // --- Paging through the case list ---

@@ -1,0 +1,22 @@
+/* Additions to the "New case" window for deleting a case (delete-case.html). */
+.text {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+.kept {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.error {
+  margin-bottom: 1rem;
+}
+
+.danger,
+.danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: light-dark(#fff, #17181a);
+}

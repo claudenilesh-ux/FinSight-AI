@@ -216,6 +216,17 @@ An entered figure never looks like one that was read. The figures table, each ra
 
 The API: `PUT` and `DELETE /cases/<id>/corrections/<figure name>`. After pulling this version, run `alembic upgrade head` in `backend` and start the API and the worker again.
 
+## Delete a case (spec 19)
+
+**Delete case** at the top of an open case removes the whole case after a question: its documents, the figures entered by hand, the agent runs and the credit memos, approved ones too. It cannot be undone, and other cases are never touched.
+
+![The window "Delete this case?" for Al Noor Foods LLC with a loan of AED 500,000.00. It says what is deleted, that it cannot be undone and what stays, above the buttons Cancel and Delete case.](docs/screenshots/delete-case.png)
+
+- While agents work on the case the delete is refused ("Wait until they finish"). A file that is still being read does not stop it.
+- The case's history lines stay in the append-only `audit_events` table, with one more line `case_deleted` that names the company. The app no longer shows them.
+
+The API: `DELETE /cases/<id>` answers 204, 404 for an unknown case and 409 while agents work. After pulling this version, run `alembic upgrade head` in `backend` and start the API and the worker again.
+
 ## Read a scanned statement (OCR, spec 03a)
 
 Upload `samples/dubai-star-trading-2025-scanned.pdf`: the Dubai Star statements as page pictures, with no text. The worker reads each page that has no text layer and is mostly a picture with OCR (Tesseract inside PyMuPDF, free and local), and the case gets the same ratios as the text file. The document shows "Pages 1, 2, 3 read from a scan (OCR). Check their figures.", because OCR can misread a digit. OCR only reads characters: the figures and ratios are still found by the same Python code. At most 20 pages of a file are read this way, each drawn at up to 4 million pixels, and reading stops after 45 seconds of OCR per file; pages left out show "… look scanned but were not read." `OCR=off` in `.env` switches it off.

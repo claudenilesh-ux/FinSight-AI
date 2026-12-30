@@ -97,6 +97,8 @@ export function labelOf(event: AuditEvent): string {
       return withReviewer('Memo rejected', detail);
     case 'figure_corrected':
       return enteredLabel(detail);
+    case 'case_deleted':
+      return withDetail('Case deleted', detail);
     case 'correction_removed':
       return withDetail('Figure from the documents used again', titleOf(detail));
   }

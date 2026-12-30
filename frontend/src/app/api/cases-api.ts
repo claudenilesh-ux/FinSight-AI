@@ -622,7 +622,10 @@ export type AuditAction =
   | 'review_run_started'
   | 'memo_edited'
   | 'memo_approved'
-  | 'memo_rejected';
+  | 'memo_rejected'
+  | 'figure_corrected'
+  | 'correction_removed'
+  | 'case_deleted';
 
 // One line of a case's history. The API never changes or deletes a line.
 export interface AuditEvent {
@@ -655,6 +658,11 @@ export class CasesApi {
   // Save a new case.
   create(payload: CaseCreate) {
     return this.http.post<CreditCase>('/api/cases', payload);
+  }
+
+  // Delete a case with everything in it (spec 19).
+  deleteCase(caseId: string) {
+    return this.http.delete<void>(`/api/cases/${caseId}`);
   }
 
   // Send one PDF. FormData is the standard way to send a file.

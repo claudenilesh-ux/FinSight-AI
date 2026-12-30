@@ -55,7 +55,7 @@ def remove_active(session: DbSession, case_id: UUID, figure_name: str, now: date
 @router.put("/cases/{case_id}/corrections/{figure_name}", response_model=Correction)
 def save_correction(
     case_id: UUID, figure_name: str, entered: CorrectionIn, session: DbSession
-) -> FigureCorrectionRow:
+) -> Correction:
     """Enter one figure by hand. It replaces an earlier correction of the same figure."""
     check_figure_name(figure_name)
     lock_case(session, case_id)
@@ -78,8 +78,13 @@ def save_correction(
     # The history gets the amount but never the reason: it is free text.
     detail = f"{figure_name}: {entered.currency} {format_amount(entered.amount)}"
     record_event(session, case_id, "figure_corrected", subject_id=row.id, detail=detail)
+    # Built before the commit: right after it, the case may be deleted (spec 19). Read back
+    # first, so the amount has its two decimals (150.00).
+    session.flush()
+    session.refresh(row)
+    answer = Correction.model_validate(row, from_attributes=True)
     session.commit()
-    return row
+    return answer
 
 
 @router.delete(

@@ -749,6 +749,7 @@ AUDIT_ACTIONS = [
     "memo_rejected",
     "figure_corrected",
     "correction_removed",
+    "case_deleted",
 ]
 
 
