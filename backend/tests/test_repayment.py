@@ -8,6 +8,7 @@ from rag.repayment import (
     DSCR,
     DSCR_WITH_NEW_LOAN,
     LOAN_WORDS,
+    PASSIVE_PAY_WORDS,
     PAY_WORDS,
     REPAY_WORDS,
 )
@@ -41,6 +42,8 @@ def check_repayment(question: str, ratios: list[str]) -> None:
         "Is the loan affordable?",
         "Can it pay back AED 250,000?",
         "Can it repay the bank loan?",
+        "Can the bank loan be repaid?",
+        "Can it repay the bank?",
         "Can Dubai Star repay the loan?",
         "Will Dubai Star Trading LLC pay back the loan?",
     ],
@@ -73,6 +76,11 @@ def test_each_pay_word(word):
     check_repayment(f"Can it {word} the loan?", BOTH)
 
 
+@pytest.mark.parametrize("word", PASSIVE_PAY_WORDS)
+def test_each_passive_pay_word_after_the_loan(word):
+    check_repayment(f"Will the loan be {word}?", BOTH)
+
+
 @pytest.mark.parametrize("word", REPAY_WORDS)
 def test_each_repay_word_needs_no_loan_word(word):
     check_repayment(f"Can it {word} in time?", BOTH)
@@ -103,6 +111,12 @@ def test_each_word_for_the_company(word):
         "Can its customers pay their debts?",
         "Can the managing partner repay the loan?",
         "Can Star Logistics repay the loan?",
+        "Can the bank pay back the loan?",
+        "Will the bank repay the debt?",
+        "Can you pay back the loan?",
+        # The loan is what pays, or is not paid.
+        "Is the facility enough to cover its payments?",
+        "Will the facility cover the next year?",
         "Can شركة النور repay the loan?",
         # A condition the ratio does not answer.
         "Can it repay the loan early?",

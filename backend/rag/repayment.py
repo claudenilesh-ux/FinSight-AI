@@ -19,10 +19,12 @@ ABILITY_WORDS = [
     "afford", "affordable",
 ]  # fmt: skip
 
-PAY_WORDS = [
-    "pay", "paying", "paid", "service", "servicing", "afford", "affordable", "cover", "meet",
-    "settle",
-]  # fmt: skip
+# What is paid comes after these ("pay the loan"), so "Will the facility cover the next
+# year?" is not about paying a loan.
+PAY_WORDS = ["pay", "paying", "service", "servicing", "afford", "cover", "meet", "settle"]
+
+# What is paid can also come before these ("the loan can be paid").
+PASSIVE_PAY_WORDS = ["paid", "affordable"]
 
 # These say by themselves that borrowed money is paid back: "Can it repay in time?"
 REPAY_WORDS = ["repay", "repaying", "repaid"]
@@ -40,13 +42,12 @@ COMPANY_WORDS = [
 # Words that do not change what is asked. "if", "early", "with", "how" and "which" are
 # left out on purpose: they ask for something the ratio does not answer.
 FILLER_WORDS = [
-    "a", "aed", "all", "also", "amount", "an", "and", "any", "as", "back", "bank", "be", "both",
+    "a", "aed", "all", "also", "amount", "an", "and", "any", "as", "back", "be", "both",
     "by", "cash", "comfortably", "current", "do", "does", "each", "easily", "every", "existing",
     "flow", "for", "from", "full", "fully", "generate", "have", "in", "interest", "is", "its",
-    "monthly", "new", "next", "not", "of", "off", "on", "one", "or", "our", "over", "payment",
+    "monthly", "new", "next", "not", "of", "off", "on", "one", "or", "over", "payment",
     "payments", "please", "principal", "requested", "s", "still", "t", "term", "that", "the",
-    "their", "there", "think", "this", "time", "to", "too", "us", "usd", "well", "within", "you",
-    "your",
+    "their", "there", "this", "time", "to", "too", "usd", "well", "within",
 ]  # fmt: skip
 
 # "36 months", "three years". The word just before such a time may be any word, because
@@ -59,6 +60,7 @@ ABILITY_NOUNS = ["ability", "capacity"]
 KNOWN_WORDS = set(
     ABILITY_WORDS
     + PAY_WORDS
+    + PASSIVE_PAY_WORDS
     + REPAY_WORDS
     + LOAN_WORDS
     + COMPANY_WORDS
@@ -98,12 +100,24 @@ def is_before_a_time(words: list[str], position: int) -> bool:
     return is_number(words[position + 1]) and words[position + 2] in TIME_WORDS
 
 
+# "bank" counts only as the lender: "the bank loan" or "repay the bank". In "Can the bank
+# pay the loan?" the bank pays, not the company.
+def is_lender(words: list[str], position: int) -> bool:
+    if words[position] != "bank":
+        return False
+    if position + 1 < len(words) and words[position + 1] in LOAN_WORDS:
+        return True
+    return has_one_of(words[:position], PAY_WORDS + REPAY_WORDS)
+
+
 # True when every word is known, is a number, or is part of the company's own name.
 def only_known_words(words: list[str], name_words: list[str]) -> bool:
     for position, word in enumerate(words):
         if word in KNOWN_WORDS or word in name_words or is_number(word):
             continue
         if word == "what" and has_one_of(words, ABILITY_NOUNS):
+            continue
+        if is_lender(words, position):
             continue
         if is_before_a_time(words, position):
             continue
@@ -117,9 +131,12 @@ def asks_about_paying_a_loan(words: list[str]) -> bool:
     # "What is its repayment capacity?"
     if "repayment" in words and has_one_of(words, ABILITY_NOUNS):
         return True
-    if not has_one_of(words, PAY_WORDS):
-        return False
-    return has_one_of(words, LOAN_WORDS) or "back" in words
+    if has_one_of(words, PASSIVE_PAY_WORDS) and has_one_of(words, LOAN_WORDS):
+        return True
+    for position, word in enumerate(words):
+        if word in PAY_WORDS:
+            return has_one_of(words[position + 1 :], LOAN_WORDS + ["back"])
+    return False
 
 
 # True when the question asks whether the case's company can pay its loans.
