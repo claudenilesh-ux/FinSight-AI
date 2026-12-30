@@ -4,6 +4,7 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **Look at every retaken screenshot next to its old version before committing it, also when the script reports no error.** The script clicked the first button of the figures table, which had become "Enter", so the README's source panel picture showed another window. Found after the merge, while updating the handbook (2026-12-30).
 - **When a list gets longer, look for the places that hold only a fixed number of its items.** With six limits instead of four, five ratios could need review, but a memo section holds four claims and the critic wants every one of them, so such a review could never finish. Found while adding the limits (2026-12-30).
 - **To recognise a question, match the whole sentence in order; a list of known words does not see who does what.** "Does the company pay its customers late?" got the share of customers who pay late, and "Is the bank profitable?" got the company's margin. Found by the build verifier (2026-12-30).
 - **An error without a clear answer (no connection, 5xx) does not mean "not saved": say "may not", and load the data again. And a `<dialog>` can stop Escape only once: handle `close` as well as `cancel`.** Both left old results on the screen after a figure was saved. Found by the code review (2026-12-30).
