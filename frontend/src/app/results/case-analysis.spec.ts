@@ -898,6 +898,52 @@ it('keeps the window and what was typed when a save fails', async () => {
   http.expectOne(CORRECTION_URL);
 });
 
+// The answer can be lost after the figure was saved (review of PR 62).
+it('loads the results again when a window with an uncertain save is closed', async () => {
+  const { fixture, http, page } = await showResults();
+  figureButton(page, 'Enter Total equity')!.click();
+  await settle(fixture);
+  type(page, 'figure-amount', '500');
+  type(page, 'figure-reason', REASON);
+  pressSave(page);
+  http.expectOne(CORRECTION_URL).error(new ProgressEvent('error'));
+  await settle(fixture);
+  expect(page.querySelector('app-correct-figure')!.textContent).toContain(
+    'The entry may not have been saved.',
+  );
+  http.expectNone('/api/cases/case-1/analysis');
+
+  page.querySelector<HTMLDialogElement>('app-correct-figure dialog')!.close();
+  fixture.detectChanges();
+  await Promise.resolve();
+  http.expectOne('/api/cases/case-1/analysis').flush(enteredAnalysis());
+  await settle(fixture);
+  expect(page.querySelector('app-correct-figure')).toBeNull();
+  expect(figureButton(page, 'Edit Total equity')).not.toBeNull();
+});
+
+// A second Escape closes the window without asking (review of PR 62).
+it('opens the window again when it is closed while a save runs', async () => {
+  const { fixture, http, page } = await showResults();
+  figureButton(page, 'Enter Total equity')!.click();
+  await settle(fixture);
+  type(page, 'figure-amount', '500');
+  type(page, 'figure-reason', REASON);
+  pressSave(page);
+  const dialog = page.querySelector<HTMLDialogElement>('app-correct-figure dialog')!;
+  dialog.close();
+  await settle(fixture);
+  expect(dialog.open).toBe(true);
+
+  http.expectOne(CORRECTION_URL).flush({});
+  fixture.detectChanges();
+  await Promise.resolve();
+  http.expectOne('/api/cases/case-1/analysis').flush(enteredAnalysis());
+  await settle(fixture);
+  expect(page.querySelector('app-correct-figure')).toBeNull();
+  expect(figureButton(page, 'Edit Total equity')).not.toBeNull();
+});
+
 it('asks for a full year and refuses a minus sign for a figure that cannot be negative', async () => {
   const { fixture, http, page } = await showResults();
   figureButton(page, 'Correct Revenue')!.click();

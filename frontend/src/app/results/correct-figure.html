@@ -3,7 +3,7 @@
   #dialog
   aria-labelledby="correct-figure"
   (cancel)="keepOpenWhileBusy($event)"
-  (close)="closed.emit()"
+  (close)="windowClosed()"
 >
   <header>
     <h2 id="correct-figure">{{ name() }}</h2>

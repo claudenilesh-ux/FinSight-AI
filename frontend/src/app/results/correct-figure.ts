@@ -88,6 +88,8 @@ export class CorrectFigure implements OnInit {
   // 'saving' or 'removing' while a request runs.
   protected readonly busy = signal<'' | 'saving' | 'removing'>('');
   protected readonly error = signal('');
+  // True when a request failed in a way that may still have changed the figure.
+  private mayHaveChanged = false;
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
 
   protected readonly name = computed(() => titleOf(this.figure().name));
@@ -152,6 +154,19 @@ export class CorrectFigure implements OnInit {
     }
   }
 
+  // A browser lets a page stop Escape only once: a second Escape closes the window while the
+  // request still runs. It is opened again then, so its answer or error is not lost.
+  protected windowClosed() {
+    if (this.busy() !== '') {
+      this.dialog().nativeElement.showModal();
+      return;
+    }
+    if (this.mayHaveChanged) {
+      this.changed.emit();
+    }
+    this.closed.emit();
+  }
+
   protected save() {
     if (this.busy() !== '') {
       return;
@@ -165,7 +180,7 @@ export class CorrectFigure implements OnInit {
     this.busy.set('saving');
     this.api.saveCorrection(this.caseId(), this.figure().name, this.form.getRawValue()).subscribe({
       next: () => this.finish(),
-      error: (error: HttpErrorResponse) => this.fail('The figure was not saved.', error),
+      error: (error: HttpErrorResponse) => this.fail('saved', error),
     });
   }
 
@@ -178,24 +193,30 @@ export class CorrectFigure implements OnInit {
     this.busy.set('removing');
     this.api.removeCorrection(this.caseId(), this.figure().name).subscribe({
       next: () => this.finish(),
-      error: (error: HttpErrorResponse) => this.fail('The entry was not removed.', error),
+      error: (error: HttpErrorResponse) => this.fail('removed', error),
     });
   }
 
   private finish() {
     this.busy.set('');
-    this.changed.emit();
+    this.mayHaveChanged = true;
     this.dialog().nativeElement.close();
   }
 
-  // The window stays open with everything that was typed.
-  private fail(what: string, error: HttpErrorResponse) {
+  // The window stays open with everything that was typed. When no clear answer came, the
+  // change may still have been made: the results are then loaded again once it is closed.
+  private fail(done: 'saved' | 'removed', error: HttpErrorResponse) {
     this.busy.set('');
+    let what = `The entry was not ${done}.`;
     let advice = 'Check that the API is running, then try again.';
-    if (error.status === 422) {
+    if (error.status === 0 || error.status >= 500) {
+      this.mayHaveChanged = true;
+      what = `The entry may not have been ${done}.`;
+    } else if (error.status === 422) {
       advice = 'The API refused these details. Check the amount, the date and the reason.';
     } else if (error.status === 404) {
-      advice = 'It may have been removed already. Close this window and load the page again.';
+      this.mayHaveChanged = true;
+      advice = 'It may have been removed already. Close this window to see the current results.';
     }
     this.error.set(failedMessage(what, error, advice));
   }

@@ -4,6 +4,7 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **An error without a clear answer (no connection, 5xx) does not mean "not saved": say "may not", and load the data again. And a `<dialog>` can stop Escape only once: handle `close` as well as `cancel`.** Both left old results on the screen after a figure was saved. Found by the code review (2026-12-30).
 - **When a check is loosened ("this claim needs no page"), search for the later checks that relied on it.** The support check skipped claims without a citation, which was safe only while those were always refused; an agent's "The auditors found fraud" passed next to a figure entered by hand. Found by the build verifier (2026-12-30).
 - **`reload()` of an Angular resource does nothing while it is still loading: check what it returns, and ask again.** A figure saved during loading left the old results on the screen. Found by the build verifier (2026-12-30).
 - **Do not use a missing value as a name ("no document" meant "the new loan"): a second kind of thing without it breaks every such check.** Figures entered by hand also have no document. Found by the spec check (2026-12-30).
