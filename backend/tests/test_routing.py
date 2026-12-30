@@ -72,7 +72,8 @@ def test_dscr_with_the_new_loan_both_orders(new_loan):
 
 
 def test_the_new_loan_alone_is_not_a_ratio():
-    assert route_question("How large is the new loan?").kind == "documents"
+    # The amount is on the case (spec 18).
+    assert route_question("How large is the new loan?").kind == "case"
 
 
 def test_two_ratios_in_the_order_of_the_ratio_rules():
@@ -243,7 +244,8 @@ def golden_id(entry: dict) -> str:
 
 @pytest.mark.parametrize("row", GOLDEN["routing"], ids=routing_id)
 def test_the_routing_eval_questions(row):
-    route = route_question(row["question"])
+    # The company name of the eval's case.
+    route = route_question(row["question"], "Dubai Star Trading LLC")
     assert route.kind == row["route"]
     assert route.ratios == row["ratios"]
 

@@ -20,6 +20,7 @@ const CASE_B: CreditCase = { ...CASE_A, id: 'case-b', company_name: 'Al Noor Foo
 
 const ANSWERED: AskAnswer = {
   question: 'Which bank provides the working capital facility?',
+  read_as: null,
   route: 'documents',
   status: 'answered',
   reason: null,
@@ -492,4 +493,35 @@ it('puts an example in the box without asking it, and hides the examples', () =>
   expect(api.streams.length).toBe(0);
   expect(buttonNamed(panel, 'Ask').disabled).toBe(false);
   expect(panel.querySelector('.examples')).toBeNull();
+});
+
+const CASE_ANSWER: AskAnswer = {
+  ...RATIO_ANSWER,
+  question: 'when this load request came?',
+  read_as: 'when this loan request came?',
+  route: 'case',
+  sentences: [
+    { text: 'This case was created in FinSight on 26 December 2026 (UTC).', citations: [1] },
+  ],
+  citations: [{ ...RATIO_ANSWER.citations[0], number: 1, kind: 'case', ratio: null }],
+};
+
+it('shows how a mistyped question was read, and the loan request as the source', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'when this load request came?');
+  push(fixture, api, { event: 'answer', data: CASE_ANSWER });
+  expect(panel.querySelector('.read-as')!.textContent).toContain(
+    'Read as: “when this loan request came?”',
+  );
+  expect(panel.querySelector('.citations')!.textContent).toContain('Loan request of this case');
+  expect(panel.querySelector('.footnote')!.textContent).toContain(
+    'Taken from the details of this case, not from a language model.',
+  );
+});
+
+it('says nothing about the spelling when the question was read as written', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'What is the DSCR?');
+  push(fixture, api, { event: 'answer', data: RATIO_ANSWER });
+  expect(panel.querySelector('.read-as')).toBeNull();
 });

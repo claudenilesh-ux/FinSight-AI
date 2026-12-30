@@ -1,7 +1,7 @@
 <!-- Ask a question about the open case's documents (spec 06). -->
 <section class="ask panel" aria-labelledby="ask-title">
   <h2 id="ask-title">Ask the documents</h2>
-  <p class="note">Answers use only this case's documents and results, and name their sources.</p>
+  <p class="note">Answers use only this case's details, documents and results, and name their sources.</p>
   <form (submit)="ask($event)">
     <label for="ask-question">Question</label>
     <div class="row">
@@ -43,6 +43,10 @@
   }
 
   @if (answer(); as answer) {
+    <!-- The analyst must see when a word of the question was changed. -->
+    @if (answer.read_as) {
+      <p class="read-as">Read as: “{{ answer.read_as }}”</p>
+    }
     @if (answer.status === 'answered') {
       <div class="answer rise">
         <p class="sentences">

@@ -8,11 +8,11 @@ Built with FastAPI, PostgreSQL with pgvector, Redis, LangGraph and Angular.
 
 The companies and figures are fictional. The recordings use the built-in mock model, so they cost nothing to repeat and the agents answer faster than a real model would. Click a preview to open the full video.
 
-**1. From PDFs to checked ratios and cited answers** (1 minute). Open a case, upload the statements, follow a figure to its page, and ask the documents a question.
+**1. From PDFs to checked ratios and cited answers** (72 seconds). Open a case, upload the statements, follow a figure to its page, see how a figure is corrected by hand, open the knowledge graph, and ask the documents a question.
 
-[![Preview of the first video: a new case, the upload, the charts and ratios, and an answer with its source.](docs/demo/1-ratios-and-cited-answers.gif)](docs/demo/1-ratios-and-cited-answers.mp4)
+[![Preview of the first video: a new case, the upload, the charts and ratios, the window to correct a figure, the knowledge graph, and an answer with its source.](docs/demo/1-ratios-and-cited-answers.gif)](docs/demo/1-ratios-and-cited-answers.mp4)
 
-**2. A team of agents drafts the credit memo** (46 seconds). Three analysts work at the same time, then a risk analyst, a writer and a critic. A typed number is refused, and a person approves the memo.
+**2. A team of agents drafts the credit memo** (53 seconds). Three analysts work at the same time, then a risk analyst, a writer and a critic. A typed number is refused, and a person approves the memo.
 
 [![Preview of the second video: the agents' timeline, the draft memo, a refused edit and the approved memo.](docs/demo/2-multi-agent-memo.gif)](docs/demo/2-multi-agent-memo.mp4)
 
@@ -277,7 +277,12 @@ The "Ask the documents" panel under a case's documents (or `POST /cases/<case id
 1. **Routing**, with fixed word lists and no model (`backend/rag/routing.py`):
    - a question with a credit-decision word ("approve", "rejected", "declined" and their other forms) and a credit word ("loan", "credit", "facility", "application", ...) in the same sentence is never answered: "FinSight does not approve or reject credit. A person decides". "Why did revenue decline?" has no credit word, so it searches the documents;
    - a question that names a ratio ("DSCR", "current ratio", "gearing", "profit margin", ...) and no document word ("bank", "covenant", "require", "note", ...) is answered by the Python engine: its value, its sample limit and "needs review" or "within the limit", cited to the ratio and to the pages of its figures. No model is asked, so no number can be invented;
+   - a question whether the company can pay back its loans ("Can it pay back the loan within 36 months?", `backend/rag/repayment.py`) is answered with debt service coverage, with and without the new loan, and one more sentence: the ratios cover one period and do not show that the loan will be paid back over its full term. It is never "yes" or "no". The whole question must fit a sentence pattern (`backend/rag/sentence_patterns.py`), so "Which bank must it repay?", "Can its customers pay their debts?" and "Can it repay early?" search the documents;
+   - a plain question for another ratio ("Are its customers paying late?", "Can it pay its bills?", "Does it depend heavily on loans?", "Does it make a profit?", `backend/rag/plain_questions.py`) gets that ratio, its limit and the amounts it is calculated from;
+   - a question about the loan request ("When did this loan request come?", "How much did the company ask for?") is answered from the case itself (`backend/rag/case_questions.py`). FinSight stores when the case was created, not when the company sent its request, and says so;
    - every other question searches the case's documents.
+
+   A small typing mistake ("load" for "loan", "aproved") is repaired when that makes one of these routes understand the question, and the answer shows "Read as: ..." (`backend/rag/spelling.py`). Questions for the documents are searched exactly as written.
 2. **Search**: the 5 best chunks of the case (hybrid search; keyword search alone if the embedding model is down).
 3. **Answer**: the model (`answer_question v2`) gets only the question and the 5 numbered chunks, as data. It must answer in JSON: 1 to 3 sentences, each citing 1 to 3 source numbers, or "not in the sources".
 4. **Checks** (`backend/rag/answer_checks.py`), all in Python: every cited source exists; every number of a sentence is in its cited sources (with a scale word such as "million" only if the source writes it the same way); no sentence states a ratio value, even one a document states (ratio values come from the engine); at least half of a sentence's words are in its cited sources; no sentence states a credit decision or repeats an instruction found in a document; at most 3 sentences of at most 250 characters. A failed check is retried with a note that names the broken rule; after 3 attempts the answer is not shown ("could not be matched to the documents").

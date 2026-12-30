@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from rag.ratio_answers import (
+    REPAYMENT_NOTE,
     missing_sentence,
     failed_sentence,
     processing_sentence,
@@ -349,3 +350,27 @@ def test_missing_sentence():
     assert missing_sentence("debt_to_equity") == (
         "Debt to equity could not be calculated from this case's documents."
     )
+
+
+# ---------- "Can it pay back the loan?" ----------
+
+
+def test_a_repayment_answer_says_what_the_ratios_do_not_show():
+    names = ["debt_service_coverage", "debt_service_coverage_with_new_loan"]
+    sentences, citations = readable(ratio_answer(dubai_star(["w"]), names, repayment=True))
+    assert sentences[0] == ("Debt service coverage is 1.89 times.", [1, 2])
+    assert sentences[2] == ("Debt service coverage with new loan is 1.40 times.", [3, 2])
+    assert sentences[4] == (REPAYMENT_NOTE, [1])
+    # The note comes before the warnings.
+    assert sentences[5] == ("The results show 1 warning; see the results table.", [1])
+
+
+def test_other_ratio_answers_have_no_repayment_note():
+    sentences, citations = readable(ratio_answer(dubai_star(), ["debt_service_coverage"]))
+    assert (REPAYMENT_NOTE, [1]) not in sentences
+
+
+def test_a_repayment_answer_without_any_value_stays_empty():
+    analysis = dubai_star()
+    analysis.ratios[0] = ratio("debt_service_coverage", "times", None, minimum="1.25")
+    assert ratio_answer(analysis, ["debt_service_coverage"], repayment=True) == ([], [])

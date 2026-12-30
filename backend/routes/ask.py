@@ -25,25 +25,27 @@ router = APIRouter()
 # Stops the request with a JSON 404 before the stream starts, when the case does not
 # exist. It opens its own short session and closes it at once: a request session
 # (DbSession) would stay open until the last event, model call included.
-def require_case(case_id: UUID) -> None:
+# Returns the company name, which the question may use ("Can Dubai Star repay?").
+def require_case(case_id: UUID) -> str:
     with Session(engine) as session:
         case = session.get(CaseRow, case_id)
     if case is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Case not found")
+    return case.company_name
 
 
-@router.post(
-    "/cases/{case_id}/ask",
-    response_class=EventSourceResponse,
-    dependencies=[Depends(require_case)],
-)
+@router.post("/cases/{case_id}/ask", response_class=EventSourceResponse)
 def ask(
     case_id: UUID,
     request: AskRequest,
+    company_name: Annotated[str, Depends(require_case)],
     provider: Annotated[Provider, Depends(get_provider)],
     embedder: Annotated[Embedder, Depends(get_embedder)],
 ):
     # A new trace id links every log line of this question.
     trace_id = uuid4().hex
-    for event in ask_events(case_id, request.question, trace_id, provider, embedder):
+    events = ask_events(
+        case_id, request.question, trace_id, provider, embedder, company_name
+    )
+    for event in events:
         yield event

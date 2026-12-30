@@ -2,9 +2,10 @@
 #
 # How to read this file: start at ask_events() at the bottom.
 #
-#   1. route the question (routing.py): decision, ratio or documents
+#   1. route the question (routing.py): decision, ratio, case or documents
 #   2. decision: a fixed refusal, no search and no model (a person decides)
 #      ratio:    the engine's value and limit, in sentences built by Python
+#      case:     the loan request saved on the case, in sentences built by Python
 #      documents: search the case, then the model answers and Python checks it
 #   3. send "status" events on the way and exactly one "answer" event at the end
 #
@@ -32,9 +33,11 @@ from ai.prompts import load_prompt
 from ai.providers import Embedder, Provider
 from audit import record_event
 from database.connection import DATABASE_DOWN, DATABASE_DOWN_ERRORS, engine
+from database.tables import CaseRow
 from rag.answers import ASK_SOURCES, PROMPT_NAME, answer_from_documents, answer_parts
+from rag.case_answers import case_answer
 from rag.ratio_answers import failed_sentence, processing_sentence, ratio_answer
-from rag.routing import route_question
+from rag.routing import Route, route_question
 from rag.search import search_case
 from routes.cases import analyse_case
 from validations.ask import Answer
@@ -227,7 +230,7 @@ def answer_event(answer: Answer) -> ServerSentEvent:
 
 # The engine's answer. Raises CaseDeleted when analyse_case answers 404.
 def ratio_outcome(
-    session: Session, case_id: UUID, question: str, ratio_names: list[str], trace_id: str
+    session: Session, case_id: UUID, question: str, route: Route, trace_id: str
 ) -> Outcome:
     try:
         analysis = analyse_case(case_id, session)
@@ -235,7 +238,7 @@ def ratio_outcome(
         if error.status_code != status.HTTP_404_NOT_FOUND:
             raise
         raise CaseDeleted() from None
-    sentences, citations = ratio_answer(analysis, ratio_names)
+    sentences, citations = ratio_answer(analysis, route.ratios, route.repayment, route.amounts)
     if not sentences:
         message = no_ratio_value_message(analysis.documents_processing, analysis.documents_failed)
         answer = make_answer(
@@ -244,6 +247,23 @@ def ratio_outcome(
         return Outcome(answer)
     answer = make_answer(
         question, "ratio", trace_id, "answered", sentences=sentences, citations=citations
+    )
+    return Outcome(answer)
+
+
+# ---------- Case route ----------
+
+
+# The facts of the loan request. Raises CaseDeleted when the case is gone.
+def case_outcome(
+    session: Session, case_id: UUID, question: str, route: Route, trace_id: str
+) -> Outcome:
+    case = session.get(CaseRow, case_id)
+    if case is None:
+        raise CaseDeleted()
+    sentences, citations = case_answer(case, route.facts)
+    answer = make_answer(
+        question, "case", trace_id, "answered", sentences=sentences, citations=citations
     )
     return Outcome(answer)
 
@@ -426,13 +446,18 @@ def record_question(case_id: UUID, answer: Answer) -> None:
 # The events of one ask: "status" events, then exactly one "answer" event, or one
 # "error" event after an unexpected failure. Never a broken stream.
 def ask_events(
-    case_id: UUID, question: str, trace_id: str, provider: Provider, embedder: Embedder
+    case_id: UUID,
+    question: str,
+    trace_id: str,
+    provider: Provider,
+    embedder: Embedder,
+    company_name: str = "",
 ) -> Iterator[ServerSentEvent]:
     started = time.monotonic()
     session = None
     try:
         yield status_event("routing")
-        route = route_question(question)
+        route = route_question(question, company_name)
         try:
             if route.kind == "decision":
                 # No search, no embedding and no model: a person decides (hard rule 6).
@@ -442,7 +467,12 @@ def ask_events(
                 outcome = Outcome(answer)
             elif route.kind == "ratio":
                 session = Session(engine)
-                outcome = ratio_outcome(session, case_id, question, route.ratios, trace_id)
+                outcome = ratio_outcome(session, case_id, question, route, trace_id)
+                session.close()
+                session = None
+            elif route.kind == "case":
+                session = Session(engine)
+                outcome = case_outcome(session, case_id, question, route, trace_id)
                 session.close()
                 session = None
             else:
@@ -467,6 +497,7 @@ def ask_events(
                 question, route.kind, trace_id, "unavailable", reason="case_not_found"
             )
             outcome = Outcome(answer)
+        outcome.answer.read_as = route.read_as
         # No answer is shown without its record. Record first, so the log line is
         # written only for an answer that is really sent.
         record_question(case_id, outcome.answer)

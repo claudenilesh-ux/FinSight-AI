@@ -11,19 +11,30 @@
 #   "Debt service coverage could not be calculated from this case's documents."
 #                                                   cites that ratio
 # A ratio with figures entered by hand gets one more sentence after A and B (spec 17).
+# After a plain question ("Are its customers paying late?") one sentence gives the amounts:
+#   "It is calculated from: receivables over 60 days late AED 48,000.00; ..."
+#                                                   cites the ratio and the pages
+# After "Can it pay back the loan?" one sentence says what the ratios do not show:
+#   REPAYMENT_NOTE                                  cites citation 1
 # Then, each only when its count is above 0 (all cite citation 1, the first ratio):
 #   "1 document is still being read; its figures are not included yet."
 #   "1 document could not be read; its figures are not included."
 #   "The results show 1 warning; see the results table."
 # (The two document sentences were added after the PR 8 review, 2026-12-22.)
 
-from ai.explanations import describe_limit, describe_result, with_unit
+from ai.explanations import describe_limit, describe_result, format_amount, with_unit
 from calculations.corrections import names_in_words
 from calculations.ratio_rules import RATIOS
 from validations.ask import AnswerSentenceOut, Citation
 from validations.results import Analysis, Figure, Ratio
 
 NO_LIMIT_SENTENCE = "There is no sample limit for this ratio."
+
+# Never "yes, it can repay" (hard rule 6): the ratios look at one period only.
+REPAYMENT_NOTE = (
+    "This compares the cash of one period with the loan payments due; it does not show that "
+    "the loan will be paid back over its full term. A person decides."
+)
 
 
 # "debt_service_coverage_with_new_loan" becomes "Debt service coverage with new loan".
@@ -109,11 +120,20 @@ def entered_figures_sentence(ratio: Ratio) -> str:
     return f"It uses figures entered by the analyst, not read from a document: {names}."
 
 
+# "It is calculated from: trade receivables AED 640,000.00; ..."
+def amounts_sentence(figures: list[Figure]) -> str:
+    parts = []
+    for figure in figures:
+        name = figure.name.replace("_", " ")
+        parts.append(f"{name} {figure.currency} {format_amount(figure.amount)}")
+    return f"It is calculated from: {'; '.join(parts)}."
+
+
 # Builds the answer's sentences and citations. Citations are numbered from 1 in the order
 # they are first used; a page that is already cited keeps its first number.
 # Returns two empty lists when none of the ratios has a value.
 def ratio_answer(
-    analysis: Analysis, ratio_names: list[str]
+    analysis: Analysis, ratio_names: list[str], repayment: bool = False, amounts: bool = False
 ) -> tuple[list[AnswerSentenceOut], list[Citation]]:
     if not any_ratio_has_value(analysis, ratio_names):
         return [], []
@@ -158,9 +178,15 @@ def ratio_answer(
 
         sentences.append(AnswerSentenceOut(text=value_sentence(ratio), citations=value_citations))
         sentences.append(AnswerSentenceOut(text=limit_sentence(ratio), citations=[ratio_number]))
+        if amounts:
+            text = amounts_sentence(figures_of(analysis, ratio_name))
+            sentences.append(AnswerSentenceOut(text=text, citations=value_citations))
         if len(ratio.entered_figures) > 0:
             text = entered_figures_sentence(ratio)
             sentences.append(AnswerSentenceOut(text=text, citations=[ratio_number]))
+
+    if repayment:
+        sentences.append(AnswerSentenceOut(text=REPAYMENT_NOTE, citations=[1]))
 
     # The analyst must know when the value may change: documents still being read, or
     # left out because they failed (counted by analyse_case).
