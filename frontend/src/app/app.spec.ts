@@ -404,6 +404,21 @@ describe('App', () => {
     expect(page.querySelector('h1')!.textContent).toBe('Company 1');
   });
 
+  it('does not ask about a case when another one was opened meanwhile', async () => {
+    http.expectOne(FIRST_PAGE).flush(makeCases(2));
+    await render();
+    http.expectOne(`${FIRST_CASE}/documents`).flush([]);
+    // The code of the window is still loading when the user picks the other case.
+    click('Delete case');
+    page.querySelectorAll<HTMLButtonElement>('nav li button')[1].click();
+    fixture.detectChanges();
+    http.expectOne('/api/cases/case-2/documents').flush([]);
+    await new Promise((done) => setTimeout(done, 100));
+    fixture.detectChanges();
+    expect(page.querySelector('h1')!.textContent).toBe('Company 2');
+    expect(deleteWindow()).toBeNull();
+  });
+
   it('deletes the case once, says so and opens the newest one left', async () => {
     await askToDelete();
     windowButton(1).click();

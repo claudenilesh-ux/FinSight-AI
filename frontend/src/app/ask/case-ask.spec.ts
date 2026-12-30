@@ -163,6 +163,14 @@ function push(fixture: ComponentFixture<CaseAsk>, api: FakeApi, event: AskEvent)
   fixture.detectChanges();
 }
 
+it('stops waiting for the answer when the panel goes away, as after the case was deleted', () => {
+  const { fixture, api, panel } = setUp();
+  askQuestion(fixture, panel, 'Which bank provides the working capital facility?');
+  expect(api.unsubscribed).toBe(0);
+  fixture.destroy();
+  expect(api.unsubscribed).toBe(1);
+});
+
 it('keeps Ask disabled for a question of only spaces and sends nothing', () => {
   const { fixture, api, panel } = setUp();
   expect(buttonNamed(panel, 'Ask').disabled).toBe(true);

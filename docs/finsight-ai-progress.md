@@ -1172,7 +1172,7 @@ Spec 19 (`specs/19-delete-case.md`), asked for by Nilesh on 2026-12-30. **Verifi
 - A request that meets a case deleted at the same moment answers 404, no longer 500 (two handlers in `main.py`).
 - The window names the case, starts on "Cancel", and says "may not have been deleted" when no clear answer came.
 
-Evidence (cloud container, 2026-12-30): full backend suite 6,624 tests, 2 failed and were fixed and run again with every test file they touch (189 passed); web tests 303 passed; end-to-end eval 19 of 19 (new story D1); `evals/tests` and `.claude/loop` 509 passed; `alembic check` clean. In Chrome: light, dark and 375 px without overflow, keyboard only, Escape twice during a slow delete, a lost connection and then a second try, agents at work, and the last case.
+Evidence (cloud container, 2026-12-30): full backend suite 6,624 tests, 2 failed and were fixed and run again with every test file they touch (189 passed); web tests 305 passed; end-to-end eval 19 of 19 (new story D1); `evals/tests` and `.claude/loop` 509 passed; `alembic check` clean. In Chrome: light, dark and 375 px without overflow, keyboard only, Escape twice during a slow delete, a lost connection and then a second try, agents at work, and the last case.
 
 ## Audit log of a case
 

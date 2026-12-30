@@ -5,7 +5,16 @@
 // plain text ({{ }}), never as HTML.
 
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
 import { Subscription } from 'rxjs';
 import { AskAnswer, AskCitation, AskEvent, AskStage, CasesApi, CreditCase } from '../api/cases-api';
 import { tryAgainMessage } from '../api/try-again';
@@ -128,6 +137,9 @@ export class CaseAsk {
   });
 
   constructor() {
+    // The case was deleted: stop waiting for an answer about it (spec 19).
+    inject(DestroyRef).onDestroy(() => this.stopRequest());
+
     // When another case opens, stop the running question and clear everything,
     // so an answer of the old case can never appear in the new one.
     effect(() => {

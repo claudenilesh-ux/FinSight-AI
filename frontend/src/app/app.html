@@ -99,7 +99,7 @@
     <header class="case-header">
       <h1>{{ case.company_name }}</h1>
       <span class="pill">{{ case.status | titlecase }}</span>
-      <button type="button" class="delete-case" (click)="startDelete()">Delete case</button>
+      <button type="button" class="delete-case" (click)="startDelete(case)">Delete case</button>
       <dl>
         <div>
           <dt class="eyebrow">Loan amount requested</dt>
@@ -249,9 +249,9 @@
 }
 
 <!-- Asks before the open case is deleted: cases/delete-case.ts. -->
-@if (deleteOpen() && selected(); as case) {
+@if (caseToDelete(); as case) {
   @defer (on immediate) {
-    <app-delete-case [case]="case" (gone)="showGone($event)" (closed)="deleteOpen.set(false)" />
+    <app-delete-case [case]="case" (gone)="showGone($event)" (closed)="caseToDelete.set(undefined)" />
   } @error {
     <div class="load-failed-window">
       <ng-container [ngTemplateOutlet]="loadFailed" />

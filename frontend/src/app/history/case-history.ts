@@ -5,7 +5,16 @@
 // were typed by people, so everything is shown as plain text ({{ }}), never as HTML.
 
 import { DatePipe } from '@angular/common';
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
 import { Subscription } from 'rxjs';
 import { AuditEvent, CasesApi, CreditCase } from '../api/cases-api';
 import { failedMessage } from '../api/try-again';
@@ -145,6 +154,9 @@ export class CaseHistory {
   });
 
   constructor() {
+    // The case was deleted: stop waiting for an answer about it (spec 19).
+    inject(DestroyRef).onDestroy(() => this.stopRequest());
+
     // Load the list again when the tab opens, and when another case is chosen while it is
     // open. When the tab is closed, stop waiting for an answer.
     effect(() => {

@@ -72,8 +72,8 @@ export class App {
   protected readonly savedMessage = signal('');
   // True while the "New case" window is open.
   protected readonly newCaseOpen = signal(false);
-  // True while the window asks before the open case is deleted.
-  protected readonly deleteOpen = signal(false);
+  // The case the window asks about before it is deleted. undefined: the window is closed.
+  protected readonly caseToDelete = signal<CreditCase | undefined>(undefined);
   // The line with "Case created" or "Case deleted".
   private readonly statusLine = viewChild.required<ElementRef<HTMLElement>>('status');
   // On a phone the case list is folded away. This opens it.
@@ -166,6 +166,8 @@ export class App {
   // cases is easy to compare.
   protected openCase(chosen: CreditCase) {
     this.selected.set(chosen);
+    // The code of the delete window may still be loading: it must not open for another case.
+    this.caseToDelete.set(undefined);
     this.savedMessage.set('');
     this.listOpen.set(false);
   }
@@ -173,6 +175,7 @@ export class App {
   // "New case": forget the message about the last one and open the window.
   protected startNewCase() {
     this.savedMessage.set('');
+    this.caseToDelete.set(undefined);
     this.newCaseOpen.set(true);
   }
 
@@ -190,9 +193,9 @@ export class App {
   }
 
   // "Delete case": forget the last message and ask first.
-  protected startDelete() {
+  protected startDelete(chosen: CreditCase) {
     this.savedMessage.set('');
-    this.deleteOpen.set(true);
+    this.caseToDelete.set(chosen);
   }
 
   // The open case was deleted, or it may have been and nobody knows (an empty message).
