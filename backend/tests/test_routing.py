@@ -72,7 +72,8 @@ def test_dscr_with_the_new_loan_both_orders(new_loan):
 
 
 def test_the_new_loan_alone_is_not_a_ratio():
-    assert route_question("How large is the new loan?").kind == "documents"
+    # The amount is on the case (spec 18).
+    assert route_question("How large is the new loan?").kind == "case"
 
 
 def test_two_ratios_in_the_order_of_the_ratio_rules():

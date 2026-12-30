@@ -5,11 +5,13 @@ fake one, and reads the server-sent events. A fake clock replaces real waiting."
 
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 
 import ai.gateway
 import rag.answers
@@ -28,6 +30,8 @@ from ai.providers import (
     get_embedder,
     get_provider,
 )
+from database.connection import engine
+from database.tables import CaseRow
 from main import app
 from rag.answers import ASK_SOURCES, ASK_TOKEN_BUDGET, build_data
 from rag.ask import (
@@ -260,7 +264,7 @@ def test_a_documents_question_is_answered_with_its_citation(indexed_case, clock)
 def test_every_answer_field_is_always_sent(indexed_case):
     answer = ask(indexed_case["case_id"], "Is this loan approved?")
     expected_keys = {
-        "question", "route", "status", "reason", "message", "sentences", "citations",
+        "question", "read_as", "route", "status", "reason", "message", "sentences", "citations",
         "retrieval_mode", "documents_searched", "documents_not_searchable", "sources_given",
         "model", "prompt_version", "attempts", "trace_id",
     }  # fmt: skip
@@ -357,6 +361,63 @@ def test_a_repayment_question_is_answered_by_the_engine(
     assert REPAYMENT_NOTE in texts
     assert provider.calls == 0
     assert embedder.calls == 0
+
+
+# ---------- Case route and spelling (spec 18) ----------
+
+
+def answer_texts(answer: dict) -> list[str]:
+    texts = []
+    for sentence in answer["sentences"]:
+        texts.append(sentence["text"])
+    return texts
+
+
+def test_the_day_of_the_loan_request_comes_from_the_case(use_provider, use_embedder):
+    provider = use_provider(RecordingProvider(error=ProviderUnavailable("down")))
+    embedder = use_embedder(CountingEmbedder(error=ProviderUnavailable("down")))
+    case_id = new_case()
+    with Session(engine) as session:
+        case = session.get(CaseRow, UUID(str(case_id)))
+        # 5 January in UTC, although it is still 4 January at this offset.
+        case.created_at = datetime.fromisoformat("2026-01-04T23:30:00-03:00")
+        session.commit()
+    answer = ask(case_id, "when this load request came?")
+    assert answer["route"] == "case"
+    assert answer["status"] == "answered"
+    assert answer["question"] == "when this load request came?"
+    assert answer["read_as"] == "when this loan request came?"
+    assert answer_texts(answer) == [
+        "This case was created in FinSight on 5 January 2026 (UTC).",
+        "FinSight does not store the day when the company sent its request.",
+    ]
+    assert len(answer["citations"]) == 1
+    assert answer["citations"][0]["kind"] == "case"
+    assert provider.calls == 0
+    assert embedder.calls == 0
+
+
+def test_an_old_case_without_a_term_or_a_rate_says_so():
+    case_id = new_case()
+    with Session(engine) as session:
+        case = session.get(CaseRow, UUID(str(case_id)))
+        case.loan_months = None
+        case.interest_rate = None
+        session.commit()
+    texts = answer_texts(ask(case_id, "What are the terms of the new loan?"))
+    assert texts[0].startswith("The requested loan is AED ")
+    assert texts[1] == "The requested term is not stored for this case."
+    assert texts[2] == "The interest rate of the requested loan is not stored for this case."
+
+
+def test_late_customers_get_the_overdue_share_and_its_amounts(indexed_case):
+    answer = ask(indexed_case["case_id"], "Are its customers paying late?")
+    assert answer_texts(answer)[:3] == [
+        "Overdue share is 7.50%.",
+        "The sample limit is at most 10%, and the result is: within the limit.",
+        "It is calculated from: receivables over 60 days late AED 48,000.00; "
+        "trade receivables AED 640,000.00.",
+    ]
 
 
 def test_a_ratio_without_value_abstains():

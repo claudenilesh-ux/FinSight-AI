@@ -340,12 +340,12 @@ export interface Explanation {
 // What the API is doing while it answers.
 export type AskStage = 'routing' | 'searching' | 'answering';
 
-// One source of an answer: a page of a document, or a ratio of the engine.
-// For a ratio, every document field is null. A ratio's figure page has no section,
+// One source of an answer: a page of a document, a ratio of the engine, or the loan
+// request saved on the case. For a ratio or the case, every document field is null. A ratio's figure page has no section,
 // chunk_id or text.
 export interface AskCitation {
   number: number;
-  kind: 'document' | 'ratio';
+  kind: 'document' | 'ratio' | 'case';
   ratio: string | null;
   document_id: string | null;
   filename: string | null;
@@ -364,7 +364,9 @@ export interface AskSentence {
 // The whole answer. Only an 'answered' answer has sentences and citations.
 export interface AskAnswer {
   question: string;
-  route: 'documents' | 'ratio' | 'decision';
+  /** The question with its spelling repaired, or null when it was read as written. */
+  read_as: string | null;
+  route: 'documents' | 'ratio' | 'decision' | 'case';
   status: 'answered' | 'abstained' | 'unavailable';
   reason: string | null;
   /** Why there is no answer, in a sentence. null when answered. */

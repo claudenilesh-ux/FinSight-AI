@@ -149,6 +149,7 @@ button.cite[aria-expanded='true'] {
 }
 
 /* Who wrote the answer, and documents that were not searched. */
+.read-as,
 .footnote,
 .not-searched {
   margin-top: 0.75rem;

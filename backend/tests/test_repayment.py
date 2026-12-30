@@ -2,16 +2,7 @@
 
 import pytest
 
-from rag.repayment import (
-    ABILITY_WORDS,
-    COMPANY_WORDS,
-    DSCR,
-    DSCR_WITH_NEW_LOAN,
-    LOAN_WORDS,
-    PASSIVE_PAY_WORDS,
-    PAY_WORDS,
-    REPAY_WORDS,
-)
+from rag.repayment import DSCR, DSCR_WITH_NEW_LOAN
 from rag.routing import route_question
 
 NAME = "Dubai Star Trading LLC"
@@ -66,34 +57,49 @@ def test_new_and_existing_loans_get_both():
     check_repayment("Can it repay its existing debts and the new loan?", BOTH)
 
 
-@pytest.mark.parametrize("word", ABILITY_WORDS)
+@pytest.mark.parametrize("word", ["can", "could", "will", "would"])
 def test_each_ability_word(word):
-    check_repayment(f"Is it {word} to repay the loan?", BOTH)
+    check_repayment(f"{word} it repay the loan?", BOTH)
 
 
-@pytest.mark.parametrize("word", PAY_WORDS)
-def test_each_pay_word(word):
-    check_repayment(f"Can it {word} the loan?", BOTH)
+@pytest.mark.parametrize(
+    "verb", ["pay", "pay back", "pay off", "repay", "service", "cover", "meet", "afford", "settle"]
+)
+def test_each_paying_verb(verb):
+    check_repayment(f"Can it {verb} the loan?", BOTH)
 
 
-@pytest.mark.parametrize("word", PASSIVE_PAY_WORDS)
-def test_each_passive_pay_word_after_the_loan(word):
-    check_repayment(f"Will the loan be {word}?", BOTH)
+@pytest.mark.parametrize(
+    "thing",
+    [
+        "loan", "loans", "debt", "debts", "borrowing", "borrowings", "facility", "facilities",
+        "instalments", "installments", "repayments", "loan amount", "loan of AED 250,000",
+    ],
+)  # fmt: skip
+def test_each_word_for_the_loan(thing):
+    check_repayment(f"Can it pay the {thing}?", BOTH)
 
 
-@pytest.mark.parametrize("word", REPAY_WORDS)
-def test_each_repay_word_needs_no_loan_word(word):
-    check_repayment(f"Can it {word} in time?", BOTH)
+@pytest.mark.parametrize(
+    "company",
+    [
+        "it", "they", "the company", "the business", "this borrower", "the firm", "the client",
+        "our applicant", "Dubai", "Star Trading",
+    ],
+)  # fmt: skip
+def test_each_word_for_the_company(company):
+    check_repayment(f"Can {company} repay the loan?", BOTH)
 
 
-@pytest.mark.parametrize("word", LOAN_WORDS)
-def test_each_loan_word(word):
-    check_repayment(f"Can it pay the {word}?", BOTH)
-
-
-@pytest.mark.parametrize("word", COMPANY_WORDS)
-def test_each_word_for_the_company(word):
-    check_repayment(f"Can {word} repay the loan?", BOTH)
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "in full", "on time", "over its full term", "every month", "in five years",
+        "from its operating cash flow", "within the next 12 months", "or not",
+    ],
+)  # fmt: skip
+def test_each_ending(ending):
+    check_repayment(f"Can it repay the loan {ending}?", BOTH)
 
 
 @pytest.mark.parametrize(
@@ -114,6 +120,12 @@ def test_each_word_for_the_company(word):
         "Can the bank pay back the loan?",
         "Will the bank repay the debt?",
         "Can you pay back the loan?",
+        # The order of the words counts.
+        "Is the loan enough to pay its debts?",
+        "Can the loan pay its debts?",
+        "Will the loan be paid to the business?",
+        "Can it pay a loan to the bank?",
+        "Will the new loan repay the existing debt?",
         # The loan is what pays, or is not paid.
         "Is the facility enough to cover its payments?",
         "Will the facility cover the next year?",

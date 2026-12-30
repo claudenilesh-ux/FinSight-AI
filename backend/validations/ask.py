@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from validations.search import clean_question
 
-AskRoute = Literal["documents", "ratio", "decision"]
+AskRoute = Literal["documents", "ratio", "decision", "case"]
 AskStatus = Literal["answered", "abstained", "unavailable"]
 AskReason = Literal[
     "no_searchable_documents",
@@ -47,12 +47,13 @@ class AnswerSentenceOut(BaseModel):
     citations: list[int]
 
 
-# One source of an answer: a page of a document, or a ratio of the engine.
+# One source of an answer: a page of a document, a ratio of the engine, or the loan
+# request saved on the case (spec 18; every other field is then empty).
 # For a ratio, every document field is empty. For a ratio's figure page,
 # section, chunk_id and text are empty.
 class Citation(BaseModel):
     number: int
-    kind: Literal["document", "ratio"]
+    kind: Literal["document", "ratio", "case"]
     ratio: str | None = None
     document_id: UUID | None = None
     filename: str | None = None
@@ -65,6 +66,8 @@ class Citation(BaseModel):
 # The whole answer. Every field is always sent, also when it is empty.
 class Answer(BaseModel):
     question: str
+    # The question with its spelling repaired, when it was routed that way (spec 18).
+    read_as: str | None = None
     route: AskRoute
     status: AskStatus
     reason: AskReason | None

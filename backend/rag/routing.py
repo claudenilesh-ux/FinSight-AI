@@ -4,6 +4,7 @@
 #   "ratio"      the question names a ratio and no document word: the Python engine
 #                answers, never a model. "Can it pay back the loan?" names no ratio but
 #                is answered by debt service coverage (see repayment.py)
+#   "case"       the question asks about the loan request itself (case_questions.py)
 #   "documents"  everything else: search the case's documents and let the model answer
 #
 # A keyword table is sometimes wrong, but always in the same way, and every alias has
@@ -14,7 +15,11 @@ from dataclasses import dataclass, field
 
 from ai.words import decision_words_in
 from calculations.ratio_rules import RATIOS
+from rag.case_questions import case_facts_asked
+from rag.plain_questions import plain_ratio
 from rag.repayment import DSCR, DSCR_WITH_NEW_LOAN, is_repayment_question, repayment_ratios
+from rag.sentence_patterns import words_of
+from rag.spelling import repair_spelling
 
 # The words that name each ratio, written after normalise(): lower case, single spaces.
 # Changed after the second PR 8 review (2026-12-22): the overdue share is named only by
@@ -65,10 +70,17 @@ NEW_LOAN_WORDS = ["new loan", "requested loan"]
 
 @dataclass
 class Route:
-    kind: str  # "decision", "ratio" or "documents"
+    kind: str  # "decision", "ratio", "case" or "documents"
     ratios: list[str] = field(default_factory=list)
     # True for "Can it pay back the loan?": the answer then says what the ratios do not show.
     repayment: bool = False
+    # True for a plain question such as "Are its customers paying late?": the answer then
+    # also gives the amounts the ratio is calculated from.
+    amounts: bool = False
+    # For "case": the facts asked for, such as "date".
+    facts: list[str] = field(default_factory=list)
+    # The question with its spelling repaired, when only that made it understood.
+    read_as: str | None = None
 
 
 # Lower case; "-", "_" and "/" become spaces; every run of spaces becomes one space.
@@ -149,17 +161,32 @@ def ratios_named(text: str) -> list[str]:
     return ordered
 
 
+# The words of the ratio names, for the spelling repair.
+def ratio_name_words() -> list[str]:
+    words = []
+    for aliases in RATIO_ALIASES.values():
+        for alias in aliases:
+            words.extend(alias.split())
+    return words
+
+
 # The company name lets "Can Dubai Star repay the loan?" count as a question about the
 # case's own company.
-def route_question(question: str, company_name: str = "") -> Route:
+def route_as_written(question: str, company_name: str) -> Route:
     text = normalise(question)
     # Decision words come first: "Is the DSCR good enough to approve?" is a decision.
     if decision_words_in(text):
         return Route(kind="decision", ratios=[])
     # Before the document words, because "Can it repay the bank loan?" is not about a text.
-    # Every word of such a question is known, so "Which bank must it repay?" is not one.
+    # The whole question must fit, so "Which bank must it repay?" is not one.
     if is_repayment_question(question, company_name):
         return Route(kind="ratio", ratios=repayment_ratios(question), repayment=True)
+    ratio_name = plain_ratio(question, company_name)
+    if ratio_name is not None:
+        return Route(kind="ratio", ratios=[ratio_name], amounts=True)
+    facts = case_facts_asked(question, company_name)
+    if facts:
+        return Route(kind="case", facts=facts)
     # A question about what the documents say goes to the documents, even with a ratio.
     if has_document_word(text):
         return Route(kind="documents", ratios=[])
@@ -167,3 +194,21 @@ def route_question(question: str, company_name: str = "") -> Route:
     if ratios:
         return Route(kind="ratio", ratios=ratios)
     return Route(kind="documents", ratios=[])
+
+
+# Routes the question as it is written. Only when that finds nothing better than the
+# documents, it tries again with small spelling mistakes repaired. A question that still
+# goes to the documents is searched exactly as the analyst wrote it.
+def route_question(question: str, company_name: str = "") -> Route:
+    route = route_as_written(question, company_name)
+    if route.kind != "documents":
+        return route
+    kept_words = DOCUMENT_WORDS + QUALIFIER_WORDS + words_of(company_name)
+    repaired = repair_spelling(question, ratio_name_words(), kept_words)
+    if repaired == question:
+        return route
+    repaired_route = route_as_written(repaired, company_name)
+    if repaired_route.kind == "documents":
+        return route
+    repaired_route.read_as = repaired
+    return repaired_route

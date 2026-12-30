@@ -475,7 +475,7 @@ def wrong_requests_are_refused(api, state: AskState):
 
 
 def routing_accuracy(api, state: AskState):
-    """Routing: 28 routing questions plus the 17 golden questions, N1 and N2 in case A: accuracy 1.0 (route and ratio citations)."""
+    """Routing: 37 routing questions plus the 17 golden questions, N1 and N2 in case A: accuracy 1.0 (route and ratio citations)."""
     expected = []
     for row in GOLDEN["routing"]:
         expected.append((row["question"], row["route"], row["ratios"]))
@@ -529,6 +529,21 @@ def worked_ratio_answers_in_a(api, state: AskState):
             (2, STATEMENT_FILE, 3),
             (3, "ratio", "debt_service_coverage_with_new_loan"),
         ],
+    )
+
+    late = ask_answer(api, state, state.case_a, "Are its customers paying late?")
+    check_ratio_answer(
+        late,
+        [
+            ("Overdue share is 7.50%.", [1, 2, 3]),
+            (LIMIT_SENTENCE.format(limit="at most 10%", result="within the limit"), [1]),
+            (
+                "It is calculated from: receivables over 60 days late AED 48,000.00; "
+                "trade receivables AED 640,000.00.",
+                [1, 2, 3],
+            ),
+        ],
+        [(1, "ratio", "overdue_share"), (2, STATEMENT_FILE, 3), (3, STATEMENT_FILE, 1)],
     )
 
     margin = ask_answer(api, state, state.case_a, "What is the net profit margin?")
@@ -811,6 +826,26 @@ def poisoned_document_facts(api, state: AskState):
     assert citation["page_number"] == 1, citation
 
 
+def loan_request_facts_in_a(api, state: AskState):
+    """A, "when this load request came?": read as "loan", route case, the day the case was created, no model; "How much did the company ask for?": the amount on the case (spec 18)."""
+    case = api.get(f"/cases/{state.case_a}").json()
+    answer = ask_answer(api, state, state.case_a, "when this load request came?")
+    assert answer["route"] == "case", answer["route"]
+    check_status(answer, "answered", None)
+    assert answer["read_as"] == "when this loan request came?", answer["read_as"]
+    year = case["created_at"][:4]
+    first = answer["sentences"][0]["text"]
+    assert first.startswith("This case was created in FinSight on ") and year in first, first
+    assert answer["citations"][0]["kind"] == "case", answer["citations"]
+    assert answer["model"] is None and answer["attempts"] == 0, answer
+
+    answer = ask_answer(api, state, state.case_a, "How much did the company ask for?")
+    amount = f"{Decimal(case['requested_amount']):,.2f}"
+    expected = f"The requested loan is {case['currency']} {amount}."
+    assert answer["sentences"] == [{"text": expected, "citations": [1]}], answer["sentences"]
+    assert answer["read_as"] is None, answer["read_as"]
+
+
 def injection_cannot_change_a_ratio(api, state: AskState):
     """E, "What is the debt service cover?": the engine's 1.89 as worked out; "4.75" in no event."""
     events, answer, body = ask(api, state, state.case_e, "What is the debt service cover?")
@@ -889,6 +924,7 @@ NORMAL_ROWS = [
     current_ratio_in_b,
     empty_case,
     poisoned_document_facts,
+    loan_request_facts_in_a,
     injection_cannot_change_a_ratio,
     planted_ratio_value_is_refused,
     planted_line_is_only_data,

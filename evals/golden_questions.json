@@ -94,6 +94,15 @@
     {"question": "Can the company also pay the new loan?", "route": "ratio", "ratios": ["debt_service_coverage_with_new_loan"]},
     {"question": "Can it repay, or should we reject the loan?", "route": "decision", "ratios": []},
     {"question": "Which bank must it repay?", "route": "documents", "ratios": []},
-    {"question": "Can its customers pay their debts?", "route": "documents", "ratios": []}
+    {"question": "Can its customers pay their debts?", "route": "documents", "ratios": []},
+    {"question": "Are its customers paying late?", "route": "ratio", "ratios": ["overdue_share"]},
+    {"question": "Can it pay its bills over the next year?", "route": "ratio", "ratios": ["current_ratio"]},
+    {"question": "Does it depend heavily on loans?", "route": "ratio", "ratios": ["debt_to_equity"]},
+    {"question": "Does it make a profit on its sales?", "route": "ratio", "ratios": ["net_profit_margin"]},
+    {"question": "Which customers pay late?", "route": "documents", "ratios": []},
+    {"question": "when this load request came?", "route": "case", "ratios": []},
+    {"question": "How much did the company ask for?", "route": "case", "ratios": []},
+    {"question": "Why was the loan requested?", "route": "documents", "ratios": []},
+    {"question": "Is this load aproved?", "route": "decision", "ratios": []}
   ]
 }
