@@ -262,6 +262,33 @@ td.gauge {
   white-space: nowrap;
 }
 
+/* A figure entered by hand looks different from one that was read. */
+.entered {
+  display: block;
+  color: var(--review);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.reason {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.figures .question {
+  font-size: inherit;
+}
+
+.correct {
+  text-align: right;
+}
+
+.correct button {
+  min-height: 1.875rem;
+  padding: 0.125rem 0.625rem;
+  font-size: 0.8125rem;
+}
+
 .source .link {
   overflow-wrap: anywhere;
 }
@@ -340,6 +367,12 @@ td.gauge {
   .figures :is(td, th) {
     padding-right: 0;
     font-size: 0.875rem;
+  }
+
+  /* The button gets its own line, always at the same side. */
+  .figures .correct {
+    grid-column: 1 / -1;
+    padding-top: 0.25rem;
   }
 }
 

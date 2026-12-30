@@ -63,6 +63,8 @@ function figureBox(figure: FigureNode): GraphBox {
   } else if (figure.status === 'unclear') {
     box.state = 'Unclear';
     box.tone = 'review';
+  } else if (figure.entered_by_analyst) {
+    box.state = 'By hand';
   }
   return box;
 }

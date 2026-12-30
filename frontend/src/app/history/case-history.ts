@@ -58,6 +58,16 @@ function explanationLabel(detail: string): string {
   return withBrackets(`Ratio explained: ${ratioName}`, parts[1]);
 }
 
+// The detail of an entered figure is '<figure name>: <amount>', such as
+// 'short_term_debt: AED 150.00'. It becomes 'Figure entered: Short term debt (AED 150.00)'.
+function enteredLabel(detail: string): string {
+  const parts = detail.split(': ');
+  if (parts.length !== 2 || parts[0] === '') {
+    return 'Figure entered by hand';
+  }
+  return withBrackets(`Figure entered by hand: ${titleOf(parts[0])}`, parts[1]);
+}
+
 // The words shown for one event. Each action has a fixed label.
 export function labelOf(event: AuditEvent): string {
   let detail = '';
@@ -85,6 +95,10 @@ export function labelOf(event: AuditEvent): string {
       return withReviewer('Memo approved', detail);
     case 'memo_rejected':
       return withReviewer('Memo rejected', detail);
+    case 'figure_corrected':
+      return enteredLabel(detail);
+    case 'correction_removed':
+      return withDetail('Figure from the documents used again', titleOf(detail));
   }
   // A word this screen does not know yet gets a fixed wording, never the raw word.
   return 'Other action';

@@ -43,7 +43,7 @@
   @if (trends.error()) {
     <p role="alert" class="error trends-error">{{ trendsError() }}</p>
   } @else if (trends.hasValue()) {
-    <app-figure-trends [trends]="trends.value()" />
+    <app-figure-trends [trends]="trends.value()" [entered]="entered()" />
   }
 
   <!-- Table 1: the ratios. Each row shows the result, a small chart and the limit. -->
@@ -66,6 +66,11 @@
             <th scope="row">
               {{ title(ratio.name) }}
               <span class="question">{{ ratio.question }}</span>
+              @if (ratio.entered_figures.length > 0) {
+                <span class="entered"
+                  >Uses figures entered by the analyst: {{ namesText(ratio.entered_figures) }}</span
+                >
+              }
               <details>
                 <summary>Formula</summary>
                 {{ ratio.formula }}
@@ -125,8 +130,8 @@
                       <p class="explanation-note">
                         AI draft. Every number was checked against the results.
                       </p>
-                      @if (answer.sources.length > 0) {
-                        <p class="explanation-note">Sources: {{ sourcesText(answer) }}</p>
+                      @if (sourcesText(answer, ratio); as sources) {
+                        <p class="explanation-note">Sources: {{ sources }}</p>
                       }
                       <p class="explanation-note">
                         Model: {{ answer.model }} · prompt {{ answer.prompt_version }}
@@ -179,7 +184,8 @@
     </div>
   </section>
 
-  <!-- Table 3: the figures from the PDFs. Click a source to see its page. -->
+  <!-- Table 3: the figures. Click a source to see its page. The button at the end lets the
+       analyst enter a figure by hand (spec 17). -->
   <section class="panel" aria-labelledby="figures">
     <h2 #figuresTitle id="figures" tabindex="-1">Figures used</h2>
     <div class="table-scroll">
@@ -190,6 +196,7 @@
             <th scope="col" class="number">Amount</th>
             <th scope="col">Period</th>
             <th scope="col">Source</th>
+            <th scope="col"><span class="unseen">Enter by hand</span></th>
           </tr>
         </thead>
         <tbody>
@@ -198,7 +205,31 @@
               <th scope="row">{{ title(figure.name) }}</th>
               @if (figure.amount !== null) {
                 <td class="number">{{ figure.currency }} {{ figure.amount | number: '1.2-2' }}</td>
-                @if (figure.document_id) {
+                @if (figure.correction; as correction) {
+                  <td class="period wide">{{ periodText(figure.period) }}</td>
+                  <td class="source wide">
+                    <strong class="entered">Entered by the analyst</strong>
+                    <span class="reason">{{ correction.reason }}</span>
+                    <!-- What the documents say, so the two can always be compared. -->
+                    <span class="question">
+                      @if (correction.read.amount !== null) {
+                        In the documents: {{ correction.read.currency }}
+                        {{ correction.read.amount | number: '1.2-2' }},
+                        <button
+                          type="button"
+                          class="link"
+                          (click)="showSource.emit(correction.read)"
+                        >
+                          {{ correction.read.filename }}, page&nbsp;{{
+                            correction.read.page_number
+                          }}
+                        </button>
+                      } @else {
+                        In the documents: {{ correction.read.problem }}
+                      }
+                    </span>
+                  </td>
+                } @else if (figure.document_id) {
                   <td class="period wide">{{ periodText(figure.period) }}</td>
                   <td class="source wide">
                     <button type="button" class="link" (click)="showSource.emit(figure)">
@@ -215,6 +246,17 @@
               } @else {
                 <td colspan="3" class="problem wide">{{ figure.problem }}</td>
               }
+              <td class="correct">
+                @if (figure.name !== 'new_loan_payments') {
+                  <button
+                    type="button"
+                    [attr.aria-label]="correctLabel(figure) + ' ' + title(figure.name)"
+                    (click)="correcting.set(figure)"
+                  >
+                    {{ correctLabel(figure) }}
+                  </button>
+                }
+              </td>
             </tr>
           }
         </tbody>
@@ -231,6 +273,18 @@
     <div class="skeleton row"></div>
     <div class="skeleton row"></div>
   </div>
+}
+
+<!-- The window to enter one figure by hand. It stays outside the results above, so it is
+     never closed by results that load again. -->
+@if (correcting(); as figure) {
+  <app-correct-figure
+    [caseId]="caseId()"
+    [figure]="figure"
+    [figures]="analysis.hasValue() ? analysis.value().figures : []"
+    (changed)="corrected()"
+    (closed)="correcting.set(null)"
+  />
 }
 
 <!-- The "Explain" button of one ratio. Written once here, and shown in both kinds of row

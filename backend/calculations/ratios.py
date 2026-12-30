@@ -9,7 +9,9 @@
 from decimal import ROUND_HALF_UP, Decimal
 
 from calculations.charts import build_charts
+from calculations.corrections import apply_corrections, entered_names, entered_sentence
 from calculations.figure_checks import (
+    LOAN_FIGURE,
     check_periods,
     find_different_years,
     have_same_currency,
@@ -43,6 +45,8 @@ def calculate_ratio(
         unit=rule.unit,
         minimum=rule.minimum,
         maximum=rule.maximum,
+        # Always said, also when the ratio has no value (spec 17).
+        entered_figures=entered_names([figures[name] for name in rule.needs]),
     )
 
     # Get the figures this ratio needs, and check that we can use them together.
@@ -91,17 +95,24 @@ def balance_sheet_is_wrong(figures: dict[str, Figure]) -> bool:
 
 
 # The main function. It needs the text of the pages that may be used, the cost of the
-# new loan, and what was checked about each document (see checks/documents.py).
+# new loan, what was checked about each document (see checks/document_checks.py), and the
+# figures the analyst entered by hand (see corrections.py).
 def analyse(
-    pages: list[PageText], new_loan: Figure, documents: list[DocumentCheck] | None = None
+    pages: list[PageText],
+    new_loan: Figure,
+    documents: list[DocumentCheck] | None = None,
+    corrections: list | None = None,
 ) -> Analysis:
     if documents is None:
         documents = []
+    if corrections is None:
+        corrections = []
 
     # Step 1: read every figure, and store it under its name.
     figures = {}
     for name in FIGURES:
         figures[name] = read_figure(name, pages)
+    apply_corrections(figures, corrections)
     # The new loan is not in the PDFs. It was calculated from the case.
     figures[new_loan.name] = new_loan
 
@@ -110,6 +121,9 @@ def analyse(
     for document in documents:
         if not document.use_for_calculations:
             warnings.append(f"{document.filename} is not used for the ratios. {document.problem}")
+    entered = entered_sentence(list(figures.values()))
+    if entered is not None:
+        warnings.append(f"{entered} Check the reasons under Figures used.")
     years = find_different_years(list(figures.values()))
     if len(years) > 1:
         year_list = ", ".join(str(year) for year in years)
@@ -119,7 +133,7 @@ def analyse(
         )
     unclear_periods = []
     for figure in figures.values():
-        if figure.status == "found" and figure.document_id is not None:
+        if figure.status == "found" and figure.name != LOAN_FIGURE:
             if not is_established(figure.period):
                 unclear_periods.append(figure.name.replace("_", " "))
     if unclear_periods:

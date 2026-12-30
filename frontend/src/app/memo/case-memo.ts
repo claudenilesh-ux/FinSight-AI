@@ -764,7 +764,8 @@ export class CaseMemo {
         const citations: MemoCitationIn[] = [];
         for (const number of claim.citations) {
           for (const citation of memo.citations) {
-            if (citation.number === number) {
+            // The API cites a figure entered by hand itself, so it is never sent back.
+            if (citation.number === number && citation.kind !== 'figure') {
               citations.push(citationIn(citation));
             }
           }

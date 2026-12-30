@@ -173,5 +173,26 @@
     ],
     "ratios": {},
     "figures": {"revenue": null}
+  },
+  {
+    "name": "a correction for another year is not combined (spec 17)",
+    "upload": [{"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nShort-term loan 100\nBank overdraft 50\nLong-term loan 200\nTotal equity 500"}],
+    "corrections": {"short_term_debt": {"amount": "150", "currency": "AED", "period_end": "2024-12-31", "reason": "Added up from the notes"}},
+    "ratios": {"debt_to_equity": null},
+    "figures": {"short_term_debt": "150"}
+  },
+  {
+    "name": "a correction in another currency is not combined (spec 17)",
+    "upload": [{"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nShort-term loan 100\nBank overdraft 50\nLong-term loan 200\nTotal equity 500"}],
+    "corrections": {"short_term_debt": {"amount": "150", "currency": "USD", "period_end": "2025-12-31", "reason": "Added up from the notes"}},
+    "ratios": {"debt_to_equity": null},
+    "figures": {"short_term_debt": "150"}
+  },
+  {
+    "name": "a correction above its total is not used (spec 17)",
+    "upload": [{"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nTrade receivables 100"}],
+    "corrections": {"receivables_over_60_days_late": {"amount": "150", "currency": "AED", "period_end": "2025-12-31", "reason": "Added up from the notes"}},
+    "ratios": {"overdue_share": null},
+    "figures": {"receivables_over_60_days_late": "150"}
   }
 ]

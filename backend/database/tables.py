@@ -2,7 +2,7 @@
 # Each class below is one table, and each attribute is one column.
 # SQLAlchemy lets us work with Python objects instead of writing SQL by hand.
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -12,6 +12,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Computed,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -189,6 +190,41 @@ class PageRow(Base):
     )
     page_number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     text: Mapped[str] = mapped_column(Text)
+
+
+class FigureCorrectionRow(Base):
+    """A figure an analyst entered by hand (spec 17). A row is never changed, except that
+    removed_at is filled in when a newer one replaces it or the analyst takes it back."""
+
+    __tablename__ = "figure_corrections"
+    __table_args__ = (
+        CheckConstraint("currency IN ('AED', 'USD')", name="ck_figure_corrections_currency"),
+        CheckConstraint(
+            "char_length(reason) BETWEEN 3 AND 500", name="ck_figure_corrections_reason"
+        ),
+        # Only one correction of a figure counts at a time. It also finds a case's rows fast.
+        Index(
+            "uq_figure_corrections_active",
+            "case_id",
+            "figure_name",
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    case_id: Mapped[UUID] = mapped_column(ForeignKey("credit_cases.id", ondelete="CASCADE"))
+    # One of the names in FIGURES (pdf/figures.py), such as "short_term_debt".
+    figure_name: Mapped[str] = mapped_column(String(50))
+    amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(String(3))
+    # The day of a balance sheet figure, or the last day of the full year.
+    period_end: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(Text)
+    # Set in Python, so the row never has to be read back after the save.
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Empty while this correction counts.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # The size of one embedding vector (nomic-embed-text and the mock both give 768 numbers).
@@ -711,6 +747,8 @@ AUDIT_ACTIONS = [
     "memo_edited",
     "memo_approved",
     "memo_rejected",
+    "figure_corrected",
+    "correction_removed",
 ]
 
 

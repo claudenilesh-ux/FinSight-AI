@@ -41,6 +41,7 @@ The whole FinSight AI goal, module by module (agreed 2026-12-21).
 | AI evaluation framework | 🟡 Partial: eval suites for numbers, jobs, explanations, retrieval (Precision, Recall, MRR) and answers (routing, citation accuracy, abstention, faithfulness, injection), the agent and the multi-agent review; scores saved and gated in CI (spec 09a); an LLM judge of memo quality with a gold set and bias tests (spec 09b), measured on the mock only so far; a red-team suite of 46 attacks with severity scores against a mock model that obeys every attack (spec 10a), with hidden-text, submit-guard and trace checks (spec 10b) |
 | Observability and tracing | 🔴 Pending |
 | Audit logging | 🟢 Done without login: append-only `audit_events` per case (database trigger refuses changes), History tab (spec 02b); views are not logged |
+| Correct a figure by hand | ✅ Verified: enter or correct a figure with a reason, undo, always shown as entered by the analyst (spec 17) |
 | API rate limits | ✅ Implemented: per address and minute in Redis, stricter for uploads and AI requests, safe from made-up addresses (spec 14a) |
 | Several API processes and a saved analysis | ✅ Implemented: 2 processes in Docker, ratios kept until a document changes, about 5 times as many reads per second (spec 15a) |
 | GitHub Actions CI/CD | 🟡 Partial: checks run on every pull request; no deployment yet |
@@ -1148,6 +1149,18 @@ Spec `specs/16-real-statements.md`. The size of the change is full process, beca
 - **Code review: eight findings, all fixed with a test.** A newer file without a full date was dropped; a page that mentions notes was not read with care; loans "secured by a charge" and "net of costs", factoring and similar lines were left out of the debt; a long-term loan under current liabilities; a table of coming years hid the rows below it; percentages beside the new wordings; titles with the older year first.
 
 Known gaps: SAR and other currencies (a case can only be in AED or USD); debt lines are not added up, so a company with two loans in one section gets "unclear"; labels broken over two lines; quarterly columns; two-digit years; a single-year statement with a Notes column; a section that goes on over the next page; lease liabilities are not counted as debt; "Total bank borrowings" beside a smaller line is not noticed; "Trade and other receivables", "Revenue from contracts with customers" and "Purchase of property, plant and equipment" are left out on purpose, because they can mean something else; with a Notes column and two values that both look like note numbers ("25   26   200"), 26 is read.
+
+## Correct a figure by hand
+
+Spec `specs/17-manual-corrections.md`. Full process, because it changes which amounts the ratios use: one spec check (11 findings applied), one build verifier, one PR review. **Implemented.**
+
+- **What is new.** "Enter" or "Correct" on every figure, a reason that must be given, and an undo. The ratios, charts, answers, graph, MCP server and memo use the entered amount and say so. The migration `add_figure_corrections` adds one table and two words for the History tab.
+- **Evidence (2026-12-30, cloud container).** 6,598 backend tests, 292 web tests, 446 tests of the evals and 63 of the loop pass; `alembic check` is clean. Checked in the running app: enter, edit, undo, a failed save, light and dark, 375 px without overflow, and the focus goes back to the button after saving.
+- **Evals.** correctness 12 of 12 (two new rows) and edge cases 28 of 28 (three new rows); mcp and end_to_end pass.
+- **Build verifier: FAIL, then fixed.** An AI agent could put an unsupported sentence next to an entered figure ("The auditors found fraud. Short term debt is ...") because such a claim needs no page: its other words are checked now. A save made while results were still loading left the old results on the screen. Three small ones: numbers and times taken as a date, a reason of invisible characters, and a quarter's end as the start date. Each has a test that was seen failing without its fix.
+- **Also fixed.** "Year ended 28 February 2024" and "six months ended 30 August 2025" stopped the analysis with an error, because the period's first day did not exist.
+
+Known gaps: a correction is for one year only, so trends do not use it; it cannot be linked to a page; earlier corrections are kept in the table but not shown on a screen; the History tab shows the amount, not the reason; an excluded document still cannot be accepted by hand; the memo agents see an entered figure only through the ratios; in the graph a long figure name can be cut with "…" next to "By hand" (the whole name is in the tooltip and the panel).
 
 ## Audit log of a case
 

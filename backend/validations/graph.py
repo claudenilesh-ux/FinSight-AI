@@ -56,6 +56,8 @@ class FigureNode(BaseModel):
     currency: str | None
     year: int | None
     problem: str | None
+    # True when an analyst entered it by hand (spec 17). It then has no page.
+    entered_by_analyst: bool
 
 
 # One ratio of the analysis. Its id is "ratio:<name>".
@@ -113,6 +115,7 @@ class SourceFigure(BaseModel):
     currency: str | None
     filename: str | None
     page_number: int | None
+    entered_by_analyst: bool
 
 
 # One document behind a ratio.

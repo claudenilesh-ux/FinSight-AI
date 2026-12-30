@@ -70,6 +70,7 @@ export const AL_NOOR: CaseGraph = {
       currency: null,
       year: null,
       problem: 'Different amounts in 2-profit-and-loss.pdf page 1, 4-draft-summary.pdf page 1.',
+      entered_by_analyst: false,
     },
     {
       id: 'figure:net_profit',
@@ -80,6 +81,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_current_assets',
@@ -90,6 +92,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_assets',
@@ -100,6 +103,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_current_liabilities',
@@ -110,6 +114,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:short_term_debt',
@@ -120,6 +125,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:long_term_debt',
@@ -130,6 +136,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_liabilities',
@@ -140,6 +147,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_equity',
@@ -150,6 +158,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:trade_receivables',
@@ -160,6 +169,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:receivables_over_60_days_late',
@@ -170,6 +180,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:operating_cash_flow',
@@ -180,6 +191,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:interest_paid',
@@ -190,6 +202,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:maintenance_spending',
@@ -200,6 +213,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:principal_due',
@@ -210,6 +224,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:interest_due',
@@ -220,6 +235,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:new_loan_payments',
@@ -230,6 +246,7 @@ export const AL_NOOR: CaseGraph = {
       currency: 'AED',
       year: null,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'ratio:debt_service_coverage',
@@ -422,6 +439,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:net_profit',
@@ -432,6 +450,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_current_assets',
@@ -442,6 +461,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_assets',
@@ -452,6 +472,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_current_liabilities',
@@ -462,6 +483,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:short_term_debt',
@@ -472,6 +494,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:long_term_debt',
@@ -482,6 +505,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_liabilities',
@@ -492,6 +516,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:total_equity',
@@ -502,6 +527,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:trade_receivables',
@@ -512,6 +538,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:receivables_over_60_days_late',
@@ -522,6 +549,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:operating_cash_flow',
@@ -532,6 +560,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:interest_paid',
@@ -542,6 +571,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:maintenance_spending',
@@ -552,6 +582,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:principal_due',
@@ -562,6 +593,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:interest_due',
@@ -572,6 +604,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: 2025,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'figure:new_loan_payments',
@@ -582,6 +615,7 @@ export const DUBAI_STAR: CaseGraph = {
       currency: 'AED',
       year: null,
       problem: null,
+      entered_by_analyst: false,
     },
     {
       id: 'ratio:debt_service_coverage',

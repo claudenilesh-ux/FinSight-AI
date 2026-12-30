@@ -62,6 +62,24 @@ describe('graph layout', () => {
     expect(linked(AL_NOOR, 'figure:revenue')).toEqual(['ratio:net_profit_margin']);
   });
 
+  it('says that a figure was entered by hand', () => {
+    const nodes = DUBAI_STAR.nodes.map((node) => {
+      if (node.kind === 'figure' && node.name === 'total_equity') {
+        return { ...node, entered_by_analyst: true };
+      }
+      return node;
+    });
+    const states: string[] = [];
+    for (const column of columnsOf({ ...DUBAI_STAR, nodes })) {
+      for (const box of column.boxes) {
+        if (box.state === 'By hand') {
+          states.push(`${box.name} ${box.tone}`);
+        }
+      }
+    }
+    expect(states).toEqual(['Total equity quiet']);
+  });
+
   it('links the loan request to the new loan only', () => {
     expect(linked(AL_NOOR, 'case:case-a')).toEqual([
       'figure:new_loan_payments',

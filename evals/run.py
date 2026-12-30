@@ -459,6 +459,10 @@ def run_json_case(api, case: dict) -> None:
     case_id = created.json()["id"]
     for number, item in enumerate(case["upload"], start=1):
         upload(api, case_id, item, number)
+    # Figures the analyst enters by hand (spec 17), by figure name.
+    for name, body in case.get("corrections", {}).items():
+        saved = api.put(f"/cases/{case_id}/corrections/{name}", json=body)
+        assert saved.status_code == 200, f"correction of {name} was refused: {saved.text}"
     analysis = end_to_end.get_analysis(api, case_id)
 
     ratios = {ratio["name"]: ratio["value"] for ratio in analysis["ratios"]}
@@ -502,7 +506,7 @@ def passed(name: str, function, *inputs) -> bool:
 def run_json_suite(api, suite: str) -> list[bool]:
     known_keys = {
         "name", "case", "create_status", "upload", "ratios", "figures", "needs_review", "warnings",
-        "documents_processing",
+        "documents_processing", "corrections",
     }  # fmt: skip
     results = []
     for case in json.loads((EVALS / f"{suite}.json").read_text()):

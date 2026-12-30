@@ -65,6 +65,9 @@ NO_RISKS_TEMPLATE = (
     "The risk analyst found no credit risks in the parts of the documents that it read."
 )
 
+# Written after the amount of a figure that the analyst entered by hand (spec 17).
+ENTERED_MARK = " (entered by the analyst)"
+
 MOST_CLAIMS_PER_SECTION = 4
 MOST_TEMPLATE_CHARACTERS = 300
 MOST_CITATIONS_PER_CLAIM = 3
@@ -178,6 +181,18 @@ def found_figure(analysis: Analysis, name: str) -> Figure | None:
     if figure is None or figure.status != "found" or figure.amount is None:
         return None
     return figure
+
+
+# The figures of a claim that the analyst entered by hand (spec 17). They have no page.
+def entered_figures_in(template: str, analysis: Analysis) -> list[str]:
+    names = []
+    for kind, name in placeholders_in(template):
+        if kind != "figure" or name not in FIGURE_PLACEHOLDERS:
+            continue
+        figure = found_figure(analysis, name)
+        if figure is not None and figure.correction is not None:
+            names.append(name)
+    return names
 
 
 # The placeholders of a template, as (kind, name) pairs, each once, in order.
@@ -338,7 +353,10 @@ def fill_placeholder(kind: str, name: str, facts: Facts) -> str | None:
         currency = figure.currency
         if currency is None:
             currency = facts.currency
-        return money(currency, figure.amount)
+        text = money(currency, figure.amount)
+        if figure.correction is not None:
+            text = text + ENTERED_MARK
+        return text
 
     if kind == "case":
         if name == "company_name":
@@ -379,6 +397,21 @@ def filename_of(document_id: UUID, analysis: Analysis) -> str | None:
     return None
 
 
+# "Ratio: debt to equity", and whether it uses figures entered by hand (spec 17).
+def ratio_label(name: str, analysis: Analysis) -> str:
+    label = "Ratio: " + name.replace("_", " ")
+    ratio = find_ratio(analysis, name)
+    if ratio is not None and len(ratio.entered_figures) > 0:
+        label = label + " (uses figures entered by the analyst)"
+    return label
+
+
+# The citation of a figure entered by hand: there is no page to open.
+def entered_citation_out(number: int, name: str) -> CitationOut:
+    label = "Entered by the analyst: " + name.replace("_", " ")
+    return CitationOut(number=number, kind="figure", label=label)
+
+
 # The output form of one citation, with its number and label.
 def citation_out(number: int, citation, facts: Facts) -> CitationOut:
     if isinstance(citation, DocumentCitationIn):
@@ -398,7 +431,7 @@ def citation_out(number: int, citation, facts: Facts) -> CitationOut:
         return CitationOut(
             number=number,
             kind="ratio",
-            label="Ratio: " + citation.ratio.replace("_", " "),
+            label=ratio_label(citation.ratio, facts.analysis),
             ratio=citation.ratio,
         )
     return CitationOut(number=number, kind="case", label="Case: loan request")
@@ -423,6 +456,13 @@ def render_memo(sections: list, facts: Facts) -> tuple[list[SectionOut], list[Ci
                     citations.append(citation_out(numbers[key], citation, facts))
                 if numbers[key] not in claim_numbers:
                     claim_numbers.append(numbers[key])
+            # Python cites the figures entered by hand itself (spec 17).
+            for name in entered_figures_in(claim.template, facts.analysis):
+                key = ("figure", name)
+                if key not in numbers:
+                    numbers[key] = len(citations) + 1
+                    citations.append(entered_citation_out(numbers[key], name))
+                claim_numbers.append(numbers[key])
             rendered_claims.append(
                 ClaimOut(
                     template=claim.template,
@@ -642,9 +682,16 @@ def example_ratio(template: str) -> str:
     return "ratio_name"
 
 
-def citation_count_problems(i: int, claim: ClaimIn) -> list[str]:
+# A figure entered by hand has no page: Python adds its citation, so the claim needs no
+# other (spec 17). Without the analysis, every claim needs one.
+def citation_count_problems(
+    i: int, claim: ClaimIn, analysis: Analysis | None = None
+) -> list[str]:
     count = len(distinct_citations(claim))
-    if count == 0:
+    has_entered_figure = False
+    if analysis is not None:
+        has_entered_figure = len(entered_figures_in(claim.template, analysis)) > 0
+    if count == 0 and not has_entered_figure:
         return [f"claim {i} has no citation"]
     if count > MOST_CITATIONS_PER_CLAIM:
         return [f"claim {i} has more than {MOST_CITATIONS_PER_CLAIM} citations"]
@@ -670,7 +717,7 @@ def ratio_citation_problems(i: int, claim: ClaimIn) -> list[str]:
     return problems
 
 
-# A found figure must cite the page it was read from.
+# A found figure must cite the page it was read from. One entered by hand has none.
 def figure_citation_problems(i: int, claim: ClaimIn, analysis: Analysis) -> list[str]:
     pages = cited_pages(claim)
     problems = []
@@ -678,7 +725,7 @@ def figure_citation_problems(i: int, claim: ClaimIn, analysis: Analysis) -> list
         if kind != "figure" or name not in FIGURE_PLACEHOLDERS:
             continue
         figure = found_figure(analysis, name)
-        if figure is None:
+        if figure is None or figure.correction is not None:
             continue
         if (figure.document_id, figure.page_number) not in pages:
             problems.append(f"claim {i} uses figure {name} but does not cite its page")
@@ -834,7 +881,10 @@ def support_hints(problems: list[str]) -> list[str]:
 def support_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[str]:
     if source != "agent":
         return []
-    if len(claim.citations) == 0:
+    # A claim without any source is refused by citation_count_problems. A figure entered by
+    # hand is a source, but only for itself: the other words are still checked (spec 17).
+    has_entered_figure = len(entered_figures_in(claim.template, facts.analysis)) > 0
+    if len(claim.citations) == 0 and not has_entered_figure:
         return []
     has_placeholder = len(placeholders_in(claim.template)) > 0
     if not has_placeholder and only_document_citations(claim):
@@ -919,7 +969,7 @@ def claim_problems(i: int, claim: ClaimIn, facts: Facts, source: str) -> list[st
     problems = problems + label_problems(i, template)
     problems = problems + limit_without_value_problems(i, template)
     problems = problems + result_words_problems(i, template)
-    problems = problems + citation_count_problems(i, claim)
+    problems = problems + citation_count_problems(i, claim, facts.analysis)
     problems = problems + ratio_citation_problems(i, claim)
     problems = problems + figure_citation_problems(i, claim, facts.analysis)
     problems = problems + case_citation_problems(i, claim)

@@ -4,6 +4,9 @@ Every agent reads this before starting. The memory agent adds to it. Newest firs
 
 Format: **Rule.** What went wrong, and where it was found (date).
 
+- **When a check is loosened ("this claim needs no page"), search for the later checks that relied on it.** The support check skipped claims without a citation, which was safe only while those were always refused; an agent's "The auditors found fraud" passed next to a figure entered by hand. Found by the build verifier (2026-12-30).
+- **`reload()` of an Angular resource does nothing while it is still loading: check what it returns, and ask again.** A figure saved during loading left the old results on the screen. Found by the build verifier (2026-12-30).
+- **Do not use a missing value as a name ("no document" meant "the new loan"): a second kind of thing without it breaks every such check.** Figures entered by hand also have no document. Found by the spec check (2026-12-30).
 - **When a column has to be recognised by its heading, also check the numbers below it: a list of heading words is never complete.** "Notes   Dhs.   Dhs." was not seen as a Notes column, so note 5 became a revenue of 5 dirhams, "found". Found by the build verifier (2026-12-29).
 - **A word that excludes a line ("charge", "cost") must say where it stands, or it hides real lines.** "Bank loans secured by a charge" was taken for a cost, so the debt looked too small. Found by the code review (2026-12-29).
 - **When a row is skipped on purpose, ask what else the same rule would skip in silence; prefer "unclear".** A newer statement and rows below a table of coming years disappeared without a message. Found by the code review (2026-12-29).

@@ -127,7 +127,8 @@ class MemoDecision(BaseModel):
 # Only the fields of the citation's kind are filled; the others are empty.
 class CitationOut(BaseModel):
     number: int
-    kind: Literal["document", "ratio", "case"]
+    # "figure": a figure the analyst entered by hand. Python adds it (spec 17).
+    kind: Literal["document", "ratio", "case", "figure"]
     label: str
     document_id: UUID | None = None
     filename: str | None = None

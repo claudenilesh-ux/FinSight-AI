@@ -45,9 +45,9 @@ def worked_out(monkeypatch):
     calls = []
     real = routes.cases.work_out_analysis
 
-    def counted(session, case, documents):
+    def counted(session, case, documents, corrections):
         calls.append(case.id)
-        return real(session, case, documents)
+        return real(session, case, documents, corrections)
 
     monkeypatch.setattr(routes.cases, "work_out_analysis", counted)
     return calls
@@ -212,9 +212,9 @@ def test_the_case_id_is_in_the_fingerprint():
         loan_months = 1
         interest_rate = Decimal("1.00")
 
-    before = fingerprint_of(Case, [])
+    before = fingerprint_of(Case, [], [])
     Case.id = uuid4()
-    assert fingerprint_of(Case, []) != before
+    assert fingerprint_of(Case, [], []) != before
 
 
 # ---------- Expiry, failures and the switch ----------

@@ -52,6 +52,7 @@ const ANALYSIS: Analysis = {
       filename: 'profit.pdf',
       page_number: 2,
       problem: null,
+      correction: null,
     },
     {
       name: 'total_equity',
@@ -64,6 +65,7 @@ const ANALYSIS: Analysis = {
       filename: null,
       page_number: null,
       problem: 'Not found in the documents.',
+      correction: null,
     },
     {
       name: 'new_loan_payments',
@@ -76,6 +78,7 @@ const ANALYSIS: Analysis = {
       filename: null,
       page_number: null,
       problem: null,
+      correction: null,
     },
   ],
   ratios: [
@@ -89,6 +92,7 @@ const ANALYSIS: Analysis = {
       minimum: null,
       maximum: '10',
       needs_review: true,
+      entered_figures: [],
     },
     {
       name: 'current_ratio',
@@ -100,6 +104,7 @@ const ANALYSIS: Analysis = {
       minimum: '1.20',
       maximum: null,
       needs_review: false,
+      entered_figures: [],
     },
     {
       name: 'debt_to_equity',
@@ -111,6 +116,7 @@ const ANALYSIS: Analysis = {
       minimum: null,
       maximum: null,
       needs_review: null,
+      entered_figures: [],
     },
   ],
   warnings: ['Check the documents before using these ratios.'],
@@ -754,4 +760,238 @@ it('goes straight to a table and takes the focus along', async () => {
   expect(scroll).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(title);
   page.remove();
+});
+
+// ---- Figures entered by hand (spec 17) ----
+
+const CORRECTION_URL = '/api/cases/case-1/corrections/total_equity';
+const REASON = 'Share capital + reserves, page 3';
+
+// The results after total equity was entered by hand.
+function enteredAnalysis(): Analysis {
+  const [revenue, equity, loan] = ANALYSIS.figures;
+  const entered: Figure = {
+    ...equity,
+    status: 'found',
+    amount: '500',
+    currency: 'AED',
+    year: 2025,
+    period: {
+      measurement: 'point_in_time',
+      frequency: null,
+      financial_year: 2025,
+      start: null,
+      end: '2025-12-31',
+    },
+    problem: null,
+    correction: { reason: REASON, created_at: '2025-12-31T10:00:00Z', read: equity },
+  };
+  const debt = {
+    ...ANALYSIS.ratios[2],
+    value: '0.70',
+    problem: null,
+    entered_figures: ['total_equity'],
+  };
+  return {
+    ...ANALYSIS,
+    figures: [revenue, entered, loan],
+    ratios: [ANALYSIS.ratios[0], ANALYSIS.ratios[1], debt],
+  };
+}
+
+// The button at the end of a figure's row.
+function figureButton(page: HTMLElement, label: string) {
+  return page.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+}
+
+// The test browser cannot open a <dialog>, so these do what it would.
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    this.dispatchEvent(new Event('close'));
+  };
+});
+
+function type(page: HTMLElement, id: string, value: string) {
+  const field = page.querySelector<HTMLInputElement>(`#${id}`)!;
+  field.value = value;
+  field.dispatchEvent(new Event('input'));
+  field.dispatchEvent(new Event('blur'));
+}
+
+function pressSave(page: HTMLElement) {
+  page.querySelector<HTMLButtonElement>('app-correct-figure button.primary')!.click();
+}
+
+it('enters a missing figure and shows the new results with where it came from', async () => {
+  const { fixture, http, page } = await showResults();
+  expect(figureButton(page, 'Correct Revenue')).not.toBeNull();
+  // The new loan is calculated, so it has no button.
+  expect(page.querySelectorAll('.correct button').length).toBe(2);
+
+  figureButton(page, 'Enter Total equity')!.click();
+  await settle(fixture);
+  const dialog = page.querySelector('app-correct-figure')!;
+  expect(dialog.textContent).toContain('Not found in the documents.');
+  expect(dialog.textContent).toContain('As at');
+  // The date most figures have is filled in.
+  expect(page.querySelector<HTMLInputElement>('#figure-date')!.value).toBe('2025-12-31');
+  expect(dialog.textContent).not.toContain('Use the documents again');
+
+  // Nothing typed yet: the errors appear and nothing is sent.
+  pressSave(page);
+  await settle(fixture);
+  expect(dialog.textContent).toContain('Enter an amount without commas');
+  expect(dialog.textContent).toContain('Say where the amount comes from');
+
+  type(page, 'figure-amount', '500');
+  type(page, 'figure-reason', REASON);
+  pressSave(page);
+  const request = http.expectOne(CORRECTION_URL);
+  expect(request.request.method).toBe('PUT');
+  expect(request.request.body).toEqual({
+    amount: '500',
+    currency: 'AED',
+    period_end: '2025-12-31',
+    reason: REASON,
+  });
+  request.flush({});
+  fixture.detectChanges();
+  await Promise.resolve();
+  http.expectOne('/api/cases/case-1/analysis').flush(enteredAnalysis());
+  await settle(fixture);
+
+  expect(page.querySelector('app-correct-figure')).toBeNull();
+  const row = page.querySelectorAll('tbody')[2].rows[1];
+  expect(row.textContent).toContain('AED 500.00');
+  expect(row.textContent).toContain('As at 31 Dec 2025');
+  expect(row.textContent).toContain('Entered by the analyst');
+  expect(row.textContent).toContain(REASON);
+  expect(row.textContent).toContain('In the documents: Not found in the documents.');
+  expect(row.textContent).not.toContain('Calculated from the loan amount');
+  expect(ratioRow(page, 'Debt to equity').textContent).toContain(
+    'Uses figures entered by the analyst: total equity',
+  );
+  expect(ratioRow(page, 'Current ratio').textContent).not.toContain('entered by the analyst');
+});
+
+it('keeps the window and what was typed when a save fails', async () => {
+  const { fixture, http, page } = await showResults();
+  figureButton(page, 'Enter Total equity')!.click();
+  await settle(fixture);
+  type(page, 'figure-amount', '-500.5');
+  type(page, 'figure-reason', REASON);
+  pressSave(page);
+  http.expectOne(CORRECTION_URL).flush(DOWN, UNAVAILABLE);
+  await settle(fixture);
+  const dialog = page.querySelector('app-correct-figure')!;
+  expect(dialog.textContent).toContain(DOWN.detail);
+  expect(page.querySelector<HTMLInputElement>('#figure-amount')!.value).toBe('-500.5');
+
+  // The next try starts without the old message.
+  pressSave(page);
+  fixture.detectChanges();
+  expect(dialog.textContent).not.toContain(DOWN.detail);
+  http.expectOne(CORRECTION_URL);
+});
+
+it('asks for a full year and refuses a minus sign for a figure that cannot be negative', async () => {
+  const { fixture, http, page } = await showResults();
+  figureButton(page, 'Correct Revenue')!.click();
+  await settle(fixture);
+  const dialog = page.querySelector('app-correct-figure')!;
+  expect(dialog.textContent).toContain('Full year ended');
+  expect(dialog.textContent).toContain('Only the amount of a full year');
+  expect(dialog.textContent).toMatch(/AED 4,200,000\.00,\s+profit\.pdf, page\s2/);
+  type(page, 'figure-amount', '-5');
+  type(page, 'figure-reason', REASON);
+  pressSave(page);
+  await settle(fixture);
+  expect(dialog.textContent).toContain('Enter an amount without commas');
+  http.verify();
+});
+
+it('uses the documents again, and drops an explanation of the old numbers', async () => {
+  const { fixture, http, page } = await showResults(enteredAnalysis());
+  explainButton(page, 'Current ratio')!.click();
+  fixture.detectChanges();
+  const explanation = http.expectOne(EXPLAIN_URL);
+
+  figureButton(page, 'Edit Total equity')!.click();
+  await settle(fixture);
+  expect(page.querySelector<HTMLInputElement>('#figure-amount')!.value).toBe('500');
+  expect(page.querySelector<HTMLTextAreaElement>('#figure-reason')!.value).toBe(REASON);
+  page.querySelector<HTMLButtonElement>('app-correct-figure .undo')!.click();
+  const request = http.expectOne(CORRECTION_URL);
+  expect(request.request.method).toBe('DELETE');
+  request.flush(null);
+  fixture.detectChanges();
+  await Promise.resolve();
+  http.expectOne('/api/cases/case-1/analysis').flush(ANALYSIS);
+  // The explanation of the old results arrives late.
+  explanation.flush(answer({}));
+  await settle(fixture);
+  expect(explanationArea(page, 'Current ratio').textContent!.trim()).toBe('');
+  expect(explainButton(page, 'Current ratio')!.disabled).toBe(false);
+  expect(page.textContent).not.toContain('Entered by the analyst');
+});
+
+// The answer on its way was worked out before the save (build verifier, 2026-12-30).
+it('asks again when a figure is saved while results are still loading', async () => {
+  const { fixture, http, page } = await showResults();
+  figureButton(page, 'Enter Total equity')!.click();
+  await settle(fixture);
+  type(page, 'figure-amount', '500');
+  type(page, 'figure-reason', REASON);
+  // A second document has been read, so the results load again.
+  fixture.componentRef.setInput('documents', [
+    { id: 'doc-1', case_id: 'case-1' } as CaseDocument,
+    { id: 'doc-2', case_id: 'case-1' } as CaseDocument,
+  ]);
+  fixture.detectChanges();
+  const old = http.expectOne('/api/cases/case-1/analysis');
+  http.expectOne(TRENDS_URL).flush(NO_TRENDS);
+
+  pressSave(page);
+  http.expectOne(CORRECTION_URL).flush({});
+  fixture.detectChanges();
+  await Promise.resolve();
+  expect(old.cancelled).toBe(true);
+  http.expectOne('/api/cases/case-1/analysis').flush(enteredAnalysis());
+  await settle(fixture);
+  expect(figureButton(page, 'Edit Total equity')).not.toBeNull();
+});
+
+it('starts with the date most figures have, not with the end of a quarter', async () => {
+  const [revenue, equity, loan] = ANALYSIS.figures;
+  const quarter = { ...revenue, period: { ...revenue.period!, end: '2025-09-30' } };
+  const assets = {
+    ...equity,
+    name: 'total_assets',
+    period: { ...revenue.period!, end: '2025-12-31' },
+  };
+  const debt = { ...assets, name: 'long_term_debt' };
+  const { fixture, page } = await showResults({
+    ...ANALYSIS,
+    figures: [quarter, assets, debt, loan],
+  });
+  figureButton(page, 'Correct Revenue')!.click();
+  await settle(fixture);
+  expect(page.querySelector<HTMLInputElement>('#figure-date')!.value).toBe('2025-12-31');
+});
+
+it('names the entered figures among the sources of an explanation', async () => {
+  const { fixture, http, page } = await showResults(enteredAnalysis());
+  explainButton(page, 'Debt to equity')!.click();
+  fixture.detectChanges();
+  http
+    .expectOne('/api/cases/case-1/ratios/debt_to_equity/explanation')
+    .flush(answer({ ratio: 'debt_to_equity', sources: [] }));
+  await settle(fixture);
+  expect(explanationArea(page, 'Debt to equity').textContent).toContain(
+    'Sources: entered by the analyst: total equity',
+  );
 });

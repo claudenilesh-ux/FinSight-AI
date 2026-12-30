@@ -1,0 +1,26 @@
+/* Additions to the "New case" window for entering a figure (correct-figure.html). */
+header {
+  margin-bottom: 0.5rem;
+}
+
+.read {
+  margin-bottom: 1.25rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+/* "Use the documents again" stands apart from the other two buttons. */
+.undo {
+  margin-right: auto;
+}
