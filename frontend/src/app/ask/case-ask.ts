@@ -281,6 +281,9 @@ export class CaseAsk {
     if (citation.kind === 'ratio') {
       return `Ratio: ${(citation.ratio ?? '').replaceAll('_', ' ')}`;
     }
+    if (citation.kind === 'case') {
+      return 'Loan request of this case';
+    }
     let label = `${citation.filename}, page ${citation.page_number}`;
     if (citation.section !== null) {
       label = `${label}, ${citation.section}`;
@@ -306,6 +309,9 @@ export class CaseAsk {
   protected footnote(answer: AskAnswer): string {
     if (answer.route === 'ratio') {
       return 'Calculated by the FinSight engine, not by a language model.';
+    }
+    if (answer.route === 'case') {
+      return 'Taken from the details of this case, not from a language model.';
     }
     let text =
       'AI draft. Needs review. Every citation and number was checked against the sources. ' +
