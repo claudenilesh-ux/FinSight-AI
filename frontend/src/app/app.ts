@@ -200,6 +200,8 @@ export class App {
   protected showGone(message: string) {
     this.savedMessage.set(message);
     this.selected.set(undefined);
+    // Empty the list too, so the deleted case cannot be opened while the new list loads.
+    this.cases.set([]);
     this.listOpen.set(false);
     this.tab.set('analysis');
     this.offset.set(0);

@@ -36,7 +36,7 @@ An analyst can delete a whole case, with everything that belongs to it. Today on
 - A case on a later page of the list: the list always goes back to the first page, as after creating a case.
 - A very large case (200-page files, many search pieces): one transaction within the API's 10 s query limit; past it the answer is 503 and nothing is deleted.
 - An approved memo: deleted with the case. The window says so, and the history keeps "memo_approved" with the reviewer's name.
-- A question or an explanation that is still being answered: its answer is not stopped. It can leave a `question_asked` event after `case_deleted`, and a saved answer in Redis for at most a day. Nobody can reach either.
+- A question, an explanation or an analysis that is still being worked out: it is not stopped. It can leave a `question_asked` event after `case_deleted`, and a saved answer or analysis in Redis (for a day by default). Nobody can reach either.
 - The case's token counter of the day (spec 11b) stays in Redis for two days. It is only a number, under a hash of the case id.
 - A worker that is off leaves a run "queued": the delete stays refused until the worker is on again; its sweep then ends the run.
 

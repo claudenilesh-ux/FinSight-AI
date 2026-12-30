@@ -89,6 +89,8 @@ export class DeleteCase {
     this.deleting.set(false);
     // Agents are working on the case. The API says so in its own sentence.
     if (error.status === 409) {
+      // A clear answer: the case is still there, whatever an earlier try left open.
+      this.message = undefined;
       this.error.set(error.error.detail);
       return;
     }

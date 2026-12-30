@@ -307,6 +307,23 @@ def test_a_run_for_a_case_deleted_meanwhile_is_not_found(kind, monkeypatch, fake
     assert fake_queue.enqueued_runs + fake_queue.enqueued_reviews == []
 
 
+# The run is queued, ends at once, and the case is deleted before the answer is built.
+@pytest.mark.parametrize("kind", ["agent-runs", "review-runs"])
+def test_a_run_whose_case_is_deleted_after_queuing_still_gets_its_answer(kind, monkeypatch, fake_queue):
+    case_id = new_case()
+
+    def end_and_delete(run_id) -> bool:
+        set_run(run_id, status="stopped", stop_reason="error")
+        assert client.delete(f"/cases/{case_id}").status_code == 204
+        return True
+
+    monkeypatch.setattr(fake_queue, "enqueue_agent_run", end_and_delete)
+    monkeypatch.setattr(fake_queue, "enqueue_review_run", end_and_delete)
+    response = client.post(f"/cases/{case_id}/{kind}")
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued"
+
+
 # Delete the case right after the next commit of a session, as a delete that waited for
 # that commit would.
 @pytest.fixture

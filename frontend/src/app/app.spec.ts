@@ -415,6 +415,7 @@ describe('App', () => {
     // Nothing of the deleted case is left while the list loads.
     expect(page.querySelector('main')!.textContent).not.toContain('Company 1 ');
     expect(page.querySelector('.case-header')).toBeNull();
+    expect(page.querySelectorAll('nav li').length).toBe(0);
     http.expectOne(FIRST_PAGE).flush(makeCases(1, 2));
     await render();
     http.expectOne('/api/cases/case-2/documents').flush([]);
@@ -454,8 +455,10 @@ describe('App', () => {
     expect(page.querySelector('h1')!.textContent).toBe('Company 2');
   });
 
-  it('keeps the case when agents are working on it', async () => {
+  it('keeps the case when agents are working on it, also after an unclear first try', async () => {
     await askToDelete();
+    windowButton(1).click();
+    http.expectOne({ method: 'DELETE', url: FIRST_CASE }).flush(DOWN, UNAVAILABLE);
     windowButton(1).click();
     const detail = 'Agents are working on this case. Wait until they finish, then delete it.';
     http

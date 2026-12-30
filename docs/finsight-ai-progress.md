@@ -1394,7 +1394,7 @@ Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can writ
 - Currencies are limited to AED and USD.
 - Offset paging can show a case twice or skip one when cases are added while paging (keyset paging would fix it).
 - A document delete cannot be undone; since spec 02b it is recorded in the case's history.
-- Case delete (spec 19): no undo and no screen for the history of deleted cases. A question or explanation that is being answered during the delete can still leave a history line and a saved answer in Redis (a day by default); nobody can reach them. With the worker off, a queued run keeps blocking the delete until the worker is on again. Screenshots older than 2026-12-30 do not show the button.
+- Case delete (spec 19): no undo and no screen for the history of deleted cases. A question, explanation or analysis that is being worked out during the delete can still leave a history line and a saved result in Redis (a day by default); nobody can reach them. With the worker off, a queued run keeps blocking the delete until the worker is on again. Screenshots older than 2026-12-30 do not show the button.
 - Audit log (spec 02b): the actor is always `analyst` (no login); page views and searches are not recorded; a client that disconnects during an ask's model call may still get a `question_asked` event; offset paging of the history can repeat a line when events arrive (the web list skips ids it already shows).
 - While "Newer" or "Older" loads, the button is disabled, so keyboard focus can be lost until the page arrives.
 - A model call (ratio explanation) still runs inside the web request (up to 60 seconds); it can move to the job queue later.
