@@ -1,6 +1,7 @@
 """The ready-made claims of the writer pass every check of the critic (Gemini rerun,
 2026-12-25: three refused drafts because of the ratios section)."""
 
+from copy import deepcopy
 from itertools import combinations
 
 import pytest
@@ -55,12 +56,34 @@ def test_the_ready_claims_of_a_whole_case_pass_the_critic():
     assert check_memo(draft_of(ready), FACTS) == []
 
 
-# Debt to equity has no sample limit: its sentence names no limit and no result.
+# All six ratios outside their limits: the critic wants each one in the ratios section,
+# which holds at most 4 claims.
+def test_a_case_with_every_ratio_outside_its_limit_passes_the_critic():
+    facts = deepcopy(FACTS)
+    for ratio in facts.analysis.ratios:
+        ratio.needs_review = True
+    ready = ready_claims(facts.analysis.ratios, True)
+    assert len(ready["ratios"]) == 4
+    assert check_memo(draft_of(ready), facts) == []
+
+
+# Whichever ratios need review, so whatever the order, no claim gets too long.
+def test_every_order_of_need_passes_the_critic():
+    for group in ratio_groups():
+        names = [ratio.name for ratio in group]
+        facts = deepcopy(FACTS)
+        for ratio in facts.analysis.ratios:
+            ratio.needs_review = ratio.name in names
+        ready = ready_claims(facts.analysis.ratios, True)
+        assert check_memo(draft_of(ready), facts) == []
+
+
+# A ratio without a sample limit: its sentence names no limit and no result.
 def test_a_ratio_without_a_limit_gets_only_its_value():
     ratios = []
     for ratio in FACTS.analysis.ratios:
         if ratio.name == "debt_to_equity":
-            ratios.append(ratio)
+            ratios.append(ratio.model_copy(update={"maximum": None, "needs_review": None}))
     ready = ready_claims(ratios, True)
     assert ready["ratios"] == [
         {

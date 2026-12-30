@@ -26,11 +26,23 @@ A case has five tabs: **Analysis**, **Ask the documents**, **Credit memo**, **Kn
 
 Python works out every amount in the charts, and the web app only turns them into lengths. The same charts for a healthy company in the dark theme:
 
-![Dark theme. The four charts for Dubai Star Trading LLC, with all four checked ratios within their limit.](docs/screenshots/charts-dark.png)
+![Dark theme. The four charts for Dubai Star Trading LLC, with all six ratios within their limits.](docs/screenshots/charts-dark.png)
 
 Below the charts, each ratio is compared with a sample limit:
 
 ![Ratios table for Al Noor Foods LLC. Four ratios are marked Needs review, each with a marker left of its limit line.](docs/screenshots/ratios.png)
+
+The sample limits are learning examples, not a real bank's policy:
+
+| Ratio | Sample limit |
+|---|---|
+| Debt service coverage, with and without the new loan | at least 1.25 times |
+| Current ratio | at least 1.20 times |
+| Overdue share | at most 10% |
+| Debt to equity | at most 2.00 times |
+| Net profit margin | at least 5% |
+
+To change one, edit its `minimum` or `maximum` in `backend/calculations/ratio_rules.py` and restart the API and the worker.
 
 Every figure links to its source file and page. When two files disagree, the app names both and does not choose one. The new loan's payments are calculated from the loan details:
 

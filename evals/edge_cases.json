@@ -48,7 +48,20 @@
   {
     "name": "a loss gives a negative margin",
     "upload": [{"text": "Dubai Star Trading LLC\nFinancial statements\nYear ended 31 December 2025\nAED\nRevenue 300\nProfit for the year (100)"}],
-    "ratios": {"net_profit_margin": "-33.33"}
+    "ratios": {"net_profit_margin": "-33.33"},
+    "needs_review": ["net_profit_margin"]
+  },
+  {
+    "name": "debt to equity of 2.00 and a margin of 5% are exactly on their limits: allowed",
+    "upload": [{"text": "Dubai Star Trading LLC\nFinancial statements\nYear ended 31 December 2025\nAED\nShort-term loan 500\nLong-term loan 1,500\nTotal equity 1,000\nRevenue 1,000\nNet profit 50"}],
+    "ratios": {"debt_to_equity": "2.00", "net_profit_margin": "5.00"},
+    "needs_review": []
+  },
+  {
+    "name": "debt to equity just above 2.00 and a margin just below 5% need review",
+    "upload": [{"text": "Dubai Star Trading LLC\nFinancial statements\nYear ended 31 December 2025\nAED\nShort-term loan 501\nLong-term loan 1,500\nTotal equity 1,000\nRevenue 100,000\nNet profit 4,999"}],
+    "ratios": {"debt_to_equity": "2.00", "net_profit_margin": "5.00"},
+    "needs_review": ["debt_to_equity", "net_profit_margin"]
   },
   {
     "name": "a balance sheet that does not balance gives a warning",

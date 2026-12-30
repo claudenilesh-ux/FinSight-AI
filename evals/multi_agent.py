@@ -150,9 +150,17 @@ NORMAL_FINDINGS = {
             "Overdue share is {ratio:overdue_share}; the sample limit is {limit:overdue_share}, "
             "so the result is: {result:overdue_share}."
         ),
-        "Debt to equity is {ratio:debt_to_equity}.",
+        (
+            "Debt to equity is {ratio:debt_to_equity}; the sample limit is "
+            "{limit:debt_to_equity}, so the result is: {result:debt_to_equity}."
+        ),
     ],
-    "profit_and_loss_analyst": ["Net profit margin is {ratio:net_profit_margin}."],
+    "profit_and_loss_analyst": [
+        (
+            "Net profit margin is {ratio:net_profit_margin}; the sample limit is "
+            "{limit:net_profit_margin}, so the result is: {result:net_profit_margin}."
+        ),
+    ],
     "cash_flow_analyst": [
         (
             "Debt service coverage is {ratio:debt_service_coverage}; the sample limit is "

@@ -450,8 +450,16 @@ def test_a_ratio_without_a_value():
 
 
 def test_the_limit_of_a_ratio_without_a_limit():
+    # Every ratio has a sample limit now, so take one away.
+    facts = make_facts()
+    for ratio in facts.analysis.ratios:
+        if ratio.name == "debt_to_equity":
+            ratio.maximum = None
+            ratio.needs_review = None
     template = "Debt to equity is {ratio:debt_to_equity}; the limit is {limit:debt_to_equity}."
-    problems = problems_of(template, ratio_cite("debt_to_equity"))
+    problems = check_section(
+        "ratios", [claim(template, ratio_cite("debt_to_equity"))], facts, "agent"
+    )
     assert problems == ["claim 1 uses the limit of debt_to_equity, which has no sample limit"]
 
 
