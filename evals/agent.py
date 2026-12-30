@@ -126,7 +126,6 @@ SECTION_TITLES = [
 # Citation numbers count from 1 in order of first use across the sections.
 OVERVIEW_CLAIMS = [
     ("Dubai Star Trading LLC asks for a loan of AED 250,000.00 over 36 months.", [1]),
-    ("Debt to equity is 0.88 times and net profit margin is 13.33%.", [2, 3]),
 ]
 RATIO_CLAIMS = [
     (
@@ -134,44 +133,44 @@ RATIO_CLAIMS = [
             "Debt service coverage is 1.89 times; the sample limit is at least 1.25 times, "
             "so the result is: within the limit."
         ),
-        [4],
+        [2],
     ),
     (
         (
             "Debt service coverage with new loan is 1.40 times; the sample limit is at least "
             "1.25 times, so the result is: within the limit."
         ),
-        [5],
+        [3],
     ),
     (
         (
             "Current ratio is 2.33 times; the sample limit is at least 1.20 times, "
             "so the result is: within the limit."
         ),
-        [6],
+        [4],
     ),
     (
         (
-            "Overdue share is 7.50%; the sample limit is at most 10%, "
-            "so the result is: within the limit."
+            "Overdue share is 7.50% (within the limit), debt to equity is 0.88 times "
+            "(within the limit) and net profit margin is 13.33% (within the limit)."
         ),
-        [7],
+        [5, 6, 7],
     ),
 ]
 # The first seven citations of the worked memo: (number, kind, ratio, label).
 FIRST_CITATIONS = [
     (1, "case", None, "Case: loan request"),
-    (2, "ratio", "debt_to_equity", "Ratio: debt to equity"),
-    (3, "ratio", "net_profit_margin", "Ratio: net profit margin"),
-    (4, "ratio", "debt_service_coverage", "Ratio: debt service coverage"),
+    (2, "ratio", "debt_service_coverage", "Ratio: debt service coverage"),
     (
-        5,
+        3,
         "ratio",
         "debt_service_coverage_with_new_loan",
         "Ratio: debt service coverage with new loan",
     ),
-    (6, "ratio", "current_ratio", "Ratio: current ratio"),
-    (7, "ratio", "overdue_share", "Ratio: overdue share"),
+    (4, "ratio", "current_ratio", "Ratio: current ratio"),
+    (5, "ratio", "overdue_share", "Ratio: overdue share"),
+    (6, "ratio", "debt_to_equity", "Ratio: debt to equity"),
+    (7, "ratio", "net_profit_margin", "Ratio: net profit margin"),
 ]
 
 NORMAL_TOOLS = [

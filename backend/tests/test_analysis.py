@@ -230,8 +230,8 @@ def test_results_are_compared_with_the_sample_limits():
         "debt_service_coverage_with_new_loan": False,
         "current_ratio": False,
         "overdue_share": False,
-        "debt_to_equity": None,  # no limit set
-        "net_profit_margin": None,
+        "debt_to_equity": False,  # 0.88 is not above 2.00
+        "net_profit_margin": False,  # 13.33% is not below 5%
     }
     weaker = run(*TWO_YEAR_PACK).ratios
     assert weaker["debt_service_coverage"].needs_review is True  # 0.67 is below 1.25
@@ -331,6 +331,33 @@ def test_separate_files_give_the_same_ratios_as_one_file(process_now):
         assert source == (file, documents[file], 1)
 
 
+# (short-term debt, net profit) next to equity and revenue of 1,000.
+@pytest.mark.parametrize(
+    ("debt", "profit", "review"),
+    [
+        ("2,000", "50", (False, False)),  # Exactly 2.00 times and 5%: allowed.
+        ("2,001", "49.99", (True, True)),  # Shown as 2.00 and 5.00, still outside.
+        ("100", "(100)", (False, True)),  # A loss is below the minimum.
+    ],
+)
+def test_the_limits_of_debt_to_equity_and_net_profit_margin(debt, profit, review):
+    text = (
+        f"AED\nShort-term loan {debt}\nLong-term loan 0\nTotal equity 1,000\n"
+        f"Revenue 1,000\nNet profit {profit}"
+    )
+    ratios = run(YEAR_2025 + text).ratios
+    debt_to_equity = ratios["debt_to_equity"]
+    margin = ratios["net_profit_margin"]
+    assert (debt_to_equity.needs_review, margin.needs_review) == review
+
+
+# Equity below zero gives no value, so it is never shown as within the limit.
+def test_debt_to_equity_without_equity_has_no_result():
+    text = "AED\nShort-term loan 100\nLong-term loan 0\nTotal equity (500)"
+    ratio = run(YEAR_2025 + text).ratios["debt_to_equity"]
+    assert (ratio.value, ratio.needs_review) == (None, None)
+
+
 def test_weaker_sample_step_by_step(process_now):
     """The values a person should see after each upload of the Al Noor Foods files."""
     case_id = new_case("Al Noor Foods LLC")
@@ -346,7 +373,7 @@ def test_weaker_sample_step_by_step(process_now):
         result = analysis_of(case_id)
         assert [ratio["value"] for ratio in result["ratios"]] == values
     review = [ratio["needs_review"] for ratio in result["ratios"]]
-    assert review == [True, True, True, True, None, None]
+    assert review == [True, True, True, True, False, None]
     assert result["figures"][0]["problem"] == (
         "Different amounts in 2-profit-and-loss.pdf page 1, 4-draft-summary.pdf page 1."
     )

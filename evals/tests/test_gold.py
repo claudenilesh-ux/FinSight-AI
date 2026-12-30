@@ -86,7 +86,6 @@ RATIO_VALUES = {
         "net_profit_margin": "13.33",
     },
 }
-NO_LIMIT_RATIOS = ["debt_to_equity", "net_profit_margin"]
 CLAIM_COUNTS = {
     "A-full": 8, "A-short": 6, "B-full": 8, "B-short": 4, "C-full": 8, "C-short": 4,
 }  # fmt: skip
@@ -373,9 +372,6 @@ def test_ratio_sources_hold_the_engine_values(items):
             assert value in numbers_in(text), f"{item['id']} ratio:{name}: {text}"
             if name in item["needs_review"]:
                 assert "Engine result: Needs review." in text, text
-            elif name in NO_LIMIT_RATIOS:
-                assert "Sample limit: none." in text, text
-                assert "Engine result: no sample limit." in text, text
             else:
                 assert "Engine result: within the limit." in text, text
 
@@ -515,6 +511,8 @@ def test_the_all_within_claim_cites_every_ratio_with_a_limit(items):
             "ratio:debt_service_coverage_with_new_loan",
             "ratio:current_ratio",
             "ratio:overdue_share",
+            "ratio:debt_to_equity",
+            "ratio:net_profit_margin",
         ]
         assert overview_claim["citations"] == with_limit, item["id"]
     assert found == 1  # B full is the only good full memo without Needs review
