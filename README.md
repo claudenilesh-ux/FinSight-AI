@@ -8,11 +8,11 @@ Built with FastAPI, PostgreSQL with pgvector, Redis, LangGraph and Angular.
 
 The companies and figures are fictional. The recordings use the built-in mock model, so they cost nothing to repeat and the agents answer faster than a real model would. Click a preview to open the full video.
 
-**1. From PDFs to checked ratios and cited answers** (1 minute). Open a case, upload the statements, follow a figure to its page, and ask the documents a question.
+**1. From PDFs to checked ratios and cited answers** (72 seconds). Open a case, upload the statements, follow a figure to its page, see how a figure is corrected by hand, open the knowledge graph, and ask the documents a question.
 
-[![Preview of the first video: a new case, the upload, the charts and ratios, and an answer with its source.](docs/demo/1-ratios-and-cited-answers.gif)](docs/demo/1-ratios-and-cited-answers.mp4)
+[![Preview of the first video: a new case, the upload, the charts and ratios, the window to correct a figure, the knowledge graph, and an answer with its source.](docs/demo/1-ratios-and-cited-answers.gif)](docs/demo/1-ratios-and-cited-answers.mp4)
 
-**2. A team of agents drafts the credit memo** (46 seconds). Three analysts work at the same time, then a risk analyst, a writer and a critic. A typed number is refused, and a person approves the memo.
+**2. A team of agents drafts the credit memo** (53 seconds). Three analysts work at the same time, then a risk analyst, a writer and a critic. A typed number is refused, and a person approves the memo.
 
 [![Preview of the second video: the agents' timeline, the draft memo, a refused edit and the approved memo.](docs/demo/2-multi-agent-memo.gif)](docs/demo/2-multi-agent-memo.mp4)
 

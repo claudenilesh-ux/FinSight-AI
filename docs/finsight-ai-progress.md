@@ -1315,7 +1315,6 @@ Evidence (cloud container, 2026-12-25): smoke 12 of 12 (the normal user can writ
 - Resume (spec 08b): LangGraph's checkpoint format is the library's: our tests check what it stores (no page text outside claims, no error messages), but a library upgrade must re-run them.
 - Interface: `index.html` names the first page of cases; if `PAGE_SIZE` in `app.ts` changes, the early answers are not used and the app is only slower.
 - Interface: the font adds 23 kB.
-- Interface: the demo videos and their previews in `docs/demo/` still show the look before 2026-12-29.
 - Multi-agent review: the "Running: <agents>" line was not seen in the real app with the mock, because a mock review ends in about 1.3 s and the panel polls every 2 s; the web unit tests cover it (verifier V1).
 - Multi-agent review: `test_the_runs_prompt_version_is_always_the_writers` takes about 14 s against the 20 s per-test limit; shorten its setup if CI gets slower, never raise the limit (verifier V2).
 - Multi-agent review: the critic does not check the run's deadline (it is plain Python and fast) (verifier V3).
