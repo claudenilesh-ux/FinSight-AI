@@ -110,7 +110,7 @@
       "value": 1.0
     },
     {
-      "detail": "41 of 41",
+      "detail": "47 of 47",
       "higher_is_better": true,
       "metric": "routing_accuracy",
       "pass_mark": 1.0,

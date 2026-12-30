@@ -243,7 +243,8 @@ def golden_id(entry: dict) -> str:
 
 @pytest.mark.parametrize("row", GOLDEN["routing"], ids=routing_id)
 def test_the_routing_eval_questions(row):
-    route = route_question(row["question"])
+    # The company name of the eval's case.
+    route = route_question(row["question"], "Dubai Star Trading LLC")
     assert route.kind == row["route"]
     assert route.ratios == row["ratios"]
 

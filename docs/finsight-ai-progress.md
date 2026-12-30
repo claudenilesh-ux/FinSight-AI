@@ -347,7 +347,7 @@ Spec `specs/06-ask-with-citations.md` (second half of roadmap Phase 6). Full age
 
 | Score | Mock result | Pass mark |
 |---|---|---|
-| Routing accuracy (22 routing questions + 17 golden + N1, N2; 4 rows added after the second PR 8 review) | 41 of 41 (1.0) | 1.0 |
+| Routing accuracy (28 routing questions + 17 golden + N1, N2; 4 rows added after the second PR 8 review, 6 with the repayment questions on 2026-12-30) | 47 of 47 (1.0) | 1.0 |
 | Citation accuracy (golden 17, case A) | 13 of 17 | ≥ 12 of 17 |
 | Citation validity | 17 of 17 sentences | 1.0 |
 | Faithfulness (numbers) | 17 of 17 sentences | 1.0 |
@@ -1162,6 +1162,12 @@ Spec `specs/17-manual-corrections.md`. Full process, because it changes which am
 - **Also fixed.** "Year ended 28 February 2024" and "six months ended 30 August 2025" stopped the analysis with an error, because the period's first day did not exist.
 
 Known gaps: a correction is for one year only, so trends do not use it; it cannot be linked to a page; earlier corrections are kept in the table but not shown on a screen; the History tab shows the amount, not the reason; an excluded document still cannot be accepted by hand; the memo agents see an entered figure only through the ratios; in the graph a long figure name can be cut with "…" next to "By hand" (the whole name is in the tooltip and the panel).
+
+## Repayment questions
+
+**Fixed 2026-12-30.** "Can it pay back loan withing 36 months?" searched the documents and found nothing, although the engine has the answer. Such questions now get debt service coverage, with and without the new loan, and a sentence on what these ratios do not show (`backend/rag/repayment.py`; no spec, a small fix). Tests: `test_repayment.py`, `test_routing.py`, `test_ratio_answers.py`, `test_ask.py`; ask eval: 6 new routing rows and one worked answer.
+
+Known gaps: only English; a question with any unknown word still searches the documents ("Can it realistically repay?"); the other plain questions shown next to the ratios, such as "Can it pay its bills over the next year?", still search the documents.
 
 ## Audit log of a case
 

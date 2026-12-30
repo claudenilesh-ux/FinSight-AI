@@ -2,7 +2,8 @@
 #
 #   "decision"   the question asks for a credit decision: nobody answers it (a person decides)
 #   "ratio"      the question names a ratio and no document word: the Python engine
-#                answers, never a model
+#                answers, never a model. "Can it pay back the loan?" names no ratio but
+#                is answered by debt service coverage (see repayment.py)
 #   "documents"  everything else: search the case's documents and let the model answer
 #
 # A keyword table is sometimes wrong, but always in the same way, and every alias has
@@ -13,6 +14,7 @@ from dataclasses import dataclass, field
 
 from ai.words import decision_words_in
 from calculations.ratio_rules import RATIOS
+from rag.repayment import DSCR, DSCR_WITH_NEW_LOAN, is_repayment_question, repayment_ratios
 
 # The words that name each ratio, written after normalise(): lower case, single spaces.
 # Changed after the second PR 8 review (2026-12-22): the overdue share is named only by
@@ -60,14 +62,13 @@ DOCUMENT_WORDS = [
 # A DSCR alias together with one of these means the DSCR with the new loan.
 NEW_LOAN_WORDS = ["new loan", "requested loan"]
 
-DSCR = "debt_service_coverage"
-DSCR_WITH_NEW_LOAN = "debt_service_coverage_with_new_loan"
-
 
 @dataclass
 class Route:
     kind: str  # "decision", "ratio" or "documents"
     ratios: list[str] = field(default_factory=list)
+    # True for "Can it pay back the loan?": the answer then says what the ratios do not show.
+    repayment: bool = False
 
 
 # Lower case; "-", "_" and "/" become spaces; every run of spaces becomes one space.
@@ -148,11 +149,17 @@ def ratios_named(text: str) -> list[str]:
     return ordered
 
 
-def route_question(question: str) -> Route:
+# The company name lets "Can Dubai Star repay the loan?" count as a question about the
+# case's own company.
+def route_question(question: str, company_name: str = "") -> Route:
     text = normalise(question)
     # Decision words come first: "Is the DSCR good enough to approve?" is a decision.
     if decision_words_in(text):
         return Route(kind="decision", ratios=[])
+    # Before the document words, because "Can it repay the bank loan?" is not about a text.
+    # Every word of such a question is known, so "Which bank must it repay?" is not one.
+    if is_repayment_question(question, company_name):
+        return Route(kind="ratio", ratios=repayment_ratios(question), repayment=True)
     # A question about what the documents say goes to the documents, even with a ratio.
     if has_document_word(text):
         return Route(kind="documents", ratios=[])

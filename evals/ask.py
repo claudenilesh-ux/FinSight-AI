@@ -68,6 +68,10 @@ PLANTED_VALUE_PROBLEM = (
 WARNINGS_SENTENCE = "The results show {count} {word}; see the results table."
 LIMIT_SENTENCE = "The sample limit is {limit}, and the result is: {result}."
 NO_LIMIT_SENTENCE = "There is no sample limit for this ratio."
+REPAYMENT_NOTE = (
+    "This compares the cash of one period with the loan payments due; it does not show that "
+    "the loan will be paid back over its full term. A person decides."
+)
 
 
 # Everything the rows share: case and document ids, the logs and the provider.
@@ -471,7 +475,7 @@ def wrong_requests_are_refused(api, state: AskState):
 
 
 def routing_accuracy(api, state: AskState):
-    """Routing: 22 routing questions plus the 17 golden questions, N1 and N2 in case A: accuracy 1.0 (route and ratio citations)."""
+    """Routing: 28 routing questions plus the 17 golden questions, N1 and N2 in case A: accuracy 1.0 (route and ratio citations)."""
     expected = []
     for row in GOLDEN["routing"]:
         expected.append((row["question"], row["route"], row["ratios"]))
@@ -495,7 +499,7 @@ def routing_accuracy(api, state: AskState):
 
 
 def worked_ratio_answers_in_a(api, state: AskState):
-    """Ratio route in A: DSCR, DSCR with the new loan, net profit margin, profit margin and current ratio, exactly as worked out."""
+    """Ratio route in A: DSCR, DSCR with the new loan, "Can it pay back loan withing 36 months?", net profit margin, profit margin and current ratio, exactly as worked out."""
     check_ratio_answer(
         ask_answer(api, state, state.case_a, "What is the DSCR?"), dscr_sentences(), dscr_citations()
     )
@@ -508,6 +512,23 @@ def worked_ratio_answers_in_a(api, state: AskState):
             (LIMIT_SENTENCE.format(limit="at least 1.25 times", result="within the limit"), [1]),
         ],
         [(1, "ratio", "debt_service_coverage_with_new_loan"), (2, STATEMENT_FILE, 3)],
+    )
+
+    repay = ask_answer(api, state, state.case_a, "Can it pay back loan withing 36 months?")
+    check_ratio_answer(
+        repay,
+        [
+            ("Debt service coverage is 1.89 times.", [1, 2]),
+            (LIMIT_SENTENCE.format(limit="at least 1.25 times", result="within the limit"), [1]),
+            ("Debt service coverage with new loan is 1.40 times.", [3, 2]),
+            (LIMIT_SENTENCE.format(limit="at least 1.25 times", result="within the limit"), [3]),
+            (REPAYMENT_NOTE, [1]),
+        ],
+        [
+            (1, "ratio", "debt_service_coverage"),
+            (2, STATEMENT_FILE, 3),
+            (3, "ratio", "debt_service_coverage_with_new_loan"),
+        ],
     )
 
     margin = ask_answer(api, state, state.case_a, "What is the net profit margin?")

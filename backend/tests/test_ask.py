@@ -39,6 +39,7 @@ from rag.ask import (
     keyword_only_message,
     not_searched_message,
 )
+from rag.ratio_answers import REPAYMENT_NOTE
 from test_documents import client, make_pdf, new_case, set_status, upload
 from validations.search import SearchAnswer
 
@@ -333,6 +334,27 @@ def test_a_ratio_question_is_answered_by_the_engine(indexed_case, use_provider, 
     assert answer["citations"][1]["page_number"] == 3
     assert answer["citations"][1]["text"] is None
     assert answer["model"] is None and answer["attempts"] == 0
+    assert provider.calls == 0
+    assert embedder.calls == 0
+
+
+# The case's own company name is known to the router, and no model is asked.
+@pytest.mark.parametrize(
+    "question", ["Can it pay back loan withing 36 months?", "Can Dubai Star repay the loan?"]
+)
+def test_a_repayment_question_is_answered_by_the_engine(
+    indexed_case, use_provider, use_embedder, question
+):
+    provider = use_provider(RecordingProvider(error=ProviderUnavailable("down")))
+    embedder = use_embedder(CountingEmbedder(error=ProviderUnavailable("down")))
+    answer = ask(indexed_case["case_id"], question)
+    assert answer["route"] == "ratio"
+    assert answer["status"] == "answered"
+    texts = []
+    for sentence in answer["sentences"]:
+        texts.append(sentence["text"])
+    assert "Debt service coverage is 1.89 times." in texts
+    assert REPAYMENT_NOTE in texts
     assert provider.calls == 0
     assert embedder.calls == 0
 

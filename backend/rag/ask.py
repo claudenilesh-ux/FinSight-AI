@@ -34,7 +34,7 @@ from audit import record_event
 from database.connection import DATABASE_DOWN, DATABASE_DOWN_ERRORS, engine
 from rag.answers import ASK_SOURCES, PROMPT_NAME, answer_from_documents, answer_parts
 from rag.ratio_answers import failed_sentence, processing_sentence, ratio_answer
-from rag.routing import route_question
+from rag.routing import Route, route_question
 from rag.search import search_case
 from routes.cases import analyse_case
 from validations.ask import Answer
@@ -227,7 +227,7 @@ def answer_event(answer: Answer) -> ServerSentEvent:
 
 # The engine's answer. Raises CaseDeleted when analyse_case answers 404.
 def ratio_outcome(
-    session: Session, case_id: UUID, question: str, ratio_names: list[str], trace_id: str
+    session: Session, case_id: UUID, question: str, route: Route, trace_id: str
 ) -> Outcome:
     try:
         analysis = analyse_case(case_id, session)
@@ -235,7 +235,7 @@ def ratio_outcome(
         if error.status_code != status.HTTP_404_NOT_FOUND:
             raise
         raise CaseDeleted() from None
-    sentences, citations = ratio_answer(analysis, ratio_names)
+    sentences, citations = ratio_answer(analysis, route.ratios, route.repayment)
     if not sentences:
         message = no_ratio_value_message(analysis.documents_processing, analysis.documents_failed)
         answer = make_answer(
@@ -426,13 +426,18 @@ def record_question(case_id: UUID, answer: Answer) -> None:
 # The events of one ask: "status" events, then exactly one "answer" event, or one
 # "error" event after an unexpected failure. Never a broken stream.
 def ask_events(
-    case_id: UUID, question: str, trace_id: str, provider: Provider, embedder: Embedder
+    case_id: UUID,
+    question: str,
+    trace_id: str,
+    provider: Provider,
+    embedder: Embedder,
+    company_name: str = "",
 ) -> Iterator[ServerSentEvent]:
     started = time.monotonic()
     session = None
     try:
         yield status_event("routing")
-        route = route_question(question)
+        route = route_question(question, company_name)
         try:
             if route.kind == "decision":
                 # No search, no embedding and no model: a person decides (hard rule 6).
@@ -442,7 +447,7 @@ def ask_events(
                 outcome = Outcome(answer)
             elif route.kind == "ratio":
                 session = Session(engine)
-                outcome = ratio_outcome(session, case_id, question, route.ratios, trace_id)
+                outcome = ratio_outcome(session, case_id, question, route, trace_id)
                 session.close()
                 session = None
             else:
