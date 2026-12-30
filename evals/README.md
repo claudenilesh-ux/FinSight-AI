@@ -76,6 +76,7 @@ For the first two suites, add an entry to the JSON file. Only the keys you write
 | `case` | Changes to the standard new case (AED 250,000, 36 months, 8%) |
 | `create_status` | Expected answer when the case must be refused, such as 422 |
 | `upload` | Sample file names, or `{"text": "AED\nRevenue 100"}` for a small made-up PDF |
+| `corrections` | Figures entered by hand after the uploads: `{"short_term_debt": {"amount": ..., "currency": ..., "period_end": ..., "reason": ...}}` (spec 17) |
 | `ratios`, `figures` | Expected amounts by name. `null` means there must be no value |
 | `needs_review` | Exactly the ratios that must be flagged |
 | `warnings` | How many warnings there must be |

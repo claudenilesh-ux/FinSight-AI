@@ -26,6 +26,7 @@ from agents.claims import (
     says_no_risks,
 )
 from audit import record_event
+from calculations.corrections import entered_sentence
 from database.connection import DbSession
 from database.tables import CaseRow, MemoApprovalRow, MemoRow, PageRow
 from rag.ratio_answers import failed_sentence, processing_sentence, warnings_sentence
@@ -115,6 +116,9 @@ def notes_for(analysis: Analysis) -> list[str]:
         notes.append(processing_sentence(analysis.documents_processing))
     if analysis.documents_failed > 0:
         notes.append(failed_sentence(analysis.documents_failed))
+    entered = entered_sentence(analysis.figures)
+    if entered is not None:
+        notes.append(entered)
     if len(analysis.warnings) > 0:
         notes.append(warnings_sentence(len(analysis.warnings)))
     return notes

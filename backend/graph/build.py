@@ -129,6 +129,7 @@ def make_figure_nodes(analysis: Analysis) -> list[FigureNode]:
             currency=figure.currency,
             year=figure.year,
             problem=figure.problem,
+            entered_by_analyst=figure.correction is not None,
         )
         nodes.append(node)
     return nodes

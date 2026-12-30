@@ -1,0 +1,130 @@
+<!-- The window to enter one figure by hand (spec 17). -->
+<dialog
+  #dialog
+  aria-labelledby="correct-figure"
+  (cancel)="keepOpenWhileBusy($event)"
+  (close)="windowClosed()"
+>
+  <header>
+    <h2 id="correct-figure">{{ name() }}</h2>
+    <button
+      type="button"
+      class="icon-only"
+      aria-label="Close"
+      [disabled]="busy() !== ''"
+      (click)="dialog.close()"
+    >
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
+    </button>
+  </header>
+
+  <p class="read">
+    @if (read().amount !== null) {
+      In the documents: {{ read().currency }} {{ read().amount | number: '1.2-2' }},
+      {{ read().filename }}, page&nbsp;{{ read().page_number }}
+    } @else {
+      In the documents: {{ read().problem }}
+    }
+  </p>
+
+  <form [formGroup]="form" (ngSubmit)="save()" novalidate>
+    <fieldset class="field">
+      <legend>Currency</legend>
+      <div class="segments">
+        @for (currency of ['AED', 'USD']; track currency) {
+          <label>
+            <input type="radio" formControlName="currency" [value]="currency" />
+            <span
+              ><strong>{{ currency }}</strong></span
+            >
+          </label>
+        }
+      </div>
+    </fieldset>
+
+    <div class="field">
+      <label for="figure-amount">Amount</label>
+      <div class="with-prefix">
+        <span aria-hidden="true">{{ form.controls.currency.value }}</span>
+        <input
+          id="figure-amount"
+          formControlName="amount"
+          autocomplete="off"
+          inputmode="text"
+          placeholder="1250000"
+          aria-describedby="figure-amount-hint figure-amount-error"
+          [attr.aria-invalid]="showError('amount')"
+        />
+      </div>
+      <p id="figure-amount-hint" class="hint">
+        The full amount, not in thousands.
+        @if (mayBeNegative()) {
+          Put a minus sign before a negative amount.
+        } @else {
+          No minus sign, also for payments.
+        }
+      </p>
+      <p id="figure-amount-error" class="error">
+        @if (showError('amount')) {
+          Enter an amount without commas, with up to 2 decimals.
+        }
+      </p>
+    </div>
+
+    <div class="field">
+      <label for="figure-date">{{ isBalanceSheet() ? 'As at' : 'Full year ended' }}</label>
+      <input
+        id="figure-date"
+        type="date"
+        formControlName="period_end"
+        min="2000-01-01"
+        max="2099-12-31"
+        aria-describedby="figure-date-hint figure-date-error"
+        [attr.aria-invalid]="showError('period_end')"
+      />
+      <p id="figure-date-hint" class="hint">
+        @if (isBalanceSheet()) {
+          The date of the balance sheet.
+        } @else {
+          Only the amount of a full year can be entered, not of a quarter or six months.
+        }
+      </p>
+      <p id="figure-date-error" class="error">
+        @if (showError('period_end')) {
+          Enter a date from 2000 to 2099.
+        }
+      </p>
+    </div>
+
+    <div class="field">
+      <label for="figure-reason">Reason</label>
+      <textarea
+        id="figure-reason"
+        formControlName="reason"
+        rows="3"
+        maxlength="500"
+        placeholder="Bank loan 300,000 + overdraft 50,000, note 12 on page 7"
+        aria-describedby="figure-reason-error"
+        [attr.aria-invalid]="showError('reason')"
+      ></textarea>
+      <p id="figure-reason-error" class="error">
+        @if (showError('reason')) {
+          Say where the amount comes from, in at least 3 characters.
+        }
+      </p>
+    </div>
+
+    <p role="alert" class="error">{{ error() }}</p>
+    <div class="actions">
+      @if (figure().correction !== null) {
+        <button type="button" class="undo" [disabled]="busy() !== ''" (click)="remove()">
+          {{ busy() === 'removing' ? 'Removing…' : 'Use the documents again' }}
+        </button>
+      }
+      <button type="button" [disabled]="busy() !== ''" (click)="dialog.close()">Cancel</button>
+      <button type="submit" class="primary" [disabled]="busy() !== ''">
+        {{ busy() === 'saving' ? 'Saving…' : 'Save' }}
+      </button>
+    </div>
+  </form>
+</dialog>

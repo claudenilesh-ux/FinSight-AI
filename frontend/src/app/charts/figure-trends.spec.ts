@@ -243,3 +243,16 @@ it('says how many documents are still being read or failed, in singular or plura
   expect(none.querySelector('.processing')).toBeNull();
   expect(none.querySelector('.failed')).toBeNull();
 });
+
+it('says that an entered figure is not in the chart, only when that figure is shown', () => {
+  const fixture = TestBed.createComponent(FigureTrends);
+  fixture.componentRef.setInput('trends', { ...EMPTY, figures: [REVENUE] });
+  fixture.componentRef.setInput('entered', ['principal_due']);
+  fixture.detectChanges();
+  expect(fixture.nativeElement.querySelector('.entered')).toBeNull();
+  fixture.componentRef.setInput('entered', ['principal_due', 'revenue']);
+  fixture.detectChanges();
+  expect(textOf(fixture.nativeElement.querySelector('.entered'))).toBe(
+    'Only amounts printed in the documents are shown here, not the ones you entered: Revenue.',
+  );
+});

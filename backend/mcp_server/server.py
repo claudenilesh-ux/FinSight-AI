@@ -170,6 +170,8 @@ def ratio_summary(ratio: dict) -> dict:
         "maximum": require(ratio, "maximum"),
         "needs_review": require(ratio, "needs_review"),
         "problem": require(ratio, "problem"),
+        # Figures of this ratio that the analyst entered by hand (spec 17).
+        "entered_figures": require(ratio, "entered_figures"),
     }
 
 

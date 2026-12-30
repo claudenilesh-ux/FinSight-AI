@@ -12,7 +12,7 @@ from calculations.loan import loan_payments
 from calculations.ratios import analyse
 from checks.document_checks import check_document
 from database.connection import DbSession
-from database.tables import CaseRow, DocumentRow, PageRow
+from database.tables import CaseRow, DocumentRow, FigureCorrectionRow, PageRow
 from pdf.figures import PageText
 from validations.cases import Case, CaseCreate
 from validations.results import Analysis, DocumentCheck
@@ -92,6 +92,18 @@ def list_case_documents(session: DbSession, case_id: UUID) -> list:
         .order_by(DocumentRow.uploaded_at, DocumentRow.id)
     )
     return list(session.execute(query))
+
+
+# The figures the analyst entered by hand that count now (spec 17), for this case only.
+def list_corrections(session: DbSession, case_id: UUID) -> list[FigureCorrectionRow]:
+    query = (
+        select(FigureCorrectionRow)
+        .where(
+            FigureCorrectionRow.case_id == case_id, FigureCorrectionRow.removed_at.is_(None)
+        )
+        .order_by(FigureCorrectionRow.figure_name)
+    )
+    return list(session.scalars(query))
 
 
 # The pages of the given documents, grouped by document id.
@@ -189,18 +201,23 @@ def analyse_case(case_id: UUID, session: DbSession) -> Analysis:
     # Step 1: get the case. This stops with a 404 error if it does not exist.
     case = get_case(case_id, session)
 
-    # Step 2: read the case's document list, once. Together with the case it says whether
-    # the saved analysis is still right (spec 15a). Only if not, work it out again.
+    # Step 2: read the case's document list and the figures entered by hand, each once.
+    # Together with the case they say whether the saved analysis is still right (spec 15a).
+    # Only if not, work it out again, from these same two lists: reading the corrections
+    # a second time could save an analysis under the wrong fingerprint (spec 17, R10).
     documents = list_case_documents(session, case_id)
+    corrections = list_corrections(session, case_id)
 
     def work_out() -> Analysis:
-        return work_out_analysis(session, case, documents)
+        return work_out_analysis(session, case, documents, corrections)
 
-    return saved_or_new(case_id, fingerprint_of(case, documents), work_out)
+    return saved_or_new(case_id, fingerprint_of(case, documents, corrections), work_out)
 
 
 # Read the pages and calculate everything.
-def work_out_analysis(session: DbSession, case: CaseRow, documents: list) -> Analysis:
+def work_out_analysis(
+    session: DbSession, case: CaseRow, documents: list, corrections: list
+) -> Analysis:
     # Step 3: work out what the new loan costs.
     new_loan = loan_payments(
         case.requested_amount, case.currency, case.loan_months, case.interest_rate
@@ -209,8 +226,8 @@ def work_out_analysis(session: DbSession, case: CaseRow, documents: list) -> Ana
     # Step 4: keep the usable pages.
     case_pages = usable_case_pages(session, case, documents)
 
-    # Step 5: find the figures and calculate the ratios.
-    analysis = analyse(case_pages.pages, new_loan, case_pages.checks)
+    # Step 5: find the figures, put the entered ones in their place, and calculate the ratios.
+    analysis = analyse(case_pages.pages, new_loan, case_pages.checks, corrections)
 
     # Step 6: say how many documents are not included, and why:
     # still being read, or failed. These counts come from the list of step 2.

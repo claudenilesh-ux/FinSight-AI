@@ -74,8 +74,9 @@ RULES_HASH = hash_of_rules(BACKEND)
 
 
 # The hash of everything the analysis depends on.
-#   documents  the case's documents, as list_case_documents in routes/cases.py gives them
-def fingerprint_of(case, documents: list) -> str:
+#   documents    the case's documents, as list_case_documents in routes/cases.py gives them
+#   corrections  the figures entered by hand, as list_corrections there gives them
+def fingerprint_of(case, documents: list, corrections: list) -> str:
     parts = [
         RULES_HASH,
         str(case.id),
@@ -90,6 +91,11 @@ def fingerprint_of(case, documents: list) -> str:
         parts.append(
             [str(document.id), document.filename, document.status, str(document.processed_at)]
         )
+    # A saved correction never changes: another one has another id (spec 17).
+    correction_ids = []
+    for correction in corrections:
+        correction_ids.append(str(correction.id))
+    parts.append(correction_ids)
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 

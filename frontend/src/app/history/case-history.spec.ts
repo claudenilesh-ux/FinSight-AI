@@ -138,6 +138,17 @@ it.each([
   ['memo_edited', null, 'Memo edited'],
   ['memo_approved', 'Sara', 'Memo approved by Sara'],
   ['memo_rejected', 'Omar', 'Memo rejected by Omar'],
+  [
+    'figure_corrected',
+    'short_term_debt: AED 1,150.00',
+    'Figure entered by hand: Short term debt (AED 1,150.00)',
+  ],
+  ['figure_corrected', null, 'Figure entered by hand'],
+  [
+    'correction_removed',
+    'short_term_debt',
+    'Figure from the documents used again: Short term debt',
+  ],
   ['some_new_action', '<b>raw</b>', 'Other action'],
 ])('shows %s (%s) as "%s"', (action, detail, label) => {
   const { fixture, api, panel } = setUp();

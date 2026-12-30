@@ -64,6 +64,9 @@
       </div>
     }
 
+    @if (enteredNote(); as note) {
+      <p class="note entered">{{ note }}</p>
+    }
     @if (processingNote(); as note) {
       <p role="status" class="note processing">{{ note }}</p>
     }

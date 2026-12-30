@@ -460,15 +460,17 @@ def get_ratios(session: Session, context: RunContext, arguments: NoArguments) ->
             value = with_unit(ratio.value, ratio.unit)
             with_value = with_value + 1
         pages = figure_pages_of(analysis, rule.name)
-        ratios.append(
-            {
-                "name": rule.name,
-                "value": value,
-                "limit": limit_words(ratio),
-                "result": result_words(ratio),
-                "figure_pages": pages,
-            }
-        )
+        shown = {
+            "name": rule.name,
+            "value": value,
+            "limit": limit_words(ratio),
+            "result": result_words(ratio),
+            "figure_pages": pages,
+        }
+        # These have no page, so say that the list of pages is not everything (spec 17).
+        if len(ratio.entered_figures) > 0:
+            shown["entered_by_analyst"] = ratio.entered_figures
+        ratios.append(shown)
         known.append(
             {
                 "name": rule.name,

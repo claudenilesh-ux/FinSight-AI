@@ -2,7 +2,16 @@
 
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { httpResource } from '@angular/common/http';
-import { Component, computed, inject, input, linkedSignal, output, untracked } from '@angular/core';
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
 import {
@@ -19,6 +28,7 @@ import {
 import { failedMessage, tryAgainMessage } from '../api/try-again';
 import { CaseCharts } from '../charts/case-charts';
 import { FigureTrends } from '../charts/figure-trends';
+import { CorrectFigure } from './correct-figure';
 import { failedText, processingText } from './document-notes';
 import { limitText, titleOf, valueText } from './ratio-text';
 
@@ -76,7 +86,7 @@ function stage(document: CaseDocument) {
 }
 
 @Component({
-  imports: [CaseCharts, DecimalPipe, FigureTrends, NgTemplateOutlet],
+  imports: [CaseCharts, CorrectFigure, DecimalPipe, FigureTrends, NgTemplateOutlet],
   selector: 'app-case-analysis',
   styleUrl: './case-analysis.css',
   templateUrl: './case-analysis.html',
@@ -103,9 +113,13 @@ export class CaseAnalysis {
     return parts.join(' ');
   });
 
+  // Counts up to ask for the results again, see corrected().
+  private readonly askAgain = signal(0);
+
   // The API does all the arithmetic. This component only shows the results.
   // They load again whenever documentsKey changes.
   protected readonly analysis = httpResource<Analysis>(() => {
+    this.askAgain();
     this.documentsKey(); // Reading the key here makes the results load again when it changes.
     // untracked() reads the list without watching it, so a new list alone loads nothing.
     // The case id is in the key too, so another case still loads its own results.
@@ -131,19 +145,40 @@ export class CaseAnalysis {
     failedMessage('Trends could not be loaded.', this.trends.error(), ''),
   );
 
+  // The figure whose window is open, or null.
+  protected readonly correcting = signal<Figure | null>(null);
+  // Counts the figures entered or taken back, so everything about the old results goes away.
+  private readonly corrections = signal(0);
+  // Changes whenever the results change: another document list, or a figure entered by hand.
+  private readonly resultsKey = computed(() => `${this.documentsKey()} ${this.corrections()}`);
+
+  // The names of the figures entered by hand.
+  protected readonly entered = computed(() => {
+    const names: string[] = [];
+    if (this.analysis.hasValue()) {
+      for (const figure of this.analysis.value().figures) {
+        if (figure.correction !== null) {
+          names.push(figure.name);
+        }
+      }
+    }
+    return names;
+  });
+  protected readonly caseId = computed(() => this.documents()[0].case_id);
+
   // A linkedSignal goes back to its start value when its "source" changes.
   // When the results load again (another case, an upload, a delete, or a document that
-  // became ready or failed), both of these are emptied: no old explanation stays next to
+  // became ready or failed, or a figure entered by hand), both of these are emptied: no old explanation stays next to
   // new numbers. A poll that changes nothing keeps them.
 
   // The ratio being explained right now, or null. Only one runs at a time.
   protected readonly explaining = linkedSignal<string, string | null>({
-    source: this.documentsKey,
+    source: this.resultsKey,
     computation: () => null,
   });
   // The explanation shown under its row, or null when there is none.
   protected readonly shown = linkedSignal<string, ShownExplanation | null>({
-    source: this.documentsKey,
+    source: this.resultsKey,
     computation: () => null,
   });
 
@@ -175,7 +210,7 @@ export class CaseAnalysis {
     this.explaining.set(ratio.name);
 
     // Remember the documents now: if the results load again while we wait, the answer is old.
-    const key = this.documentsKey();
+    const key = this.resultsKey();
     const caseId = this.documents()[0].case_id;
     let answer: Explanation | null = null;
     let failure = '';
@@ -188,11 +223,35 @@ export class CaseAnalysis {
     }
 
     // The results were loaded again in the meantime: show nothing about the old ones.
-    if (this.documentsKey() !== key) {
+    if (this.resultsKey() !== key) {
       return;
     }
     this.explaining.set(null);
     this.shown.set({ ratio: ratio.name, answer, failure });
+  }
+
+  // A figure was entered or taken back. The old results stay on the screen until the new
+  // ones arrive, so the page does not jump.
+  protected corrected() {
+    this.corrections.update((count) => count + 1);
+    // reload() does nothing while results are still loading, and those were worked out before
+    // this change. A new request then replaces the one that is on its way.
+    if (!this.analysis.reload()) {
+      this.askAgain.update((count) => count + 1);
+    }
+  }
+
+  // The word on a figure's button.
+  protected correctLabel(figure: Figure) {
+    if (figure.correction !== null) {
+      return 'Edit';
+    }
+    return figure.amount === null ? 'Enter' : 'Correct';
+  }
+
+  // "short term debt, principal due"
+  protected namesText(names: string[]) {
+    return names.join(', ').replaceAll('_', ' ');
   }
 
   // The explanation for one ratio, or null if this row has none to show.
@@ -219,10 +278,13 @@ export class CaseAnalysis {
   }
 
   // The sources in one line, such as '1-balance-sheet.pdf, page 1, notes.pdf, page 3'.
-  protected sourcesText(answer: Explanation) {
+  protected sourcesText(answer: Explanation, ratio: Ratio) {
     const parts: string[] = [];
     for (const source of answer.sources) {
       parts.push(`${source.filename}, page ${source.page_number}`);
+    }
+    if (ratio.entered_figures.length > 0) {
+      parts.push(`entered by the analyst: ${this.namesText(ratio.entered_figures)}`);
     }
     return parts.join(', ');
   }

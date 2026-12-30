@@ -1,6 +1,6 @@
 # The shape of the results we send back: figures, ratios and warnings.
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -34,6 +34,16 @@ class Figure(BaseModel):
     filename: str | None = None
     page_number: int | None = None
     problem: str | None = None
+    # Set when an analyst entered this figure by hand (spec 17). It then has no document.
+    correction: "FigureCorrection | None" = None
+
+
+# Why a figure was entered by hand, and what the documents say about it.
+class FigureCorrection(BaseModel):
+    reason: str
+    created_at: datetime
+    # The figure exactly as it was read from the documents: found, missing or unclear.
+    read: Figure
 
 
 # One calculated result, such as the current ratio, and how it compares with its limit.
@@ -48,6 +58,8 @@ class Ratio(BaseModel):
     maximum: Decimal | None = None
     # None means "not checked": there is no limit, or no value to compare with it.
     needs_review: bool | None = None
+    # The figures of this ratio that an analyst entered by hand (spec 17).
+    entered_figures: list[str] = []
 
 
 # What we checked about one uploaded document before using it.

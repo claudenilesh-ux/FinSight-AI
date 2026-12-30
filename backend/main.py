@@ -47,6 +47,7 @@ from routes.ask import router as ask_router
 from routes.audit import router as audit_router
 from routes.cases import router as cases_router
 from routes.common import database_down_answer, validation_error_answer
+from routes.corrections import router as corrections_router
 from routes.documents import router as documents_router
 from routes.explanations import router as explanations_router
 from routes.graph import router as graph_router
@@ -112,6 +113,8 @@ app.include_router(trends_router)
 # Spec 13b: the knowledge graph of a case.
 app.include_router(graph_router)
 app.include_router(documents_router)
+# Spec 17: figures the analyst enters by hand.
+app.include_router(corrections_router)
 app.include_router(explanations_router)
 app.include_router(search_router)
 app.include_router(ask_router)

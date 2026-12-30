@@ -58,7 +58,7 @@ def targets_of(graph: CaseGraph, source_id: str, edge_kind: str) -> list[str]:
     return targets
 
 
-# The page a figure was taken from, or None (missing, unclear, or the new loan).
+# The page a figure was taken from, or None (missing, unclear, entered by hand, or the new loan).
 def page_of_figure(graph: CaseGraph, figure: FigureNode, nodes: dict) -> PageNode | None:
     page_ids = targets_of(graph, figure.id, "found_on")
     if len(page_ids) == 0:
@@ -79,6 +79,7 @@ def source_figure(figure: FigureNode, page: PageNode | None) -> SourceFigure:
         currency=figure.currency,
         filename=filename,
         page_number=page_number,
+        entered_by_analyst=figure.entered_by_analyst,
     )
 
 

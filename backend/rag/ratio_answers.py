@@ -10,6 +10,7 @@
 # (third PR 8 review, 2026-12-22; before, it was silently left out):
 #   "Debt service coverage could not be calculated from this case's documents."
 #                                                   cites that ratio
+# A ratio with figures entered by hand gets one more sentence after A and B (spec 17).
 # Then, each only when its count is above 0 (all cite citation 1, the first ratio):
 #   "1 document is still being read; its figures are not included yet."
 #   "1 document could not be read; its figures are not included."
@@ -17,6 +18,7 @@
 # (The two document sentences were added after the PR 8 review, 2026-12-22.)
 
 from ai.explanations import describe_limit, describe_result, with_unit
+from calculations.corrections import names_in_words
 from calculations.ratio_rules import RATIOS
 from validations.ask import AnswerSentenceOut, Citation
 from validations.results import Analysis, Figure, Ratio
@@ -101,6 +103,12 @@ def limit_sentence(ratio: Ratio) -> str:
     return f"The sample limit is {limit_words}, and the result is: {describe_result(ratio)}."
 
 
+# "It uses figures entered by the analyst, not read from a document: short term debt."
+def entered_figures_sentence(ratio: Ratio) -> str:
+    names = names_in_words(ratio.entered_figures)
+    return f"It uses figures entered by the analyst, not read from a document: {names}."
+
+
 # Builds the answer's sentences and citations. Citations are numbered from 1 in the order
 # they are first used; a page that is already cited keeps its first number.
 # Returns two empty lists when none of the ratios has a value.
@@ -128,7 +136,8 @@ def ratio_answer(
 
         value_citations = [ratio_number]
         for figure in figures_of(analysis, ratio_name):
-            # The new loan's payments are worked out, not read from a page.
+            # The new loan's payments are worked out, and a figure entered by hand has no
+            # page either.
             if figure.document_id is None or figure.page_number is None:
                 continue
             page_key = (figure.document_id, figure.page_number)
@@ -149,6 +158,9 @@ def ratio_answer(
 
         sentences.append(AnswerSentenceOut(text=value_sentence(ratio), citations=value_citations))
         sentences.append(AnswerSentenceOut(text=limit_sentence(ratio), citations=[ratio_number]))
+        if len(ratio.entered_figures) > 0:
+            text = entered_figures_sentence(ratio)
+            sentences.append(AnswerSentenceOut(text=text, citations=[ratio_number]))
 
     # The analyst must know when the value may change: documents still being read, or
     # left out because they failed (counted by analyse_case).

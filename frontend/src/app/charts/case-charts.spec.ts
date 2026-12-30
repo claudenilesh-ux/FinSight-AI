@@ -14,6 +14,7 @@ const COVERAGE: Ratio = {
   minimum: '1.25',
   maximum: null,
   needs_review: true,
+  entered_figures: [],
 };
 
 const CASH: Chart = {

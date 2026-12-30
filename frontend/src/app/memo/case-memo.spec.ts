@@ -1065,6 +1065,33 @@ describe('CaseMemo', () => {
 
   // ---------- Edit, approve, reject ----------
 
+  // The API writes this citation itself and would refuse it (spec 17).
+  it('does not send back the citation of a figure entered by hand', async () => {
+    const entered = {
+      ...MEMO.citations[0],
+      number: 5,
+      kind: 'figure' as const,
+      label: 'Entered by the analyst: revenue',
+    };
+    const findings = MEMO.sections[2];
+    const claim = { ...findings.claims[0], citations: [4, 5] };
+    await openWithMemo({
+      ...MEMO,
+      sections: [MEMO.sections[0], MEMO.sections[1], { ...findings, claims: [claim] }],
+      citations: [...MEMO.citations, entered],
+    });
+    expect(panel().textContent).toContain('Entered by the analyst: revenue');
+    typeInto(reviewerBox(), 'Layla');
+    buttonNamed('Edit').click();
+    fixture.detectChanges();
+    buttonNamed('Save').click();
+    fixture.detectChanges();
+    const put = http.expectOne({ method: 'PUT', url: MEMO_A });
+    expect(put.request.body.sections[2].claims[0].citations).toEqual([
+      { document_id: 'doc-1', page: 3 },
+    ]);
+  });
+
   it('sends the exact edit body and shows the new version', async () => {
     await openWithMemo();
     typeInto(reviewerBox(), '  Layla  ');

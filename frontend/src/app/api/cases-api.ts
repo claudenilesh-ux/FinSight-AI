@@ -102,6 +102,26 @@ export interface Figure {
   filename: string | null;
   page_number: number | null;
   problem: string | null;
+  /** Set when the analyst entered this figure by hand (spec 17). It then has no document. */
+  correction: FigureCorrection | null;
+}
+
+// Why a figure was entered by hand, and what the documents say about it.
+export interface FigureCorrection {
+  reason: string;
+  created_at: string;
+  /** The same figure as it was read from the documents. */
+  read: Figure;
+}
+
+// What we send to enter one figure by hand.
+export interface CorrectionIn {
+  /** A string, because a JavaScript number cannot hold every money value exactly. */
+  amount: string;
+  currency: 'AED' | 'USD';
+  /** 'YYYY-MM-DD': the day of a balance sheet figure, or the last day of the full year. */
+  period_end: string;
+  reason: string;
 }
 
 // One calculated ratio and how it compares with its limit.
@@ -117,6 +137,8 @@ export interface Ratio {
   maximum: string | null;
   /** null when nothing was compared: no limit, or no value. */
   needs_review: boolean | null;
+  /** The figures of this ratio that the analyst entered by hand (spec 17). */
+  entered_figures: string[];
 }
 
 // One piece of a bar, such as the interest inside all loan payments.
@@ -250,6 +272,8 @@ export interface FigureNode {
   currency: string | null;
   year: number | null;
   problem: string | null;
+  /** True when the analyst entered it by hand (spec 17). It then has no page. */
+  entered_by_analyst: boolean;
 }
 
 // One ratio of the analysis.
@@ -530,7 +554,8 @@ export interface MemoDecision {
 // One citation of a memo, numbered from 1 for the whole memo.
 export interface MemoCitation {
   number: number;
-  kind: 'document' | 'ratio' | 'case';
+  /** 'figure': a figure the analyst entered by hand. The API adds it by itself (spec 17). */
+  kind: 'document' | 'ratio' | 'case' | 'figure';
   /** "Ratio: debt service coverage", "Case: loan request" or "<filename>, page <n>". */
   label: string;
   document_id: string | null;
@@ -685,6 +710,16 @@ export class CasesApi {
       `/api/cases/${caseId}/ratios/${ratioName}/explanation`,
       null,
     );
+  }
+
+  // Enter one figure by hand, or change an earlier entry (spec 17).
+  saveCorrection(caseId: string, figureName: string, correction: CorrectionIn) {
+    return this.http.put<unknown>(`/api/cases/${caseId}/corrections/${figureName}`, correction);
+  }
+
+  // Use the figure from the documents again.
+  removeCorrection(caseId: string, figureName: string) {
+    return this.http.delete<void>(`/api/cases/${caseId}/corrections/${figureName}`);
   }
 
   // How each figure moved over the years of the statements (spec 13a).

@@ -55,6 +55,7 @@ RATIO = {
     "minimum": "1.20",
     "maximum": None,
     "needs_review": False,
+    "entered_figures": [],
 }
 ANALYSIS = {
     "documents": [],
@@ -308,6 +309,7 @@ def test_ratios_answer_passes_the_values_on_unchanged():
             "minimum": "1.20",
             "maximum": None,
             "needs_review": False,
+            "entered_figures": [],
             "problem": None,
         }
     ]

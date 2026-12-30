@@ -183,7 +183,7 @@ def test_each_node_kind_has_exactly_its_fields():
             "id", "kind", "document_id", "filename", "document_type", "use_for_calculations",
         },
         "page": {"id", "kind", "document_id", "filename", "page_number"},
-        "figure": {"id", "kind", "name", "status", "amount", "currency", "year", "problem"},
+        "figure": {"id", "kind", "name", "status", "amount", "currency", "year", "problem", "entered_by_analyst"},
         "ratio": {
             "id", "kind", "name", "value", "unit", "minimum", "maximum", "needs_review", "problem",
         },
@@ -474,6 +474,7 @@ def test_sources_of_the_current_ratio():
                 "currency": "AED",
                 "filename": "statement.pdf",
                 "page_number": 1,
+                "entered_by_analyst": False,
             },
             {
                 "name": "total_current_liabilities",
@@ -482,6 +483,7 @@ def test_sources_of_the_current_ratio():
                 "currency": "AED",
                 "filename": "statement.pdf",
                 "page_number": 1,
+                "entered_by_analyst": False,
             },
         ],
         "documents": [{"document_id": str(STATEMENT_ID), "filename": "statement.pdf"}],

@@ -115,7 +115,12 @@ def start_of_period(end: date, months: int) -> date:
     while month < 1:
         month = month + 12
         year = year - 1
-    return date(year, month, next_day.day)
+    start = make_date(next_day.day, month, year)
+    if start is None:
+        # That day does not exist, for example 29 February 2023. This happens when a period
+        # ends just before the end of a month. Start on the first day of the next month.
+        start = date(year, month + 1, 1)
+    return start
 
 
 # Read the day, month and year of a match of the DATE pattern.

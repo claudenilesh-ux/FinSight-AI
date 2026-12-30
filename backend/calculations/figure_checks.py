@@ -19,6 +19,10 @@ FREQUENCY_WORDS = {
 }
 
 
+# The only figure that comes from the loan request, not from the company's statements.
+LOAN_FIGURE = "new_loan_payments"
+
+
 # The different years of some figures, oldest first. Figures without a year are left out.
 def find_different_years(figures: list[Figure]) -> list[int]:
     # A set keeps each different value only once.
@@ -50,23 +54,24 @@ def describe_period(period: Period) -> str:
 # Check that the figures of one ratio belong to periods that fit together.
 # Returns the problem in one sentence, or None if the periods fit.
 def check_periods(needed: list[Figure]) -> str | None:
-    # The new loan does not come from a document. It covers its first 12 months.
-    from_documents = []
+    # The new loan has no period: it covers its first 12 months. Every other figure needs
+    # one, whether it was read from a document or entered by the analyst (spec 17).
+    from_statements = []
     for figure in needed:
-        if figure.document_id is not None:
-            from_documents.append(figure)
+        if figure.name != LOAN_FIGURE:
+            from_statements.append(figure)
 
     # Step 1: every figure needs a period we could read.
     unclear = []
-    for figure in from_documents:
+    for figure in from_statements:
         if not is_established(figure.period):
             unclear.append(figure.name.replace("_", " "))
     if unclear:
         return f"The reporting period is not clear for: {', '.join(unclear)}."
 
     # Step 2: all the periods must match the first one.
-    for figure in from_documents[1:]:
-        first = from_documents[0]
+    for figure in from_statements[1:]:
+        first = from_statements[0]
         if why_periods_differ(first.period, figure.period) is not None:
             return (
                 "The figures cover different periods: "
@@ -75,9 +80,9 @@ def check_periods(needed: list[Figure]) -> str | None:
             )
 
     # Step 3: the new loan's payments are for a full year, so the rest must be yearly too.
-    uses_new_loan = len(from_documents) < len(needed)
+    uses_new_loan = len(from_statements) < len(needed)
     if uses_new_loan:
-        for figure in from_documents:
+        for figure in from_statements:
             is_flow = figure.period.measurement == "period"
             if is_flow and figure.period.frequency != "annual":
                 return "The new loan payments cover a full year, but the other figures do not."

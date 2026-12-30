@@ -36,6 +36,12 @@ Every figure links to its source file and page. When two files disagree, the app
 
 ![Table of figures with amounts, years and source links. Revenue shows a message that two PDFs contain different amounts.](docs/screenshots/figures-and-sources.png)
 
+When a figure is missing, unclear or wrong, the analyst can enter it by hand with a reason (see "Correct a figure by hand" below):
+
+![The window "Short term debt" over the figures table. It says "More than one line of this debt in statements-2025.pdf page 1." and asks for the currency, the amount, the date and a reason.](docs/screenshots/enter-figure.png)
+
+![Table of figures. Short term debt is AED 180,000.00 with "Entered by the analyst", the reason, and what the documents said.](docs/screenshots/figure-entered.png)
+
 A source link opens the document's text in a panel at the side, so the results stay in view. Escape or Close returns to the link:
 
 ![The Analysis tab with a side panel open at the right, showing the text of the source PDF.](docs/screenshots/source-panel.png)
@@ -197,6 +203,18 @@ Upload `samples/dubai-star-annual-report-2025.pdf`: Dubai Star's 2025 figures la
 - "Bank borrowings" and "Term loans" as short-term or long-term debt, by the section they stand in.
 
 What is not clear stays "unclear" instead of being guessed: two different days above the years, two lines of the same debt, other borrowing that could not be placed, or another currency. Only AED and USD are read.
+
+## Correct a figure by hand (spec 17)
+
+FinSight does not guess: a company with two short-term loans gets "unclear", and published statements often leave out the figures the cash ratios need. The analyst can then enter the amount:
+
+1. Under **Figures used**, press **Enter** (nothing clear was found) or **Correct** (the figure was read wrongly).
+2. Give the currency, the full amount (not in thousands), the date and a reason of at least 3 characters.
+3. Save. The ratios, charts and warnings are calculated again. **Edit**, then **Use the documents again**, takes the entry back.
+
+An entered figure never looks like one that was read. The figures table, each ratio that uses it, the answers, the knowledge graph and the memo all say that the analyst entered it, and the History tab keeps every entry and undo. It gets the same checks as any figure: an amount for another year or in another currency gives no ratio. "Over the years" keeps showing only what the statements say.
+
+The API: `PUT` and `DELETE /cases/<id>/corrections/<figure name>`. After pulling this version, run `alembic upgrade head` in `backend` and start the API and the worker again.
 
 ## Read a scanned statement (OCR, spec 03a)
 

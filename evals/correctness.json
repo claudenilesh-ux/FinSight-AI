@@ -159,5 +159,25 @@
     "needs_review": [],
     "figures": {"revenue": "4200000", "short_term_debt": "180000", "long_term_debt": "700000"},
     "warnings": 0
+  },
+  {
+    "name": "two loans added up by the analyst (spec 17)",
+    "upload": [{"text": "Dubai Star Trading LLC\nStatement of financial position\nAs at 31 December 2025\nAED\nShort-term loan 100\nBank overdraft 50\nLong-term loan 200\nTotal equity 500"}],
+    "corrections": {"short_term_debt": {"amount": "150", "currency": "AED", "period_end": "2025-12-31", "reason": "Added up from the notes"}},
+    "ratios": {"debt_to_equity": "0.70"},
+    "figures": {"short_term_debt": "150"},
+    "needs_review": [],
+    "warnings": 1
+  },
+  {
+    "name": "cash cover with the figures the statement leaves out (spec 17)",
+    "upload": [{"text": "Dubai Star Trading LLC\nStatement of cash flows\nYear ended 31 December 2025\nAED\nNet cash from operating activities 900\nInterest paid 100"}],
+    "corrections": {
+      "maintenance_spending": {"amount": "200", "currency": "AED", "period_end": "2025-12-31", "reason": "Added up from the notes"},
+      "principal_due": {"amount": "300", "currency": "AED", "period_end": "2025-12-31", "reason": "Added up from the notes"},
+      "interest_due": {"amount": "100", "currency": "AED", "period_end": "2025-12-31", "reason": "Added up from the notes"}
+    },
+    "ratios": {"debt_service_coverage": "2.00"},
+    "warnings": 1
   }
 ]

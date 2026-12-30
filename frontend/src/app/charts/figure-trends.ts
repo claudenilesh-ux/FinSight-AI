@@ -149,6 +149,8 @@ function sourcesText(points: TrendPoint[]) {
 })
 export class FigureTrends {
   readonly trends = input.required<CaseTrends>();
+  /** The names of the figures the analyst entered by hand. They are not in the trends. */
+  readonly entered = input<string[]>([]);
 
   // The block is shown only when there is something to show: no empty frame.
   protected readonly hasContent = computed(() => {
@@ -173,6 +175,19 @@ export class FigureTrends {
     return views;
   });
 
+  // Which of the figures shown here were entered by hand, so nobody expects to see them.
+  protected readonly enteredNote = computed(() => {
+    const names: string[] = [];
+    for (const figure of this.trends().figures) {
+      if (this.entered().includes(figure.name)) {
+        names.push(titleOf(figure.name));
+      }
+    }
+    if (names.length === 0) {
+      return '';
+    }
+    return `Only amounts printed in the documents are shown here, not the ones you entered: ${names.join(', ')}.`;
+  });
   protected readonly processingNote = computed(() =>
     processingText(this.trends().documents_processing),
   );
