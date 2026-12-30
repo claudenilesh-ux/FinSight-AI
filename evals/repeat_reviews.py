@@ -30,11 +30,12 @@ from multi_agent import NO_RISKS_TEXT, CUT_NUMBER, MultiAgentState, document_tex
 from real_model import real_model_provider
 
 from agents.claims import Facts, check_section, page_number_problems, risks_in_words
-from agents.ready_claims import limit_claim, loan_claim
+from agents.ready_claims import loan_claim
 from agents.review_agents import AGENT_PROMPTS, CRITIC_ROUNDS, WRITER_ANSWER_TOKENS, WRITER_CONTEXT_TOKENS
 from agents.review_loop import MemoDraft, check_draft_shape
 from agents.review_prompts import build_writer_data
 from ai.gateway import ANSWER_CHECK_FAILED, ModelOutputError, ModelQuotaUsedUpError, generate
+from ai.ratio_sentences import limit_claim
 from validations.results import Analysis
 
 DEFAULT_REPEATS = 5

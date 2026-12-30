@@ -123,6 +123,7 @@ RATIOS = [
         unit="times",
         needs=["short_term_debt", "long_term_debt", "total_equity"],
         top_and_bottom=debt_to_equity,
+        maximum=Decimal("2.00"),
     ),
     RatioRule(
         name="net_profit_margin",
@@ -131,5 +132,6 @@ RATIOS = [
         unit="percent",
         needs=["net_profit", "revenue"],
         top_and_bottom=net_profit_margin,
+        minimum=Decimal("5"),
     ),
 ]

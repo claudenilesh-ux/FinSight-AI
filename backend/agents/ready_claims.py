@@ -6,18 +6,11 @@
 # ratios have a value and a limit, so it writes sentences that pass every check. Only
 # names are in them; Python fills in the numbers later, as for every other claim.
 
-from agents.claims import label_words
 from ai.explanations import describe_limit
+from ai.ratio_sentences import ratio_section_claims, value_claim
 
-# A memo section has at most 4 claims; the overview starts with the loan request.
-MOST_RATIO_CLAIMS = 4
+# The overview starts with the loan request, then the ratios that matter most.
 MOST_OVERVIEW_RATIOS = 2
-
-
-# "debt_to_equity" -> "Debt to equity"
-def ratio_label(name: str) -> str:
-    label = " ".join(label_words(name))
-    return label[0].upper() + label[1:]
 
 
 def loan_claim(has_loan_months: bool) -> dict:
@@ -28,21 +21,6 @@ def loan_claim(has_loan_months: bool) -> dict:
             "over {case:loan_months}."
         )
     return {"template": template, "citations": [{"case": "loan_request"}]}
-
-
-# The ratio's value only.
-def value_claim(name: str) -> dict:
-    template = f"{ratio_label(name)} is {{ratio:{name}}}."
-    return {"template": template, "citations": [{"ratio": name}]}
-
-
-# The ratio's value, its sample limit and the engine's result.
-def limit_claim(name: str) -> dict:
-    template = (
-        f"{ratio_label(name)} is {{ratio:{name}}}; the sample limit is {{limit:{name}}}, "
-        f"so the result is: {{result:{name}}}."
-    )
-    return {"template": template, "citations": [{"ratio": name}]}
 
 
 # The ratios with a value: the ones that need review first, then the ones with a limit.
@@ -65,13 +43,14 @@ def ratios_in_order_of_need(ratios: list) -> list:
 # {"overview": [claims], "ratios": [claims]}. No two claims are the same, because the
 # critic refuses a repeated sentence: a ratio without a limit is only in "ratios".
 def ready_claims(ratios: list, has_loan_months: bool) -> dict:
+    names = []
+    names_with_limit = []
+    for ratio in ratios_in_order_of_need(ratios):
+        names.append(ratio.name)
+        if describe_limit(ratio) is not None:
+            names_with_limit.append(ratio.name)
+
     overview = [loan_claim(has_loan_months)]
-    ratio_claims = []
-    for ratio in ratios_in_order_of_need(ratios)[:MOST_RATIO_CLAIMS]:
-        if describe_limit(ratio) is None:
-            ratio_claims.append(value_claim(ratio.name))
-            continue
-        ratio_claims.append(limit_claim(ratio.name))
-        if len(overview) <= MOST_OVERVIEW_RATIOS:
-            overview.append(value_claim(ratio.name))
-    return {"overview": overview, "ratios": ratio_claims}
+    for name in names_with_limit[:MOST_OVERVIEW_RATIOS]:
+        overview.append(value_claim(name))
+    return {"overview": overview, "ratios": ratio_section_claims(names, names_with_limit)}

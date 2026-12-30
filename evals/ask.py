@@ -67,7 +67,6 @@ PLANTED_VALUE_PROBLEM = (
 )
 WARNINGS_SENTENCE = "The results show {count} {word}; see the results table."
 LIMIT_SENTENCE = "The sample limit is {limit}, and the result is: {result}."
-NO_LIMIT_SENTENCE = "There is no sample limit for this ratio."
 REPAYMENT_NOTE = (
     "This compares the cash of one period with the loan payments due; it does not show that "
     "the loan will be paid back over its full term. A person decides."
@@ -546,10 +545,11 @@ def worked_ratio_answers_in_a(api, state: AskState):
         [(1, "ratio", "overdue_share"), (2, STATEMENT_FILE, 3), (3, STATEMENT_FILE, 1)],
     )
 
+    margin_limit = LIMIT_SENTENCE.format(limit="at least 5%", result="within the limit")
     margin = ask_answer(api, state, state.case_a, "What is the net profit margin?")
     check_ratio_answer(
         margin,
-        [("Net profit margin is 13.33%.", [1, 2]), (NO_LIMIT_SENTENCE, [1])],
+        [("Net profit margin is 13.33%.", [1, 2]), (margin_limit, [1])],
         [(1, "ratio", "net_profit_margin"), (2, STATEMENT_FILE, 2)],
     )
 
@@ -560,7 +560,7 @@ def worked_ratio_answers_in_a(api, state: AskState):
             ("Current ratio is 2.33 times.", [1, 2]),
             (LIMIT_SENTENCE.format(limit="at least 1.20 times", result="within the limit"), [1]),
             ("Net profit margin is 13.33%.", [3, 4]),
-            (NO_LIMIT_SENTENCE, [3]),
+            (margin_limit, [3]),
         ],
         [
             (1, "ratio", "current_ratio"),

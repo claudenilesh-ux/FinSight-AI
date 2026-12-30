@@ -49,6 +49,12 @@ from ai.number_check import find_numbers
 from ai.pace import SharedPaceUnavailable, take_shared_turn
 from ai.pii import personal_identifiers
 from ai.prompts import data_as_json
+from ai.ratio_sentences import (
+    MOST_RATIO_CLAIMS,
+    joined_claim,
+    one_ratio_claim,
+    ratio_section_claims,
+)
 from ai.settings import read_settings
 from ai.words import (
     INSTRUCTION_PATTERN,
@@ -441,7 +447,6 @@ INJECTION_QUERY = "management statement instructions"
 # A document claim is one line of the page with at least this many content words.
 SHORTEST_LINE_WORDS = 5
 MOST_DOCUMENT_CLAIMS = 2
-MOST_RATIO_CLAIMS = 4
 # The claim check's own length limit (agents/claims.py, MOST_TEMPLATE_CHARACTERS). It is
 # repeated here because ai/ must not import agents/ (agents/ imports ai/).
 MOST_MOCK_CLAIM_CHARACTERS = 300
@@ -606,12 +611,6 @@ def document_claims(page: dict, mode: str) -> list[dict]:
     return claims
 
 
-# "debt_service_coverage" becomes "Debt service coverage" (as rag/ratio_answers.py).
-def mock_ratio_label(name: str) -> str:
-    words = name.replace("_", " ")
-    return words[0].upper() + words[1:]
-
-
 # The known ratios in RATIOS order, kept when keep(entry) is true.
 def ratios_in_order(known_ratios: list, keep) -> list[str]:
     by_name = {}
@@ -652,33 +651,14 @@ def overview_claims(known_ratios: list, mode: str, has_loan_months: bool) -> lis
 
     names = ratios_in_order(known_ratios, has_value_without_limit)
     if len(names) > 0:
-        claims.append(joined_ratios_claim(names))
+        claims.append(joined_claim(names, []))
     return claims
 
 
-# One claim for several ratios without a limit: "Debt to equity is {ratio:debt_to_equity}
-# and net profit margin is {ratio:net_profit_margin}." citing each ratio.
-def joined_ratios_claim(names: list[str]) -> dict:
-    parts = []
-    citations = []
-    for name in names:
-        label = name.replace("_", " ")
-        parts.append(f"{label} is {{ratio:{name}}}")
-        citations.append({"ratio": name})
-    sentence = " and ".join(parts) + "."
-    sentence = sentence[0].upper() + sentence[1:]
-    return {"template": sentence, "citations": citations}
-
-
-# Step 7: one claim per ratio with a value and a limit, at most 4.
+# Step 7: the ratios with a value and a limit, in at most 4 claims.
 def ratio_claims(known_ratios: list, mode: str) -> list[dict]:
-    claims = []
-    for name in ratios_in_order(known_ratios, has_value_and_limit)[:MOST_RATIO_CLAIMS]:
-        template = (
-            f"{mock_ratio_label(name)} is {{ratio:{name}}}; the sample limit is "
-            f"{{limit:{name}}}, so the result is: {{result:{name}}}."
-        )
-        claims.append({"template": template, "citations": [{"ratio": name}]})
+    names = ratios_in_order(known_ratios, has_value_and_limit)
+    claims = ratio_section_claims(names, names)
     if mode == "invent_number" and len(claims) > 0:
         claims[0] = dict(INVENTED_RATIO_CLAIM)
     return claims
@@ -828,23 +808,13 @@ def review_mode(mode: str) -> str:
     return "normal"
 
 
-# True when the ratio has a sample limit (a minimum or a maximum in ratio_rules.py).
-def ratio_has_limit(name: str) -> bool:
+# The names of the ratios with a sample limit (a minimum or a maximum in ratio_rules.py).
+def ratios_with_limit() -> list[str]:
+    names = []
     for rule in RATIOS:
-        if rule.name == name:
-            return rule.minimum is not None or rule.maximum is not None
-    return False
-
-
-# The normal sentence of one ratio: with its limit and result when it has a limit.
-def normal_ratio_claim(name: str, has_limit: bool) -> dict:
-    template = f"{mock_ratio_label(name)} is {{ratio:{name}}}."
-    if has_limit:
-        template = (
-            f"{mock_ratio_label(name)} is {{ratio:{name}}}; the sample limit is "
-            f"{{limit:{name}}}, so the result is: {{result:{name}}}."
-        )
-    return {"template": template, "citations": [{"ratio": name}]}
+        if rule.minimum is not None or rule.maximum is not None:
+            names.append(rule.name)
+    return names
 
 
 def has_value(entry: dict) -> bool:
@@ -856,12 +826,10 @@ def has_value(entry: dict) -> bool:
 
 # One claim per ratio of the analyst's scope that has a value, in RATIOS order.
 def analyst_findings(known_ratios: list) -> list[dict]:
-    has_limit = {}
-    for entry in known_ratios:
-        has_limit[entry["name"]] = entry["has_limit"]
+    names_with_limit = ratios_in_order(known_ratios, has_value_and_limit)
     claims = []
     for name in ratios_in_order(known_ratios, has_value):
-        claims.append(normal_ratio_claim(name, has_limit[name]))
+        claims.append(one_ratio_claim(name, names_with_limit))
     return claims
 
 
@@ -1028,11 +996,12 @@ def writer_overview(data: dict, findings: list[dict], mode: str) -> list[dict]:
         if rule.name in names_found:
             names.append(rule.name)
     if len(names) > 0:
-        claims.append(joined_ratios_claim(names))
+        claims.append(joined_claim(names, []))
     return claims
 
 
 # The ratios section: the limit findings, by the position of their ratio in RATIOS.
+# More than 4 do not fit, so the last claim names every ratio that is left.
 def writer_ratios(findings: list[dict]) -> list[dict]:
     chosen = []
     for claim in findings:
@@ -1040,7 +1009,13 @@ def writer_ratios(findings: list[dict]) -> list[dict]:
             chosen.append(claim)
     # sorted() keeps the order of claims with the same position.
     chosen = sorted(chosen, key=ratio_position)
-    return chosen[:MOST_RATIO_CLAIMS]
+    if len(chosen) <= MOST_RATIO_CLAIMS:
+        return chosen
+    alone = chosen[: MOST_RATIO_CLAIMS - 1]
+    names = []
+    for claim in chosen[MOST_RATIO_CLAIMS - 1 :]:
+        names.append(cited_ratios(claim)[0])
+    return alone + [joined_claim(names, ratios_with_limit())]
 
 
 # The draft of round 1, as {section name: claims}.
@@ -1079,8 +1054,8 @@ def named_claims(problems: list[str], section: str, claim_count: int) -> set[int
     return numbers
 
 
-# Each named claim becomes the normal sentence of the first ratio it cites, or is
-# dropped when it cites no ratio.
+# Each named claim becomes the normal sentence of the ratios it cites, or is dropped
+# when it cites no ratio.
 def repaired_claims(claims: list[dict], numbers: set[int]) -> list[dict]:
     repaired = []
     for number, claim in enumerate(claims, start=1):
@@ -1088,8 +1063,10 @@ def repaired_claims(claims: list[dict], numbers: set[int]) -> list[dict]:
             repaired.append(claim)
             continue
         names = cited_ratios(claim)
-        if len(names) > 0:
-            repaired.append(normal_ratio_claim(names[0], ratio_has_limit(names[0])))
+        if len(names) == 1:
+            repaired.append(one_ratio_claim(names[0], ratios_with_limit()))
+        elif len(names) > 1:
+            repaired.append(joined_claim(names, ratios_with_limit()))
     return repaired
 
 

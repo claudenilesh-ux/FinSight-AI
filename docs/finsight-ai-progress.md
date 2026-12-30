@@ -1021,7 +1021,7 @@ What it does, in plain words:
 - Hybrid search merges the two lists by rank (RRF, constant 60), so cosine distance and keyword scores never have to be put on one scale.
 - Ratio formulas are illustrative. Debt service coverage uses cash flow after maintenance spending.
 - Screenshots in `docs/screenshots/` are shown in the README. Update them when the screens change, and crop out the browser bar.
-- Limits are sample values: coverage at least 1.25, current ratio at least 1.20, overdue share at most 10%. Debt to equity and net profit margin have none.
+- Limits are sample values: coverage at least 1.25, current ratio at least 1.20, overdue share at most 10%, debt to equity at most 2.00, net profit margin at least 5% (the last two since 2026-12-30).
 - A result outside a limit is marked "Needs review", never "rejected". A ratio with no value is not marked as within limit.
 - The new loan's payments are calculated from the case, not read from a PDF, so the figures table shows "Calculated" as their source.
 - There are two sample companies: one that passes every limit and one that needs review.
@@ -1174,6 +1174,14 @@ Known gaps: only English; a wording that fits no pattern still searches the docu
 Spec `specs/18-plain-questions.md`. Light path. **Implemented.** Build verifier: FAIL, then fixed: the first version knew only words, not their order, and answered "Does the company pay its customers late?" with the overdue share; now whole sentences must fit a pattern. "Are its customers paying late?" gets the overdue share with its amounts, "when this load request came?" gets the day the case was created and shows "Read as: when this loan request came?". Tests: `test_plain_questions.py`, `test_ask.py`, `case-ask.spec.ts`; ask eval: 9 new routing rows, one worked answer and one new row.
 
 Known gaps: only one-letter mistakes and only English; mistakes in questions for the documents are not repaired; the day the company sent its request is not stored.
+
+## Limits for debt to equity and net profit margin
+
+**Implemented 2026-12-30** (asked by Nilesh; no spec, a small change). Debt to equity needs review above 2.00 times, net profit margin below 5%. Both are common rules of thumb and vary by industry. Al Noor's margin of 4.00% now needs review; its debt to equity of 1.55 is within the limit.
+
+A memo section holds at most 4 claims, and the critic wants every ratio that needs review in the ratios section. With six limits, a company with five weak ratios (Al Noor) could never get a memo. The last claim now names all the ratios that are left (`backend/ai/ratio_sentences.py`). Tests: `test_analysis.py`, `test_ready_claims.py` (every group of ratios that need review), `edge_cases.json` (both limits, on and just past them). The judge's gold memos were built again, because their sources name the limits.
+
+Known gaps: the limits are the same for every industry; in a memo with more than four ratios the last claim gives results without the limits themselves.
 
 ## Audit log of a case
 

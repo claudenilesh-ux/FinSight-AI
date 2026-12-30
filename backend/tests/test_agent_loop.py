@@ -281,11 +281,15 @@ def test_a_completed_run_has_one_memo_with_the_sections_in_order(clock, case_a):
         "{case:company_name} asks for a loan of {case:requested_amount} over {case:loan_months}."
     )
     assert overview[0]["citations"] == [{"case": "loan_request"}]
-    assert overview[1]["template"] == (
-        "Debt to equity is {ratio:debt_to_equity} and net profit margin is "
-        "{ratio:net_profit_margin}."
-    )
-    assert len(memos[0][1]["claims"]) == 4
+    # All six ratios have a limit, so they are all in the second section.
+    assert len(overview) == 1
+    ratios = memos[0][1]["claims"]
+    assert len(ratios) == 4
+    assert ratios[3]["citations"] == [
+        {"ratio": "overdue_share"},
+        {"ratio": "debt_to_equity"},
+        {"ratio": "net_profit_margin"},
+    ]
 
 
 def test_the_memo_rows_hold_the_draft_status(clock, case_a):

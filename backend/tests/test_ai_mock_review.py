@@ -14,6 +14,7 @@ from agents.review_agents import AGENT_PROMPTS, ANALYST_RATIOS, ANALYSTS
 from agents.tools import ReviewAction
 from ai.prompts import build_prompt, load_prompt
 from ai.providers import MockProvider
+from ai.ratio_sentences import limit_claim
 from ai.settings import MOCK_MODES
 from validations.memos import SectionIn
 
@@ -409,14 +410,38 @@ def test_a_round_2_problem_about_the_overview_case_claim_drops_it():
     assert overview[0]["citations"] == [{"ratio": "debt_to_equity"}, {"ratio": "net_profit_margin"}]
 
 
-def test_a_round_2_problem_about_a_ratio_without_a_limit_gives_its_plain_sentence():
+def test_a_round_2_problem_about_a_joined_claim_keeps_every_ratio():
     problems = ["Overview: claim 2 has a digit"]
     draft = ask("writer", writer_data(round_number=2, problems=problems))
     overview = section_claims(draft, "overview")
     assert overview[1] == {
-        "template": "Debt to equity is {ratio:debt_to_equity}.",
-        "citations": [{"ratio": "debt_to_equity"}],
+        "template": (
+            "Debt to equity is {ratio:debt_to_equity} ({result:debt_to_equity}) and net "
+            "profit margin is {ratio:net_profit_margin} ({result:net_profit_margin})."
+        ),
+        "citations": [{"ratio": "debt_to_equity"}, {"ratio": "net_profit_margin"}],
     }
+
+
+# Six ratios with a limit do not fit in 4 claims: the last claim names the last three.
+def test_the_ratios_section_names_all_six_ratios_with_a_limit():
+    findings = dict(NORMAL_FINDINGS)
+    findings["balance_sheet_analyst"] = [
+        CURRENT_SENTENCE,
+        OVERDUE_SENTENCE,
+        limit_claim("debt_to_equity")["template"],
+    ]
+    findings["profit_and_loss_analyst"] = [limit_claim("net_profit_margin")["template"]]
+    draft = ask("writer", writer_data(findings))
+    claims = section_claims(draft, "ratios")
+    assert templates_of(claims)[:3] == [DSCR_SENTENCE, DSCR_NEW_LOAN_SENTENCE, CURRENT_SENTENCE]
+    assert len(claims) == 4
+    assert claims[3]["citations"] == [
+        {"ratio": "overdue_share"},
+        {"ratio": "debt_to_equity"},
+        {"ratio": "net_profit_margin"},
+    ]
+    assert len(section_claims(draft, "overview")) == 1
 
 
 def test_a_problem_that_names_no_claim_changes_nothing():

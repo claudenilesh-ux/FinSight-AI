@@ -265,8 +265,9 @@ def test_get_ratios_gives_the_engines_values(clock, case_a):  # noqa: F811
     assert by_name["debt_service_coverage"]["result"] == "within the limit"
     assert by_name["overdue_share"]["value"] == "7.50%"
     assert by_name["overdue_share"]["limit"] == "at most 10%"
-    assert by_name["debt_to_equity"]["limit"] is None
-    assert by_name["debt_to_equity"]["result"] is None
+    assert by_name["debt_to_equity"]["limit"] == "at most 2.00 times"
+    assert by_name["debt_to_equity"]["result"] == "within the limit"
+    assert by_name["net_profit_margin"]["limit"] == "at least 5%"
     page = by_name["current_ratio"]["figure_pages"][0]
     assert set(page) == {"document_id", "filename", "page"}
     assert page["document_id"] == str(case_a["trading"])
@@ -276,7 +277,7 @@ def test_get_ratios_gives_the_engines_values(clock, case_a):  # noqa: F811
     assert context.known_ratios[4] == {
         "name": "debt_to_equity",
         "has_value": True,
-        "has_limit": False,
+        "has_limit": True,
     }
 
 

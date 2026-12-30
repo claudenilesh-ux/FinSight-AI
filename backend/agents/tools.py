@@ -53,7 +53,7 @@ from agents.claims import (
     unknown_placeholder_problem,
 )
 from agents.prompt_data import MOST_SECTION_CHARACTERS, cut_for_prompt, escaped_length
-from agents.ready_claims import limit_claim, loan_claim
+from agents.ready_claims import loan_claim
 from agents.review_agents import (
     AGENT_TOOLS,
     MOST_FINDINGS,
@@ -65,6 +65,7 @@ from agents.risk_lines import MOST_LINES, is_about_late_payments, places_to_keep
 from ai.explanations import describe_limit, figures_used, format_amount, with_unit
 from ai.gateway import ModelOutputError, ModelUnavailableError
 from ai.providers import Embedder
+from ai.ratio_sentences import limit_claim
 from calculations.ratio_rules import RATIOS
 from database.tables import CaseRow, DocumentRow, PageRow
 from rag.search import search_case, searchable_documents
